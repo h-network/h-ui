@@ -1,0 +1,556 @@
+"""End-to-end TelegramSurface checks against a real h-agent serve and real loopback Bot API."""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import secrets
+import tempfile
+import threading
+import time
+import unittest
+
+from h_ui.adapters.agent_v1 import AgentV1
+from h_ui.config import BackendConfig
+from h_ui.core import Controller
+from h_ui.surfaces.telegram.api import TelegramApi
+from h_ui.surfaces.telegram.surface import TelegramSurface
+
+FAKE_BOT_TOKEN = "987654:LOCAL_LOOPBACK_BOT_TOKEN"
+
+
+class _LoopbackBotApiServer:
+    """Real loopback HTTP server implementing Telegram Bot API endpoints."""
+
+    def __init__(self) -> None:
+        self.updates: queue.Queue[dict] = queue.Queue()
+        self.calls: list[tuple[str, dict]] = []
+        self._cond = threading.Condition()
+        self._msg_seq = 100
+
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, _format, *_args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b"{}"
+                body = json.loads(raw.decode("utf-8"))
+                prefix = f"/bot{FAKE_BOT_TOKEN}/"
+                assert self.path.startswith(prefix), f"unexpected path {self.path}"
+                method = self.path[len(prefix) :]
+                if method == "getUpdates":
+                    try:
+                        batch = [outer.updates.get(timeout=0.05)]
+                    except queue.Empty:
+                        batch = []
+                    payload = {"ok": True, "result": batch}
+                elif method == "sendMessage":
+                    with outer._cond:
+                        outer._msg_seq += 1
+                        mid = outer._msg_seq
+                        rec = dict(body, message_id=mid)
+                        outer.calls.append((method, rec))
+                        outer._cond.notify_all()
+                    payload = {"ok": True, "result": rec}
+                else:
+                    with outer._cond:
+                        outer.calls.append((method, dict(body)))
+                        outer._cond.notify_all()
+                    payload = {"ok": True, "result": True}
+
+                encoded = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                try:
+                    self.wfile.write(encoded)
+                except OSError:
+                    pass
+
+        class QuietServer(ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                return
+
+        self._server = QuietServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=2)
+
+    def count(self) -> int:
+        with self._cond:
+            return len(self.calls)
+
+    def wait_for(self, predicate, *, since: int = 0, timeout: float = 90.0) -> tuple[str, dict]:
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while True:
+                for item in self.calls[since:]:
+                    if predicate(item):
+                        return item
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise AssertionError(f"Timed out waiting for Bot API call; seen={self.calls[since:]!r}")
+                self._cond.wait(timeout=rem)
+
+
+@unittest.skipUnless(os.getenv("H_UI_TEST_AGENT_BEARER_FILE"), "requires private h-agent service")
+class TelegramSurfaceAgentLiveTests(unittest.TestCase):
+    """End-to-end checks: real h-agent serve + AgentV1 + Controller + TelegramSurface + loopback Bot API."""
+
+    def setUp(self) -> None:
+        self._state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state_dir.cleanup)
+        self.bot_srv = _LoopbackBotApiServer()
+        self.addCleanup(self.bot_srv.close)
+
+        bearer = Path(os.environ["H_UI_TEST_AGENT_BEARER_FILE"]).read_text(encoding="utf-8").strip()
+        adapter = AgentV1(BackendConfig("agent", os.environ["H_UI_TEST_AGENT_URL"], bearer), scope="tg-live")
+        self.stop_event = threading.Event()
+        self.events: queue.Queue = queue.Queue()
+        self.api = TelegramApi(FAKE_BOT_TOKEN, self.stop_event, api_base=self.bot_srv.url)
+        self.controller = Controller(
+            adapter,
+            state_dir=Path(self._state_dir.name),
+            surface_id=f"telegram:{self.api.bot_id}",
+            allowed_owners={"11", "22"},
+            emit=self.events.put,
+        )
+        self.surface = TelegramSurface(
+            self.api,
+            self.controller,
+            frozenset({11, 22, -100999}),
+            self.events,
+            self.stop_event,
+            edit_interval=0.2,
+            typing_interval=0.0,
+        )
+        self.poll_thread = threading.Thread(
+            target=self.surface.run_polling,
+            kwargs={"poll_timeout": 1},
+            daemon=True,
+        )
+        self.poll_thread.start()
+        self.addCleanup(self._shutdown_surface)
+        self._uid = 0
+        self._mid = 500
+        # Wait for startup setMyCommands so polling is active.
+        self.bot_srv.wait_for(lambda item: item[0] == "setMyCommands", timeout=10.0)
+
+    def _shutdown_surface(self) -> None:
+        self.surface.stop(timeout_s=5.0)
+        self.poll_thread.join(timeout=5.0)
+
+    def _send(self, text: str, *, chat_id: int = 11, sender_id: int | None = None,
+              chat_type: str = "private", is_bot: bool = False, update_id: int | None = None) -> tuple[int, int]:
+        if update_id is None:
+            self._uid += 1
+            uid = self._uid
+        else:
+            uid = update_id
+        self._mid += 1
+        mid = self._mid
+        sender = {"id": chat_id if sender_id is None else sender_id}
+        if is_bot:
+            sender["is_bot"] = True
+        self.bot_srv.updates.put({
+            "update_id": uid,
+            "message": {
+                "message_id": mid,
+                "chat": {"id": chat_id, "type": chat_type},
+                "from": sender,
+                "text": text,
+            },
+        })
+        return uid, mid
+
+    def _tap(self, message: dict, title: str, *, chat_id: int = 11) -> int:
+        rows = message["reply_markup"]["inline_keyboard"]
+        btn = next(b for row in rows for b in row if title in b["text"])
+        self._uid += 1
+        self.bot_srv.updates.put({
+            "update_id": self._uid,
+            "callback_query": {
+                "id": f"cb-{self._uid}",
+                "from": {"id": chat_id},
+                "data": btn["callback_data"],
+                "message": {"chat": {"id": chat_id, "type": "private"}, "message_id": message["message_id"]},
+            },
+        })
+        return self._uid
+
+    def test_e2e_access_turn_receipt_sessions_and_stop(self) -> None:
+        # 1. Unauthorized chat, group chat (even listed -100999), bot sender, and edited_message produce zero replies.
+        start_idx = self.bot_srv.count()
+        self._send("unauth", chat_id=999)
+        self._send("group", chat_id=-100999, sender_id=11, chat_type="supergroup")
+        self._send("bot", chat_id=11, is_bot=True)
+        self._uid += 1
+        self.bot_srv.updates.put({
+            "update_id": self._uid,
+            "edited_message": {"message_id": 1, "chat": {"id": 11, "type": "private"}, "from": {"id": 11}, "text": "edit"},
+        })
+        # 2. /start attaches persistent keyboard and confirms commands work; ensures earlier invalid updates were ignored.
+        self._send("/start")
+        _, start_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Connected to h-agent" in item[1].get("text", ""),
+            since=start_idx,
+            timeout=15.0,
+        )
+        self.assertTrue(start_msg["reply_markup"]["is_persistent"])
+        self.assertEqual([c for c in self.bot_srv.calls[start_idx:] if c[0] == "setMessageReaction"], [])
+        self.assertTrue(all(c[1].get("chat_id") == 11 for c in self.bot_srv.calls[start_idx:] if "chat_id" in c[1]))
+
+        # Select claude explicitly if multiple CLIs are installed.
+        idx = self.bot_srv.count()
+        self._send("/cli claude")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Claude" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        # 3. Real streaming turn: thinking bubble with Stop -> 👀 receipt on prompt -> exact marker final answer.
+        marker = "HUI-TG-" + secrets.token_hex(4)
+        idx = self.bot_srv.count()
+        uid, prompt_mid = self._send("Reply with exactly this string: " + marker)
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "setMessageReaction"
+            and item[1]["chat_id"] == 11
+            and item[1]["message_id"] == prompt_mid
+            and item[1]["reaction"] == [{"type": "emoji", "emoji": "👀"}],
+            since=idx,
+            timeout=30.0,
+        )
+        _, final_call = self.bot_srv.wait_for(
+            lambda item: item[0] in ("editMessageText", "sendMessage")
+            and marker in item[1].get("text", "")
+            and not item[1].get("reply_markup", {}).get("inline_keyboard"),
+            since=idx,
+            timeout=90.0,
+        )
+        self.assertIn(marker, final_call["text"])
+
+        # Replaying the same update_id must not resubmit or add another 👀.
+        replay_idx = self.bot_srv.count()
+        self._send("Reply with exactly this string: " + marker, update_id=uid)
+        self._send("/status")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Chat 1" in item[1].get("text", ""),
+            since=replay_idx,
+            timeout=15.0,
+        )
+        self.assertEqual([c for c in self.bot_srv.calls[replay_idx:] if c[0] == "setMessageReaction"], [])
+
+        # 4. Private h-agent sessions: /new (confirm) -> /sessions (list & select Chat 1) + chat 22 isolation.
+        idx = self.bot_srv.count()
+        self._send("/new")
+        _, new_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Start a fresh conversation?" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(new_picker, "Start fresh")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Chat 2" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        idx = self.bot_srv.count()
+        self._send("/sessions")
+        _, sess_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Resume a conversation." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(sess_picker, "Chat 1")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Chat 1" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        # Chat 22 selects claude and must never see Chat 11's sessions.
+        idx = self.bot_srv.count()
+        self._send("/cli claude", chat_id=22)
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and item[1]["chat_id"] == 22 and "Claude" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("/sessions", chat_id=22)
+        _, c22_sess = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and item[1]["chat_id"] == 22,
+            since=idx,
+            timeout=15.0,
+        )
+        self.assertIn("No saved conversations.", c22_sess["text"])
+        self.assertNotIn("Chat 1", json.dumps(c22_sess))
+
+        # 5. Real Stop cancellation + busy rejection (no 👀 on busy prompt).
+        idx = self.bot_srv.count()
+        self._send("Count from 1 to 300 in prose, one full sentence per number.")
+        _, thinking_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage"
+            and item[1]["chat_id"] == 11
+            and item[1].get("reply_markup", {}).get("inline_keyboard"),
+            since=idx,
+            timeout=15.0,
+        )
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "setMessageReaction" and item[1]["chat_id"] == 11,
+            since=idx,
+            timeout=30.0,
+        )
+        busy_idx = self.bot_srv.count()
+        _, busy_mid = self._send("This busy prompt must never run.")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Still working" in item[1].get("text", ""),
+            since=busy_idx,
+            timeout=15.0,
+        )
+        self.assertEqual(
+            [c for c in self.bot_srv.calls[busy_idx:] if c[0] == "setMessageReaction" and c[1].get("message_id") == busy_mid],
+            [],
+        )
+
+        stop_idx = self.bot_srv.count()
+        self._tap(thinking_msg, "Stop")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "answerCallbackQuery" and item[1].get("text") == "Stopping…",
+            since=stop_idx,
+            timeout=10.0,
+        )
+        self.bot_srv.wait_for(
+            lambda item: item[0] in ("editMessageText", "sendMessage")
+            and "⏹ Stopped." in item[1].get("text", "")
+            and not item[1].get("reply_markup", {}).get("inline_keyboard"),
+            since=stop_idx,
+            timeout=60.0,
+        )
+
+
+@unittest.skipUnless(os.getenv("H_UI_TEST_MESH_DIR"), "requires dedicated h-mesh office")
+class TelegramSurfaceMeshLiveTests(unittest.TestCase):
+    """End-to-end checks: real h-mesh PoC office + MeshV2 + Controller + TelegramSurface + loopback Bot API."""
+
+    def setUp(self) -> None:
+        from h_ui.adapters.mesh_v2 import MeshV2
+
+        self._state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state_dir.cleanup)
+        self.bot_srv = _LoopbackBotApiServer()
+        self.addCleanup(self.bot_srv.close)
+
+        root = Path(os.environ["H_UI_TEST_MESH_DIR"])
+        values = dict(
+            line.split("=", 1)
+            for line in (root / "poc.env").read_text(encoding="utf-8").splitlines()
+            if line.startswith("H_MESH_") and "=" in line
+        )
+        self.headless_name = values["H_MESH_HEADLESS_AGENT"]
+        self.tmux_name = values["H_MESH_TMUX_AGENT"]
+        adapter = MeshV2(
+            BackendConfig("mesh", values["H_MESH_API_URL"], values["H_MESH_API_TOKEN"], root / "ca.pem")
+        )
+        self.stop_event = threading.Event()
+        self.events: queue.Queue = queue.Queue()
+        self.api = TelegramApi(FAKE_BOT_TOKEN, self.stop_event, api_base=self.bot_srv.url)
+        self.controller = Controller(
+            adapter,
+            state_dir=Path(self._state_dir.name),
+            surface_id=f"telegram:{self.api.bot_id}",
+            allowed_owners={"11"},
+            emit=self.events.put,
+        )
+        self.surface = TelegramSurface(
+            self.api,
+            self.controller,
+            frozenset({11, -100999}),
+            self.events,
+            self.stop_event,
+            edit_interval=0.2,
+            typing_interval=0.0,
+        )
+        self.poll_thread = threading.Thread(
+            target=self.surface.run_polling,
+            kwargs={"poll_timeout": 1},
+            daemon=True,
+        )
+        self.poll_thread.start()
+        self.addCleanup(self._shutdown_surface)
+        self._uid = 0
+        self._mid = 800
+        self.bot_srv.wait_for(lambda item: item[0] == "setMyCommands", timeout=10.0)
+
+    def _shutdown_surface(self) -> None:
+        self.surface.stop(timeout_s=5.0)
+        self.poll_thread.join(timeout=5.0)
+
+    def _send(self, text: str, *, chat_id: int = 11) -> tuple[int, int]:
+        self._uid += 1
+        self._mid += 1
+        self.bot_srv.updates.put({
+            "update_id": self._uid,
+            "message": {
+                "message_id": self._mid,
+                "chat": {"id": chat_id, "type": "private"},
+                "from": {"id": chat_id},
+                "text": text,
+            },
+        })
+        return self._uid, self._mid
+
+    def _tap(self, message: dict, title: str, *, chat_id: int = 11) -> None:
+        rows = message["reply_markup"]["inline_keyboard"]
+        btn = next(b for row in rows for b in row if title in b["text"])
+        self._uid += 1
+        self.bot_srv.updates.put({
+            "update_id": self._uid,
+            "callback_query": {
+                "id": f"cb-{self._uid}",
+                "from": {"id": chat_id},
+                "data": btn["callback_data"],
+                "message": {"chat": {"id": chat_id, "type": "private"}, "message_id": message["message_id"]},
+            },
+        })
+
+    def test_e2e_mesh_overview_select_agui_new_stop_and_tmux(self) -> None:
+        # 1. /overview shows headless + tmux agents and attaches office persistent keyboard.
+        idx = self.bot_srv.count()
+        self._send("/overview")
+        _, ov_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Office overview:" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        self.assertIn(self.headless_name, ov_msg["text"])
+        self.assertIn(self.tmux_name, ov_msg["text"])
+        labels = [b["text"] for row in ov_msg["reply_markup"]["keyboard"] for b in row]
+        self.assertIn("📋 Overview", labels)
+        self.assertNotIn("📂 Sessions", labels)
+
+        # 2. /agents picker selects hl-claude.
+        idx = self.bot_srv.count()
+        self._send("/agents")
+        _, picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Choose an active office agent:" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(picker, self.headless_name)
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and f"Active agent · {self.headless_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+
+        # 3. Live AG-UI streaming turn on hl-claude with 👀 receipt and exact marker.
+        marker = "HUI-MESH-" + secrets.token_hex(4)
+        idx = self.bot_srv.count()
+        _, prompt_mid = self._send("Reply with exactly this string: " + marker)
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "setMessageReaction"
+            and item[1]["chat_id"] == 11
+            and item[1]["message_id"] == prompt_mid
+            and item[1]["reaction"] == [{"type": "emoji", "emoji": "👀"}],
+            since=idx,
+            timeout=30.0,
+        )
+        _, final_call = self.bot_srv.wait_for(
+            lambda item: item[0] in ("editMessageText", "sendMessage")
+            and marker in item[1].get("text", "")
+            and not item[1].get("reply_markup", {}).get("inline_keyboard"),
+            since=idx,
+            timeout=90.0,
+        )
+        self.assertIn(marker, final_call["text"])
+
+        # 4. /new rotates thread cleanly on headless agent.
+        idx = self.bot_srv.count()
+        self._send("/new")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Started a fresh conversation thread." in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+
+        # 5. Live AG-UI Stop cancellation on hl-claude.
+        idx = self.bot_srv.count()
+        self._send("Count from 1 to 300 in prose, one full sentence per number.")
+        _, thinking_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage"
+            and item[1]["chat_id"] == 11
+            and item[1].get("reply_markup", {}).get("inline_keyboard"),
+            since=idx,
+            timeout=20.0,
+        )
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "setMessageReaction" and item[1]["chat_id"] == 11,
+            since=idx,
+            timeout=30.0,
+        )
+        stop_idx = self.bot_srv.count()
+        self._tap(thinking_msg, "Stop")
+        self.bot_srv.wait_for(
+            lambda item: item[0] in ("editMessageText", "sendMessage")
+            and "⏹ Stopped." in item[1].get("text", "")
+            and not item[1].get("reply_markup", {}).get("inline_keyboard"),
+            since=stop_idx,
+            timeout=60.0,
+        )
+
+        # 6. Switch to tm-claude (tmux) -> capability-driven keyboard omits New chat, correlated reply arrives.
+        idx = self.bot_srv.count()
+        self._send("/agents")
+        _, picker2 = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Choose an active office agent:" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(picker2, self.tmux_name)
+        _, tm_status = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and f"Active agent · {self.tmux_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        tm_labels = [b["text"] for row in tm_status["reply_markup"]["keyboard"] for b in row]
+        self.assertNotIn("✨ New chat", tm_labels)
+
+        tm_marker = "HUI-TMUX-" + secrets.token_hex(4)
+        idx = self.bot_srv.count()
+        _, tm_mid = self._send("Reply with exactly this string: " + tm_marker)
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "setMessageReaction"
+            and item[1]["message_id"] == tm_mid
+            and item[1]["reaction"] == [{"type": "emoji", "emoji": "👀"}],
+            since=idx,
+            timeout=30.0,
+        )
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and tm_marker in item[1].get("text", ""),
+            since=idx,
+            timeout=90.0,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

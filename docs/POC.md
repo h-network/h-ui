@@ -76,3 +76,21 @@ It uses `H_MESH_API_URL`, `H_MESH_API_TOKEN`, `H_MESH_HEADLESS_AGENT`
 and `H_MESH_TMUX_AGENT` from that file. Only use a dedicated lab office
 approved for real prompts, cancellation and deletion of fresh test
 contexts. The tests never poll Telegram.
+
+## Telegram surface
+
+Run one poller per bot against the private `0600` config file
+(`~/.config/h-ui/telegram.env` by default):
+
+```sh
+python3 -m h_ui.surfaces.telegram [--config /path/to/telegram.env] [--scope default]
+```
+
+The surface wires `TelegramApi`, fail-closed private-chat `AccessGate`
+(group chats remain denied in the PoC), `LiveBubble` (best-effort `👀`
+receipt after `TurnAccepted`, rolling 12-step HTML Activity + separate
+plain-text answer, non-blocking inline `⏹ Stop`), and capability-driven
+keyboards/pickers to `Controller` (`AgentV1` or `MeshV2`). End-to-end
+surface checks in `tests/test_telegram_surface_live.py` reuse
+`H_UI_TEST_AGENT_URL` / `H_UI_TEST_AGENT_BEARER_FILE` and
+`H_UI_TEST_MESH_DIR` with a real loopback Bot API server.
