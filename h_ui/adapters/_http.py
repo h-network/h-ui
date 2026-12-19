@@ -17,6 +17,10 @@ class HTTPError(UiError):
         self.status = status
 
 
+class BeforeSend(UiError):
+    """Local Stop won the race before any request bytes were sent."""
+
+
 class Response:
     def __init__(self, connection, sock, response):
         self.connection = connection
@@ -73,7 +77,7 @@ class Transport:
                         pass
                 pending.bind(interrupt)
                 if pending.stopped.is_set():
-                    raise UiError("Submission stopped.")
+                    raise BeforeSend("Submission stopped.")
             conn.request(method, self.base.path + path, payload, headers)
             response = conn.getresponse()
             if response.status not in (200, 202):
@@ -108,7 +112,7 @@ def reference(*parts):
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:24]
 
 
-def sse(lines):
+def sse(lines, *, notify_idle=False):
     """Decode only complete UTF-8 SSE records. Heartbeats never advance a cursor."""
     fields = {}
     data = []
@@ -117,7 +121,9 @@ def sse(lines):
             line = raw.decode("utf-8").rstrip("\r\n")
             if line:
                 key, _, value = line.partition(":")
-                if key == "data":
+                if notify_idle and line.startswith(":") and not data:
+                    yield None, "heartbeat", {}
+                elif key == "data":
                     data.append(value.removeprefix(" "))
                 elif key in ("id", "event"):
                     fields[key] = value.strip()

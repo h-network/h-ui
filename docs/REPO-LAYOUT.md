@@ -1,9 +1,9 @@
 # Proposed h-ui repository layout
 
 This checkout is a Python source tree for the [shared UI](HLD.md).
-It contains importable package boundaries, a private config reader and
-creator, and a test runner. Importing the package performs no I/O. There is
-no launcher, poller, backend implementation or release artifact yet.
+The [PoC guide](POC.md) describes the working controller, standalone and
+office adapters, and opt-in real-service checks. Importing the package
+starts no clients or workers. Release packaging remains open.
 
 ## Source boundaries
 
@@ -11,13 +11,11 @@ no launcher, poller, backend implementation or release artifact yet.
 h_ui/
     __init__.py
     config.py             read or create one private config at startup
-    core/__init__.py      shared decisions and language-neutral UI concepts
-    adapters/__init__.py  backend protocol implementations
-    surfaces/__init__.py  input and rendering
+    core/                 public types, turn controller and private state
+    adapters/             agent_v1, mesh_v2 and their HTTP/SSE transport
+    surfaces/telegram/    input and rendering
 tests/
-    __init__.py
-    test_config.py
-    test_run_tests.py
+    test_*.py
 tools/
     __init__.py
     run_tests.py
@@ -29,11 +27,11 @@ The proposed dependency direction follows the [contract](CONTRACT.md).
 - **Core** owns intents, UI events, adapter interfaces, allowed actions,
   session ownership and the turn lifecycle. It imports neither concrete
   adapters nor surfaces. A local turn ID exists before any network request.
-- **Adapters** implement the core interfaces. Future `adapters/agent_v1`
+- **Adapters** implement the core interfaces. `adapters/agent_v1`
   and `adapters/mesh_v2` own their authenticated HTTP, SSE parsing, wire IDs
   and cursors. No product internals, Redis, tmux or vendor CLI dependencies.
 - **Surfaces** translate user actions to intents and render core events.
-  Future `surfaces/telegram` owns the Bot API, callbacks, message limits and
+  `surfaces/telegram` owns the Bot API, callbacks, message limits and
   formatting. A later web surface can use the same core.
 - **Startup** wires these together. Read the file once, give only
   `BackendConfig` to the chosen adapter and `TelegramConfig` to the Telegram
@@ -66,7 +64,7 @@ TELEGRAM_ALLOWED_CHAT_IDS=123456,-100123456
 | `BACKEND_TOKEN` | Nonempty visible ASCII without spaces. Use the submitting bearer for h-agent or the office operator bearer for h-mesh. |
 | `BACKEND_CA_FILE` | Optional absolute path to the backend's trusted CA. The future transport must verify certificates and hostnames. The loader only checks the path form. |
 | `TELEGRAM_BOT_TOKEN` | Bot identifier followed by a colon and its token suffix. Use one poller per bot. |
-| `TELEGRAM_ALLOWED_CHAT_IDS` | Required comma-separated decimal IDs, each with 1–20 ASCII digits and an optional minus sign. Group access requires an explicitly listed negative ID. One malformed entry rejects the whole file. |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | Required comma-separated decimal IDs, each with 1–20 ASCII digits and an optional minus sign. The PoC denies group access even for listed negative IDs. One malformed entry rejects the whole file. |
 
 The file is UTF-8 data with one literal `KEY=value` per line. Blank lines
 and whole-line `#` comments are allowed. The first equals sign separates
@@ -85,7 +83,7 @@ an explicit `path` for isolated tests. Never log the input or serialize
 the config records, even though their repr omits token fields.
 
 Keep mutable state such as session labels, ownership, deduplication keys
-and feed checkpoints separate from this file. Storage choices are pending.
+and feed checkpoints separate from this file. See [PoC storage](POC.md).
 
 ## Run the tests
 
@@ -96,5 +94,5 @@ successful test cases as passed. Failures, errors, unexpected successes
 and empty discovery exit nonzero. Add an `__init__.py` in nested test
 directories for discovery.
 
-The tests exercise real temporary files and the runner itself. Future
-backend integration checks need real services and isolated credentials.
+Without private lab settings the runner skips the live backend tests.
+See [verification](POC.md#verification) for the real-service inputs.

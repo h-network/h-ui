@@ -59,3 +59,34 @@ class WireTests(unittest.TestCase):
 
     def test_cancelled_never_exposes_draft(self):
         self.assertIsNone(_result({"type": "run.cancelled", "response": "draft"}).final_text)
+
+
+class ReconciliationTests(unittest.TestCase):
+    def test_corrected_agui_message_replaces_earlier_draft(self):
+        from h_ui.adapters.mesh_v2 import OfficeTurn, _agui
+        from h_ui.core.backend import Text
+        turn = OfficeTurn("agent", "agui", "internal", run="run", thread="thread")
+        records = [
+            {"type": "RUN_STARTED", "runId": "run", "threadId": "thread"},
+            {"type": "TEXT_MESSAGE_START", "messageId": "one", "role": "assistant"},
+            {"type": "TEXT_MESSAGE_CONTENT", "messageId": "one", "delta": "draft"},
+            {"type": "TEXT_MESSAGE_END", "messageId": "one"},
+            {"type": "TEXT_MESSAGE_START", "messageId": "two", "role": "assistant"},
+            {"type": "TEXT_MESSAGE_CONTENT", "messageId": "two", "delta": "final"},
+            {"type": "TEXT_MESSAGE_CONTENT", "messageId": "two", "delta": " answer"},
+            {"type": "TEXT_MESSAGE_END", "messageId": "two"},
+            {"type": "RUN_FINISHED", "runId": "run", "threadId": "thread", "outcome": {"type": "success"}},
+        ]
+        events = list(_agui(turn, ((None, None, record) for record in records)))
+        ids = [e.segment_id for e in events if isinstance(e, Text)]
+        self.assertNotEqual(ids[0], ids[1])
+        self.assertEqual(ids[1], ids[2])
+        self.assertEqual(events[-1].final_text, "final answer")
+
+    def test_unavailable_reply_is_completed_with_warning(self):
+        from h_ui.adapters.mesh_v2 import OfficeTurn, _agui
+        turn = OfficeTurn("agent", "agui", "internal")
+        result, = _agui(turn, [(None, None, {"type": "RUN_ERROR", "code": "reply_unavailable"})])
+        self.assertEqual(result.outcome, "completed")
+        self.assertIsNone(result.final_text)
+        self.assertEqual(result.warnings, ("reply_unavailable",))
