@@ -136,7 +136,7 @@ class Controller:
             if "overview" not in self._adapter.summary.office_grants:
                 raise m.UiError("Office overview unavailable.")
             doing = self._adapter.overview()
-            return tuple(m.OverviewEntry(t, doing.get(t.id)) for t in self._targets)
+            return tuple(m.OverviewEntry(t, doing.get(t.label)) for t in self._targets)
         with self._lock:
             if self._closed:
                 raise m.UiError("Controller is shut down.")
