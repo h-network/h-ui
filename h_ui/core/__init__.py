@@ -1,1 +1,13 @@
-"""Surface-independent intents, events, capabilities and session ownership."""
+"""Shared surface boundary. All IDs here are local to the UI."""
+
+from .models import (
+    Account, ActiveTurn, BackendSummary, Bound, CancelTurn, ChatSnapshot,
+    ChatStateChanged, CheckTurnStatus, GetChatSnapshot, GetOverview, Intent,
+    Limits, ListSessions, ListTargets, Model, NewSession, OfficeAction, OverviewEntry,
+    PathCaps, Preferences, Profile, SelectedTuning, SelectSession, SelectTarget,
+    SessionSummary, SessionWarning, SetPreference, Shutdown, SubmitPrompt, TargetAction, TargetCaps,
+    TargetSummary, Tuning, TurnAccepted, TurnBusy, TurnCheckResult, TurnEvent,
+    TurnProgress, TurnRejected, TurnStarted, TurnStopping, TurnTerminal,
+    TurnTextDelta, TurnTextReplace, UiError, UiEvent,
+)
+from .controller import Controller

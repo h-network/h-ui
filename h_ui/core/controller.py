@@ -1,0 +1,326 @@
+"""Per-owner admission, cancellation and event ordering. No authenticated HTTP here."""
+
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+import secrets
+import threading
+import time
+
+from . import models as m
+from .backend import Accepted, BackendAdapter, CancelSignal, Progress, Rejected, Result, Text
+from .state import Index
+
+
+def effective_target(target, backend):
+    actions = set()
+    caps, grants = target.caps, target.grants
+    path = caps.selected_path
+    if not backend.auth_ok or path not in caps.paths:
+        return replace(target, effective_actions=frozenset())
+    if backend.kind == "agent" or "agents_read" in backend.office_grants:
+        actions.add("select_target")
+    if "submit" in grants:
+        actions.add("submit")
+        if "cancel" in grants and path.supports_cancel:
+            actions.add("cancel")
+        if path.supports_activity and (path.supports_streaming or "activity_stream" in grants):
+            actions.add("activity")
+    if "contexts" in grants:
+        if caps.supports_new_session:
+            actions.add("new_session")
+        if caps.supports_named_sessions:
+            actions.update(("list_sessions", "select_session"))
+    return replace(target, effective_actions=frozenset(actions))
+
+
+@dataclass
+class _Turn:
+    intent: m.SubmitPrompt
+    target: m.TargetSummary
+    session: str | None
+    turn_id: str
+    signal: CancelSignal = field(default_factory=CancelSignal)
+    handle: object = None
+    cancelling: bool = False
+
+    @property
+    def path(self):
+        return self.target.caps.selected_path
+
+    @property
+    def cancellable(self):
+        return "cancel" in self.target.effective_actions
+
+    @property
+    def ids(self):
+        return self.intent.chat_id, self.turn_id
+
+
+class Controller:
+    """One running surface instance. emit must enqueue events without blocking."""
+
+    def __init__(self, adapter: BackendAdapter, *, state_dir: Path, surface_id: str,
+                 allowed_owners, emit):
+        self._adapter = adapter
+        self._dir = Path(state_dir)
+        self._namespace = (surface_id, adapter.instance_id)
+        self._allowed = frozenset(allowed_owners)
+        self._emit = emit
+        self._lock = threading.RLock()
+        self._threads = set()
+        self._targets = ()
+        self._refresh_id = 0
+        self._applied = 0
+        self._active = {}
+        self._checks = {}
+        self._closed = False
+
+    def _index(self, owner):
+        return Index(self._dir, self._namespace, owner)
+
+    def _refresh(self):
+        with self._lock:
+            self._refresh_id += 1
+            revision = self._refresh_id
+        targets = self._adapter.list_targets()
+        with self._lock:
+            if revision > self._applied:
+                self._targets = tuple(effective_target(t, self._adapter.summary) for t in targets)
+                self._applied = revision
+
+    def _target(self, target_id):
+        return next((t for t in self._targets if t.id == target_id), None)
+
+    def _selected(self, index):
+        target = self._target(index.data["target"])
+        if not target and len(self._targets) == 1 and index.data["target"] is None:
+            target = self._targets[0]
+        return target
+
+    def _scope(self, target):
+        return "backend" if self._adapter.summary.session_scope == "backend" else target.id
+
+    def _snapshot(self, owner, index):
+        target = self._selected(index)
+        session = None
+        tuning = m.SelectedTuning()
+        if target:
+            session = next((s for s in index.summaries(self._scope(target)) if s.active), None)
+            limits = target.caps.limits.history_turns
+            tuning = m.SelectedTuning(effective_model=target.caps.tuning.model.fixed or "Default",
+                                      effective_memory=f"{limits.default} turns" if limits else "Default")
+        active = None
+        turn = self._active.get(owner)
+        if turn:
+            state = "stopping" if turn.signal.stopped.is_set() else "running" if turn.handle else "submitting"
+            active = m.ActiveTurn(turn.turn_id, turn.target.id, state, turn.cancellable)
+        summary = self._adapter.summary
+        office = summary.office_grants & {"overview"} if summary.auth_ok else frozenset()
+        return m.ChatSnapshot(owner, replace(summary, effective_office_actions=office),
+                              self._targets, target.id if target else None,
+                              self._targets[0].id if len(self._targets) == 1 else None,
+                              session, tuning, m.Preferences(index.data["activity"]), active)
+
+    def dispatch(self, intent: m.Intent):
+        if isinstance(intent, m.Shutdown):
+            return self._shutdown(intent.timeout_s)
+        owner = intent.chat_id
+        if owner not in self._allowed or owner.startswith("-"):
+            return None
+        if isinstance(intent, m.CheckTurnStatus):
+            return self._check(owner, intent.turn_id)
+        if isinstance(intent, (m.ListTargets, m.GetOverview, m.SelectTarget)) or (
+                not self._targets and not isinstance(intent, m.CancelTurn)):
+            self._refresh()
+        if isinstance(intent, m.GetOverview):
+            if "overview" not in self._adapter.summary.office_grants:
+                raise m.UiError("Office overview unavailable.")
+            doing = self._adapter.overview()
+            return tuple(m.OverviewEntry(t, doing.get(t.id)) for t in self._targets)
+        with self._lock:
+            if self._closed:
+                raise m.UiError("Controller is shut down.")
+            index = self._index(owner)
+            if not index.claim(getattr(intent, "dedup_key", None)):
+                return None
+            if isinstance(intent, m.CancelTurn):
+                return self._stop(owner, intent.turn_id)
+            if isinstance(intent, m.GetChatSnapshot):
+                return self._snapshot(owner, index)
+            if isinstance(intent, m.ListTargets):
+                return self._targets
+            target = self._selected(index)
+            if isinstance(intent, m.SelectTarget):
+                target = self._target(intent.target_id)
+                self._require(target, "select_target")
+                index.data["target"] = target.id
+                index.save()
+            elif isinstance(intent, m.SubmitPrompt):
+                return self._start(index, intent, target)
+            elif isinstance(intent, m.ListSessions):
+                self._require(target, "list_sessions")
+                return index.summaries(self._scope(target))
+            elif isinstance(intent, m.SetPreference):
+                self._require(target, "activity")
+                if intent.key != "activity" or not (type(intent.value) is bool or intent.value == "toggle"):
+                    raise m.UiError("Invalid preference.")
+                index.data["activity"] = not index.data["activity"] if intent.value == "toggle" else intent.value
+                index.save()
+            elif isinstance(intent, (m.NewSession, m.SelectSession)):
+                if owner in self._active:
+                    self._emit(m.TurnBusy(owner, self._active[owner].turn_id))
+                    return None
+                if isinstance(intent, m.NewSession):
+                    self._require(target, "new_session")
+                    old = index.new(self._scope(target), named=target.caps.supports_named_sessions)
+                    if old and self._adapter.summary.session_scope == "target":
+                        self._spawn(self._forget, target, old["key"], owner)
+                else:
+                    self._require(target, "select_session")
+                    index.select(self._scope(target), intent.session_id)
+            else:
+                raise m.UiError("Unsupported action.")
+            snapshot = self._snapshot(owner, index)
+            self._emit(m.ChatStateChanged(owner, snapshot))
+            return snapshot
+
+    @staticmethod
+    def _require(target, action):
+        if not target or action not in target.effective_actions:
+            raise m.UiError("Action unavailable for this target.")
+
+    def _forget(self, target, session, owner):
+        try:
+            self._adapter.forget(target, session)
+        except m.UiError:
+            self._emit(m.SessionWarning(owner, "Could not confirm removal of the previous context."))
+
+    def _spawn(self, fn, *args):
+        def work():
+            try:
+                fn(*args)
+            finally:
+                with self._lock:
+                    self._threads.discard(threading.current_thread())
+        thread = threading.Thread(target=work, daemon=True)
+        self._threads.add(thread)
+        thread.start()
+
+    def _start(self, index, intent, target):
+        owner = intent.chat_id
+        if owner in self._active:
+            self._emit(m.TurnBusy(owner, self._active[owner].turn_id))
+            return None
+        self._require(target, "submit")
+        turn_id = secrets.token_hex(12)
+        try:
+            valid = (intent.text.strip() and "\0" not in intent.text and
+                     len(intent.text.encode()) <= (target.caps.limits.prompt_bytes or 1048576))
+        except UnicodeError:
+            valid = False
+        if not valid or intent.target_override is not None:
+            self._emit(m.TurnRejected(owner, turn_id, "invalid_request", "Invalid prompt or target."))
+            return None
+        session = None
+        if target.caps.supports_new_session:
+            scope = self._scope(target)
+            if not index.active(scope):
+                index.new(scope, named=target.caps.supports_named_sessions)
+            session = index.active(scope)["key"]
+        turn = _Turn(intent, target, session, turn_id)
+        self._active[owner] = turn
+        self._emit(m.TurnStarted(*turn.ids, target.id, target.label, turn.path, turn.cancellable, intent.prompt_ref))
+        self._spawn(self._run, turn)
+        return turn_id
+
+    def _stop(self, owner, turn_id):
+        turn = self._active.get(owner)
+        if not turn or not turn.cancellable or (turn_id is not None and turn_id != turn.turn_id):
+            return False
+        if not turn.signal.stopped.is_set():
+            turn.signal.stop()
+            self._emit(m.TurnStopping(*turn.ids))
+            self._cancel_if_ready(turn)
+        return True
+
+    def _cancel_if_ready(self, turn):
+        if turn.signal.stopped.is_set() and turn.handle and not turn.cancelling:
+            turn.cancelling = True
+            self._spawn(self._cancel, turn.handle)
+
+    def _cancel(self, handle):
+        try:
+            self._adapter.cancel(handle)
+        except m.UiError:
+            pass  # The reader still decides the result.
+
+    def _execute(self, turn):
+        if turn.signal.stopped.is_set():
+            return Result("cancelled")
+        response = self._adapter.submit(turn.target, turn.path.path_id, turn.session,
+                                        turn.intent.text, {}, turn.signal)
+        if isinstance(response, Rejected):
+            return Result("cancelled") if response.code == "cancelled" else response
+        if not isinstance(response, Accepted):
+            return Result("uncertain")
+        with self._lock:
+            turn.handle = response.handle
+            warnings = ("delivery_unverified",) if turn.target.delivery_unverified else ()
+            self._emit(m.TurnAccepted(*turn.ids, turn.intent.prompt_ref, turn.target.id,
+                                      turn.target.label, turn.path, False, warnings))
+            self._cancel_if_ready(turn)
+        for event in self._adapter.events(turn.handle):
+            if isinstance(event, Result):
+                return event
+            if isinstance(event, Progress):
+                self._emit(m.TurnProgress(*turn.ids, event.kind, event.call_id, event.name, event.state))
+            elif isinstance(event, Text):
+                cls = m.TurnTextReplace if event.replace else m.TurnTextDelta
+                self._emit(cls(*turn.ids, event.segment_id, event.text))
+        return Result("uncertain")
+
+    def _run(self, turn):
+        try:
+            try:
+                result = self._execute(turn)
+            finally:
+                if turn.handle:
+                    self._adapter.close(turn.handle)
+        except Exception:
+            # Isolate workers and never forward exceptions carrying HTTP data.
+            result = Result("uncertain", error_code="reader_lost")
+        with self._lock:
+            self._active.pop(turn.intent.chat_id, None)
+            if isinstance(result, Rejected):
+                self._emit(m.TurnRejected(*turn.ids, result.code, result.message))
+                return
+            check = bool(turn.handle and (result.outcome == "uncertain" or "reply_unavailable" in result.warnings))
+            if check:
+                self._checks[turn.ids] = turn.handle
+                if len(self._checks) > 128:
+                    self._checks.pop(next(iter(self._checks)))
+            self._emit(m.TurnTerminal(*turn.ids, result.outcome, result.final_text, result.error_code,
+                                      result.error_text, result.warnings, result.usage, check))
+
+    def _check(self, owner, turn_id):
+        with self._lock:
+            handle = self._checks.get((owner, turn_id))
+        if not handle:
+            raise m.UiError("No recovery reference for this turn.")
+        result = self._adapter.status(handle)
+        with self._lock:
+            if result.final_text and self._checks.pop((owner, turn_id), None) is None:
+                raise m.UiError("Answer already recovered.")
+        return m.TurnCheckResult(owner, turn_id, result.outcome, result.final_text,
+                                 result.error_text or result.outcome, result.warnings)
+
+    def _shutdown(self, timeout):
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            self._closed = True
+            for owner in self._active:
+                self._stop(owner, None)
+            workers = list(self._threads)
+        for thread in workers:
+            if thread is not threading.current_thread():
+                thread.join(max(0, deadline - time.monotonic()))
