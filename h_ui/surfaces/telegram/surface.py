@@ -442,7 +442,11 @@ class TelegramSurface:
     def _switch_target_by_name(self, cid: int, name: str, dedup_key: str) -> None:
         targets = self._controller.dispatch(ListTargets(str(cid))) or ()
         match = next(
-            (t for t in targets if t.id.lower() == name or (t.cli and t.cli.lower() == name)),
+            (
+                t
+                for t in targets
+                if t.label.lower() == name or (t.cli and t.cli.lower() == name)
+            ),
             None,
         )
         if match is None:
@@ -720,6 +724,8 @@ class TelegramSurface:
         if event.outcome == "completed":
             if isinstance(event.final_text, str) and event.final_text.strip():
                 return event.final_text, True
+            if "reply_unavailable" in event.warnings:
+                return REPLY_UNAVAILABLE_TEXT, False
             return "Completed without text.", False
         if event.outcome == "cancelled":
             return (bubble.cancelled_text() if bubble is not None else "⏹ Stopped."), False
