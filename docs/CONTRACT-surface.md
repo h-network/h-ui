@@ -66,7 +66,8 @@ TargetCaps {
   supports_new_session:    bool               # /new (and /forget)
   supports_attachments:    bool               # post-PoC (gated off in PoC effective_actions)
   tuning: {
-    model:         { mode: fixed | allowed | preferences | none, fixed?: str, choices: [str] }
+    model:         { mode: fixed | allowed | unrestricted | none, fixed?: str, choices: [str] }
+                                              # unrestricted: allowed=null (any valid model; choices are preferences)
     efforts:       [str]                      # empty when unsupported
     profiles:      [{ name: str, default_history_turns?: int }]
     profile_fixed: bool                       # true when pinned by operator config
@@ -137,7 +138,7 @@ Every state-mutating intent accepts an optional `dedup_key: str?` (e.g. Telegram
 | `GetChatSnapshot` | `(chat_id)` | Returns current `ChatSnapshot`. |
 | `SubmitPrompt` | `(chat_id, text, prompt_ref?, dedup_key?, target_override?)` | Checks dedup and busy state synchronously; snapshots intended target (CAS); mints opaque local `turn_id` **before any adapter I/O**; emits `TurnStarted` (or `TurnBusy`); executes `adapter.submit()` and event streaming off the caller's thread. `target_override` (post-PoC `@agent`) routes one turn without mutating `selected_target_id`. |
 | `CancelTurn` | `(chat_id, turn_id?)` | Non-blocking. Targets `turn_id` if given (ignoring mismatches so stale Stop buttons cannot cancel a newer turn), or the chat's active turn. Sets the pre-allocated cancel signal, emits `TurnStopping`, and invokes `adapter.cancel()` / stream abort off the caller's thread. |
-| `CheckTurnStatus` | `(chat_id, turn_id)` | Manual recovery lookup for an `uncertain` or `reply_unavailable` turn when `can_check_status == true`. Uses `selected_path.status_lookup` (`job` or `delivery`) inside the adapter without exposing wire IDs to the surface; returns updated `TurnTerminal` or status summary. |
+| `CheckTurnStatus` | `(chat_id, turn_id)` | Manual recovery lookup for an `uncertain` or `reply_unavailable` turn when `can_check_status == true`. Uses the turn's **original frozen path** (`status_lookup`: `job` or `delivery`) inside the adapter without exposing wire IDs to the surface; returns a `TurnCheckResult` (status summary or recovered answer for that `turn_id`), **never** a second `TurnTerminal`. |
 | `Shutdown` | `(timeout_s)` | Cancels active turns, stops background feed readers, and drains workers within `timeout_s`. |
 
 ### 3.2 Target Selection, Tuning & Preferences
@@ -146,7 +147,7 @@ Every state-mutating intent accepts an optional `dedup_key: str?` (e.g. Telegram
 |---|---|---|
 | `ListTargets` | `(chat_id)` | Refreshes roster/presence via adapter, reconciles stale `selected_target_id` with CAS (auto-selecting sole available target when unset), returns `[TargetSummary]`. |
 | `SelectTarget` | `(chat_id, target_id, dedup_key?)` | Validates `target_id` against current roster/grants. When `session_scope == "backend"` (`h-agent`), **preserves `active_session` and `history_turns`** while clearing CLI-specific `model`, `effort`, and non-fixed `profile`. When `session_scope == "target"` (`h-mesh`), switches active office agent (CAS). Emits `ChatStateChanged`. |
-| `SetTuning` | `(chat_id, field: model \| effort \| profile \| history_turns, value: str \| int \| None, dedup_key?)` | Validates against `TargetCaps` and `Grants` (respecting `model.mode == fixed`, explicit empty `allowed`, `profile_fixed`, and `limits.history_turns.max`). Emits `ChatStateChanged`. |
+| `SetTuning` | `(chat_id, field: model \| effort \| profile \| history_turns, value: str \| int \| None, dedup_key?)` | Validates against `TargetCaps` and `Grants` (respecting `model.mode == fixed`, explicit empty `allowed`, `unrestricted` preference suggestions, `profile_fixed`, and `limits.history_turns.max`). Emits `ChatStateChanged`. |
 | `ToggleRecall` | `(chat_id, dedup_key?)` | Compatibility shortcut for `h-agent` `/recall`: changes any positive `history_turns` or inherited default (`None`) to `0` (`Off`), and toggles `0` back to `None` (inheriting profile/service default, not restoring the prior integer). `0` still saves successful exchanges. Emits `ChatStateChanged`. |
 | `SetPreference` | `(chat_id, key: activity, value: bool \| "toggle", dedup_key?)` | Persists per-chat preference (`activity`), independent of text streaming and receipts. Emits `ChatStateChanged`. |
 
@@ -261,6 +262,15 @@ TurnTerminal {
   can_check_status: bool                      # true when CheckTurnStatus(chat_id, turn_id) is available
 }
 ```
+
+TurnCheckResult {                             # returned directly by CheckTurnStatus (never a second TurnTerminal)
+  chat_id:          str
+  turn_id:          str
+  state:            running | completed | failed | cancelled | uncertain
+  recovered_text:   str?                      # recovered authoritative answer, if found
+  summary:          str                       # redacted user-safe status summary
+  warnings:         [WarningCode]
+}
 
 **Canonical `WarningCode` values:** `storage_failed`, `reply_unavailable`, `delivery_unverified`, `usage_incomplete`.
 
