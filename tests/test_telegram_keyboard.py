@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 import unittest
 
+from h_ui.core import TurnTerminal
 from h_ui.surfaces.telegram.keyboard import (
     build_commands,
     build_keyboard,
@@ -13,6 +14,7 @@ from h_ui.surfaces.telegram.keyboard import (
     format_status,
     parse_command,
 )
+from h_ui.surfaces.telegram.surface import REPLY_UNAVAILABLE_TEXT, UNCERTAIN_TEXT, TelegramSurface
 
 
 def _agent_snapshot(*, activity: bool = True, multi_cli: bool = True):
@@ -149,6 +151,22 @@ class TelegramKeyboardTests(unittest.TestCase):
                     seen.append(act["value"])
         self.assertEqual(seen, [c[0] for c in choices])
         self.assertIn("● Choice 2", [b["text"] for row in pages[0]["markup"]["inline_keyboard"] for b in row])
+
+    def test_terminal_formatting_prioritizes_reply_unavailable_and_storage_failed(self):
+        ev_reply_unavail = TurnTerminal("11", "t1", "completed", None, warnings=("reply_unavailable",))
+        self.assertEqual(TelegramSurface._format_terminal(ev_reply_unavail, None), (REPLY_UNAVAILABLE_TEXT, False))
+
+        ev_empty = TurnTerminal("11", "t2", "completed", "   \n")
+        self.assertEqual(TelegramSurface._format_terminal(ev_empty, None), ("Completed without text.", False))
+
+        ev_storage = TurnTerminal("11", "t3", "failed", "kept answer", error_code="storage_failed", warnings=("storage_failed",))
+        self.assertEqual(
+            TelegramSurface._format_terminal(ev_storage, None),
+            ("Could not save this exchange.\n\nkept answer", True),
+        )
+
+        ev_uncertain = TurnTerminal("11", "t4", "uncertain")
+        self.assertEqual(TelegramSurface._format_terminal(ev_uncertain, None), (UNCERTAIN_TEXT, False))
 
 
 if __name__ == "__main__":
