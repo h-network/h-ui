@@ -31,6 +31,7 @@ from .keyboard import (
     nonce,
     parse_command,
 )
+from .surface import TelegramSurface
 
 __all__ = [
     "ALLOWED_UPDATE_TYPES",
@@ -48,6 +49,7 @@ __all__ = [
     "TELEGRAM_MAX_UTF16",
     "TelegramApi",
     "TelegramError",
+    "TelegramSurface",
     "build_commands",
     "build_keyboard",
     "build_picker",

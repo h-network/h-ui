@@ -251,7 +251,11 @@ def format_status(snapshot: Any) -> str:
     act_pref = "On" if getattr(snapshot.preferences, "activity", True) else "Off"
 
     if getattr(backend, "kind", "agent") == "agent":
-        target_label = getattr(target, "label", "Unavailable") if target is not None else "Unavailable"
+        if target is not None:
+            cli_name = getattr(target, "cli", None) or getattr(target, "id", "")
+            target_label = CLI_LABELS.get(cli_name, getattr(target, "label", cli_name))
+        else:
+            target_label = "Unavailable"
         session = snapshot.active_session
         session_label = session.label if session is not None else "No active chat"
         lines = [

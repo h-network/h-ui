@@ -1,0 +1,777 @@
+"""Telegram surface wiring Bot API transport, access gate, bubble, and keyboard to h_ui.core.
+
+Architecture:
+- `handle_update(update)` runs on the polling thread:
+  1. Single-decision routing & fail-closed private-chat authorization (`AccessGate`).
+  2. Immediate non-blocking `CancelTurn` + `bubble.mark_stopping()` on Stop taps
+     and `/cancel` (never waits behind slow HTTP on any chat).
+  3. All other authorized updates enqueue onto a per-chat FIFO command worker
+     (created lazily only for authorized chats; worker exceptions isolated).
+- `Controller` emits `UiEvent`s non-blockingly into `events_queue`; a lightweight
+  router fans events out to per-chat FIFO event workers so causal turn ordering
+  (`TurnStarted -> TurnAccepted -> TurnProgress/Text -> TurnTerminal`) is preserved
+  per chat while slow Telegram HTTP on one chat never stalls another chat or SSE reads.
+"""
+from __future__ import annotations
+
+from contextlib import suppress
+from dataclasses import dataclass
+import queue
+import re
+import secrets
+import sys
+import threading
+import time
+from typing import Any
+
+from h_ui.core import (
+    CancelTurn,
+    ChatSnapshot,
+    ChatStateChanged,
+    CheckTurnStatus,
+    GetChatSnapshot,
+    GetOverview,
+    ListSessions,
+    ListTargets,
+    NewSession,
+    SelectSession,
+    SelectTarget,
+    SessionWarning,
+    SetPreference,
+    Shutdown,
+    SubmitPrompt,
+    TurnAccepted,
+    TurnBusy,
+    TurnProgress,
+    TurnRejected,
+    TurnStarted,
+    TurnStopping,
+    TurnTerminal,
+    TurnTextDelta,
+    TurnTextReplace,
+    UiError,
+)
+
+from .access import AccessGate, AuthorizedUpdate
+from .api import TelegramApi, TelegramError, chunks, poll
+from .bubble import LiveBubble
+from .keyboard import (
+    CLI_LABELS,
+    build_commands,
+    build_keyboard,
+    build_picker,
+    format_help,
+    format_overview,
+    format_status,
+    nonce,
+    parse_command,
+)
+
+BUSY_TEXT = "Still working. Use Stop or /cancel before starting another run."
+UNCERTAIN_TEXT = "Run outcome unknown. Check history or workspace before repeating the request."
+REPLY_UNAVAILABLE_TEXT = "Run completed, but the reply could not be read in time."
+_STOP_SENTINEL = object()
+
+
+@dataclass
+class _TurnView:
+    turn_id: str
+    bubble: LiveBubble | None
+    stop_data: str | None
+    prompt_ref: str | None
+    target_label: str
+    streaming: bool
+
+
+class _FifoWorker:
+    """Single-thread FIFO queue worker with isolated exception handling."""
+
+    def __init__(self, name: str, handler) -> None:
+        self._handler = handler
+        self._queue: queue.Queue[Any] = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name=name, daemon=True)
+        self._thread.start()
+
+    def submit(self, item: Any) -> None:
+        self._queue.put(item)
+
+    def stop(self) -> None:
+        self._queue.put(_STOP_SENTINEL)
+
+    def join(self, timeout: float | None = None) -> None:
+        self._thread.join(timeout=timeout)
+
+    def _run(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is _STOP_SENTINEL:
+                self._queue.task_done()
+                return
+            try:
+                self._handler(item)
+            except Exception:
+                print("telegram: worker failed handling an item.", file=sys.stderr)
+            finally:
+                self._queue.task_done()
+
+
+class TelegramSurface:
+    """Connects `TelegramApi` + `AccessGate` to a `h_ui.core.Controller`."""
+
+    def __init__(
+        self,
+        api: TelegramApi,
+        controller: Any,
+        allowed_chat_ids: frozenset[int] | set[int] | tuple[int, ...],
+        events_queue: queue.Queue[Any],
+        stop_event: threading.Event | None = None,
+        *,
+        edit_interval: float = 1.0,
+        typing_interval: float = 4.5,
+    ) -> None:
+        self._api = api
+        self._controller = controller
+        self._access = AccessGate(allowed_chat_ids)
+        self._events_queue = events_queue
+        self._stop = stop_event if stop_event is not None else threading.Event()
+        self._edit_interval = edit_interval
+        self._typing_interval = typing_interval
+
+        self._lock = threading.RLock()
+        self._cmd_workers: dict[int, _FifoWorker] = {}
+        self._event_workers: dict[int, _FifoWorker] = {}
+        self._snapshots: dict[int, ChatSnapshot] = {}
+        self._turns: dict[tuple[int, str], _TurnView] = {}
+        self._active_turn_id: dict[int, str] = {}
+        self._menus: dict[int, dict[str, Any]] = {}
+        self._checks: dict[tuple[int, str], str] = {}  # (chat_id, token) -> turn_id
+
+        self._event_router = threading.Thread(
+            target=self._route_events_loop,
+            name="tg-event-router",
+            daemon=True,
+        )
+        self._event_router.start()
+
+    def _get_cmd_worker(self, chat_id: int) -> _FifoWorker:
+        with self._lock:
+            worker = self._cmd_workers.get(chat_id)
+            if worker is None:
+                worker = _FifoWorker(f"tg-cmd-{chat_id}", self._handle_authorized)
+                self._cmd_workers[chat_id] = worker
+            return worker
+
+    def _get_event_worker(self, chat_id: int) -> _FifoWorker:
+        with self._lock:
+            worker = self._event_workers.get(chat_id)
+            if worker is None:
+                worker = _FifoWorker(f"tg-evt-{chat_id}", self._render_event)
+                self._event_workers[chat_id] = worker
+            return worker
+
+    def _route_events_loop(self) -> None:
+        while True:
+            event = self._events_queue.get()
+            if event is _STOP_SENTINEL:
+                self._events_queue.task_done()
+                return
+            raw_cid = getattr(event, "chat_id", None)
+            try:
+                cid = int(raw_cid)
+            except (TypeError, ValueError):
+                self._events_queue.task_done()
+                continue
+            self._get_event_worker(cid).submit(event)
+            self._events_queue.task_done()
+
+    def _send_text(
+        self,
+        chat_id: int,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+        retry: bool = True,
+    ) -> dict[str, Any]:
+        parts = list(chunks(text)) or ["(empty)"]
+        last_sent: dict[str, Any] = {}
+        for idx, part in enumerate(parts):
+            markup = reply_markup if idx == len(parts) - 1 else None
+            last_sent = self._api.send_message(chat_id, part, reply_markup=markup, retry=retry)
+        return last_sent
+
+    def _answer_cb_async(self, query_id: str, text: str = "", *, show_alert: bool = False) -> None:
+        if not query_id:
+            return
+
+        def _work() -> None:
+            with suppress(TelegramError):
+                self._api.answer_callback_query(query_id, text=text, show_alert=show_alert)
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _prime_snapshot(self, chat_id: int) -> ChatSnapshot | None:
+        with self._lock:
+            cached = self._snapshots.get(chat_id)
+        if cached is not None:
+            return cached
+        snap = self._controller.dispatch(GetChatSnapshot(str(chat_id)))
+        if isinstance(snap, ChatSnapshot):
+            with self._lock:
+                self._snapshots[chat_id] = snap
+            return snap
+        return None
+
+    def _fresh_snapshot(self, chat_id: int) -> ChatSnapshot | None:
+        snap = self._controller.dispatch(GetChatSnapshot(str(chat_id)))
+        if isinstance(snap, ChatSnapshot):
+            with self._lock:
+                self._snapshots[chat_id] = snap
+            return snap
+        return None
+
+    def _try_immediate_stop_callback(self, auth: AuthorizedUpdate) -> bool:
+        """Handle inline Stop button immediately off the polling thread without blocking."""
+        data = auth.payload.get("data")
+        if not isinstance(data, str) or not data.startswith("stop:"):
+            return False
+        msg = auth.payload.get("message")
+        mid = msg.get("message_id") if isinstance(msg, dict) else None
+        qid = auth.payload.get("id") or ""
+        with self._lock:
+            active_tid = self._active_turn_id.get(auth.chat_id)
+            view = self._turns.get((auth.chat_id, active_tid)) if active_tid else None
+        if (
+            view is not None
+            and view.stop_data
+            and secrets.compare_digest(data, view.stop_data)
+            and (view.bubble is None or view.bubble.owns_message(mid))
+        ):
+            if view.bubble is not None:
+                view.bubble.mark_stopping()
+            self._controller.dispatch(CancelTurn(str(auth.chat_id), view.turn_id, str(auth.update_id)))
+            self._answer_cb_async(qid, "Stopping…")
+            return True
+        self._answer_cb_async(qid, "Expired. That run has already ended.")
+        return True
+
+    def _try_immediate_cancel_command(self, auth: AuthorizedUpdate) -> bool:
+        text = auth.payload.get("text")
+        if not isinstance(text, str):
+            return False
+        cmd, _ = parse_command(text)
+        if cmd != "cancel":
+            return False
+        with self._lock:
+            active_tid = self._active_turn_id.get(auth.chat_id)
+            view = self._turns.get((auth.chat_id, active_tid)) if active_tid else None
+        if view is not None:
+            if view.bubble is not None:
+                view.bubble.mark_stopping()
+            cancelled = self._controller.dispatch(CancelTurn(str(auth.chat_id), view.turn_id, str(auth.update_id)))
+            if cancelled:
+                return True
+        # No active turn (or already ended) — enqueue reply off polling thread.
+        self._get_cmd_worker(auth.chat_id).submit(("no_active_run", auth.chat_id))
+        return True
+
+    def handle_update(self, update: dict[str, Any]) -> None:
+        """Polling-thread entrypoint: authorize, handle fast Stop, dispatch to per-chat worker."""
+        auth = self._access.authorize(update)
+        if auth is None:
+            return
+        if auth.kind == "edited_message":
+            # An edit is not a send; decline silently so edits never re-prompt.
+            return
+        if auth.kind == "callback_query":
+            if self._try_immediate_stop_callback(auth):
+                return
+        elif auth.kind == "message":
+            if self._try_immediate_cancel_command(auth):
+                return
+        self._get_cmd_worker(auth.chat_id).submit(auth)
+
+    def _handle_authorized(self, item: Any) -> None:
+        if isinstance(item, tuple) and item[0] == "no_active_run":
+            with suppress(TelegramError):
+                self._send_text(item[1], "No active run.")
+            return
+        auth: AuthorizedUpdate = item
+        try:
+            if auth.kind == "callback_query":
+                self._handle_callback(auth)
+            elif auth.kind == "message":
+                self._handle_message(auth)
+        except UiError as exc:
+            with suppress(TelegramError):
+                self._send_text(auth.chat_id, str(exc))
+        except TelegramError:
+            print("telegram: failed to send response.", file=sys.stderr)
+
+    def _handle_message(self, auth: AuthorizedUpdate) -> None:
+        cid = auth.chat_id
+        text = auth.payload.get("text")
+        if not isinstance(text, str) or not text.strip():
+            self._send_text(cid, "Send a text message.")
+            return
+
+        cmd, arg = parse_command(text)
+        if cmd is not None:
+            self._handle_command(cid, auth.update_id, cmd, arg)
+            return
+
+        # Ordinary prompt: prime targets on worker if needed, then submit.
+        snap = self._prime_snapshot(cid)
+        if snap is not None and snap.selected_target_id is None and snap.targets:
+            self._open_target_picker(cid, page=0)
+            return
+        with self._lock:
+            self._menus.pop(cid, None)
+        mid = auth.payload.get("message_id")
+        prompt_ref = str(mid) if type(mid) is int and mid > 0 else None
+        self._controller.dispatch(
+            SubmitPrompt(
+                chat_id=str(cid),
+                text=text,
+                prompt_ref=prompt_ref,
+                dedup_key=str(auth.update_id),
+            )
+        )
+
+    def _handle_command(self, cid: int, update_id: int, cmd: str, arg: str) -> None:
+        uid = str(update_id)
+        if cmd in ("start", "help"):
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            self._send_text(cid, format_help(snap), reply_markup=build_keyboard(snap))
+            return
+
+        if cmd == "menu":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            self._send_text(cid, "Keyboard restored.", reply_markup=build_keyboard(snap))
+            return
+
+        if cmd == "hide":
+            self._send_text(
+                cid,
+                "Menu hidden. Send /menu to bring it back.",
+                reply_markup={"remove_keyboard": True},
+            )
+            return
+
+        if cmd == "status":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            self._send_text(cid, format_status(snap), reply_markup=build_keyboard(snap))
+            return
+
+        if cmd == "overview":
+            entries = self._controller.dispatch(GetOverview(str(cid)))
+            snap = self._fresh_snapshot(cid)
+            if entries is None or snap is None:
+                return
+            self._send_text(
+                cid,
+                format_overview(list(entries), snap.selected_target_id),
+                reply_markup=build_keyboard(snap),
+            )
+            return
+
+        if cmd in ("agents", "cli") or cmd.startswith("cli:"):
+            if cmd.startswith("cli:"):
+                desired = cmd.partition(":")[2]
+                self._switch_target_by_name(cid, desired, uid)
+                return
+            if cmd == "cli" and arg:
+                self._switch_target_by_name(cid, arg.lower(), uid)
+                return
+            self._open_target_picker(cid, page=0)
+            return
+
+        if cmd == "sessions":
+            snap = self._fresh_snapshot(cid)
+            if snap is not None and snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            self._open_sessions_picker(cid, page=0)
+            return
+
+        if cmd == "new":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            if snap.active_turn is not None:
+                self._send_text(cid, BUSY_TEXT)
+                return
+            if snap.backend.kind == "agent":
+                menu = build_picker(
+                    "new",
+                    "Start a fresh conversation? You can reopen this one from /sessions.",
+                    [],
+                    None,
+                    extra_rows=[[("✨ Start fresh", {"reset": True})]],
+                )
+                sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+                with self._lock:
+                    self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+                return
+            updated = self._controller.dispatch(NewSession(str(cid), dedup_key=uid))
+            if isinstance(updated, ChatSnapshot):
+                self._send_text(cid, "Started a fresh conversation thread.", reply_markup=build_keyboard(updated))
+            return
+
+        if cmd == "activity":
+            choice = arg.lower()
+            if choice not in ("", "on", "off"):
+                self._send_text(cid, "Use /activity on or /activity off.")
+                return
+            value: bool | str = "toggle" if not choice else (choice == "on")
+            updated = self._controller.dispatch(SetPreference(str(cid), "activity", value, dedup_key=uid))
+            if isinstance(updated, ChatSnapshot):
+                self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
+            return
+
+        self._send_text(cid, f"Unknown command: /{cmd}. Send /help for available commands.")
+
+    def _switch_target_by_name(self, cid: int, name: str, dedup_key: str) -> None:
+        targets = self._controller.dispatch(ListTargets(str(cid))) or ()
+        match = next(
+            (t for t in targets if t.id.lower() == name or (t.cli and t.cli.lower() == name)),
+            None,
+        )
+        if match is None:
+            snap = self._fresh_snapshot(cid)
+            markup = build_keyboard(snap) if snap is not None else None
+            self._send_text(cid, "Target unavailable.", reply_markup=markup)
+            return
+        updated = self._controller.dispatch(SelectTarget(str(cid), match.id, dedup_key=dedup_key))
+        if isinstance(updated, ChatSnapshot):
+            self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
+
+    def _open_target_picker(self, cid: int, *, page: int = 0) -> None:
+        targets = list(self._controller.dispatch(ListTargets(str(cid))) or ())
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        if not targets:
+            self._send_text(cid, "No targets available.", reply_markup=build_keyboard(snap))
+            return
+        if snap.backend.kind == "mesh":
+            choices = [(t.id, f"{t.label} [{t.port_type}] — {t.presence}") for t in targets]
+            prompt = "Choose an active office agent:"
+        else:
+            choices = [(t.id, CLI_LABELS.get(t.cli or "", t.label)) for t in targets]
+            prompt = "Choose a CLI for this conversation:"
+        menu = build_picker("target", prompt, choices, snap.selected_target_id, page=page)
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_sessions_picker(self, cid: int, *, page: int = 0) -> None:
+        sessions = list(self._controller.dispatch(ListSessions(str(cid))) or ())
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        choices = [(s.id, s.label) for s in sessions]
+        selected = snap.active_session.id if snap.active_session is not None else None
+        prompt = "Resume a conversation." if choices else "No saved conversations."
+        menu = build_picker(
+            "sessions",
+            prompt,
+            choices,
+            selected,
+            page=page,
+            extra_rows=[[("✨ Start fresh", {"reset": True})]],
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _handle_callback(self, auth: AuthorizedUpdate) -> None:
+        cid = auth.chat_id
+        qid = auth.payload.get("id") or ""
+        data = auth.payload.get("data") or ""
+        msg = auth.payload.get("message")
+        mid = msg.get("message_id") if isinstance(msg, dict) else None
+
+        if isinstance(data, str) and data.startswith("check:"):
+            token = data.partition(":")[2]
+            with self._lock:
+                turn_id = self._checks.get((cid, token))
+            if not turn_id:
+                self._answer_cb_async(qid, "Status check expired.")
+                return
+            self._answer_cb_async(qid, "Checking status…")
+            result = self._controller.dispatch(CheckTurnStatus(str(cid), turn_id))
+            if result is None:
+                return
+            if result.recovered_text and result.recovered_text.strip():
+                with self._lock:
+                    self._checks.pop((cid, token), None)
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_reply_markup(cid, mid)
+                self._send_text(cid, result.recovered_text)
+            else:
+                self._send_text(cid, f"Turn status · {result.summary}")
+            return
+
+        with self._lock:
+            menu = self._menus.get(cid)
+        key, _, index = data.partition(":") if isinstance(data, str) else ("", "", "")
+        if (
+            not menu
+            or key != menu["id"]
+            or mid != menu.get("message_id")
+            or not re.fullmatch(r"[0-9]{1,2}", index)
+            or int(index) >= len(menu["actions"])
+        ):
+            self._answer_cb_async(qid, "Expired. Open the menu again.")
+            return
+
+        with self._lock:
+            if self._menus.get(cid) is not menu:
+                self._answer_cb_async(qid, "Expired. Open the menu again.")
+                return
+            del self._menus[cid]
+
+        action = menu["actions"][int(index)]
+        self._answer_cb_async(qid)
+        uid = str(auth.update_id)
+        closed = "Cancelled." if action.get("dismiss") else menu["text"]
+        updated: ChatSnapshot | None = None
+
+        if "page" in action:
+            with suppress(TelegramError):
+                self._api.edit_message_text(cid, mid, closed, retry=False)
+            if menu["field"] == "target":
+                self._open_target_picker(cid, page=action["page"])
+            elif menu["field"] == "sessions":
+                self._open_sessions_picker(cid, page=action["page"])
+            return
+
+        if action.get("reset"):
+            updated = self._controller.dispatch(NewSession(str(cid), dedup_key=uid))
+            closed = "New conversation started." if updated is not None else "Could not start a new conversation."
+        elif "value" in action:
+            field = menu["field"]
+            value = action["value"]
+            if field == "target":
+                updated = self._controller.dispatch(SelectTarget(str(cid), value, dedup_key=uid))
+                closed += " ✓"
+            elif field == "sessions":
+                updated = self._controller.dispatch(SelectSession(str(cid), value, dedup_key=uid))
+                closed += " ✓"
+
+        if mid is not None:
+            with suppress(TelegramError):
+                self._api.edit_message_text(cid, mid, closed, retry=False)
+
+        if isinstance(updated, ChatSnapshot):
+            self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
+
+    # ------------------------------------------------------------------
+    # UiEvent rendering (per-chat FIFO event worker)
+    # ------------------------------------------------------------------
+
+    def _render_event(self, event: Any) -> None:
+        cid = int(event.chat_id)
+
+        if isinstance(event, ChatStateChanged):
+            with self._lock:
+                self._snapshots[cid] = event.snapshot
+            return
+
+        if isinstance(event, SessionWarning):
+            with suppress(TelegramError):
+                self._send_text(cid, "⚠️ " + event.message)
+            return
+
+        if isinstance(event, TurnBusy):
+            with suppress(TelegramError):
+                self._send_text(cid, BUSY_TEXT)
+            return
+
+        if isinstance(event, TurnStarted):
+            with self._lock:
+                snap = self._snapshots.get(cid)
+            show_activity = bool(snap.preferences.activity) if snap is not None else True
+            streaming = bool(event.selected_path.supports_streaming)
+            stop_data = f"stop:{nonce()}" if (event.cancellable and streaming) else None
+            bubble: LiveBubble | None = None
+            if streaming:
+                bubble = LiveBubble(
+                    self._api,
+                    cid,
+                    event.target_label,
+                    stop_data,
+                    show_activity=show_activity,
+                    edit_interval=self._edit_interval,
+                    typing_interval=self._typing_interval,
+                )
+            view = _TurnView(
+                turn_id=event.turn_id,
+                bubble=bubble,
+                stop_data=stop_data,
+                prompt_ref=event.prompt_ref,
+                target_label=event.target_label,
+                streaming=streaming,
+            )
+            with self._lock:
+                self._turns[(cid, event.turn_id)] = view
+                self._active_turn_id[cid] = event.turn_id
+            if bubble is not None:
+                with suppress(TelegramError):
+                    bubble.start()
+            return
+
+        if isinstance(event, TurnAccepted):
+            with self._lock:
+                view = self._turns.get((cid, event.turn_id))
+            prompt_mid = None
+            if event.prompt_ref and event.prompt_ref.isdigit():
+                prompt_mid = int(event.prompt_ref)
+            reacted = False
+            if prompt_mid:
+                if view is not None and view.bubble is not None:
+                    reacted = view.bubble.react_received(prompt_mid)
+                else:
+                    try:
+                        self._api.set_message_reaction(cid, prompt_mid, "👀")
+                        reacted = True
+                    except TelegramError:
+                        reacted = False
+            # Async non-streaming fallback confirmation (tmux path).
+            if not event.selected_path.supports_streaming:
+                unverified = "delivery_unverified" in event.warnings
+                if not reacted or event.routed_implicitly or unverified:
+                    notice = f"✅ Sent to {event.target_label}."
+                    if unverified:
+                        notice += " A prior delivery remains unverified; this send is fresh evidence."
+                    with suppress(TelegramError):
+                        self._send_text(cid, notice)
+            return
+
+        if isinstance(event, TurnRejected):
+            view = self._pop_turn(cid, event.turn_id)
+            text = f"Request rejected · {event.reason_code}"
+            if view is not None and view.bubble is not None:
+                with suppress(TelegramError):
+                    view.bubble.finish(text, outcome="failed", has_output=False)
+            else:
+                with suppress(TelegramError):
+                    self._send_text(cid, text)
+            return
+
+        if isinstance(event, TurnStopping):
+            with self._lock:
+                view = self._turns.get((cid, event.turn_id))
+            if view is not None and view.bubble is not None:
+                view.bubble.mark_stopping()
+            return
+
+        if isinstance(event, TurnProgress):
+            with self._lock:
+                view = self._turns.get((cid, event.turn_id))
+            if view is not None and view.bubble is not None:
+                view.bubble.on_progress(event.kind, call_id=event.call_id, name=event.name, state=event.state)
+            return
+
+        if isinstance(event, TurnTextDelta):
+            with self._lock:
+                view = self._turns.get((cid, event.turn_id))
+            if view is not None and view.bubble is not None:
+                view.bubble.on_text_delta(event.segment_id, event.delta)
+            return
+
+        if isinstance(event, TurnTextReplace):
+            with self._lock:
+                view = self._turns.get((cid, event.turn_id))
+            if view is not None and view.bubble is not None:
+                view.bubble.on_text_replace(event.segment_id, event.text)
+            return
+
+        if isinstance(event, TurnTerminal):
+            view = self._pop_turn(cid, event.turn_id)
+            bubble = view.bubble if view is not None else None
+            text, has_output = self._format_terminal(event, bubble)
+            if bubble is not None:
+                with suppress(TelegramError):
+                    bubble.finish(text, outcome=event.outcome, has_output=has_output)
+            else:
+                with suppress(TelegramError):
+                    self._send_text(cid, text)
+            if event.can_check_status:
+                token = nonce()
+                with self._lock:
+                    self._checks[(cid, token)] = event.turn_id
+                markup = {"inline_keyboard": [[{"text": "🔍 Check status", "callback_data": f"check:{token}"}]]}
+                with suppress(TelegramError):
+                    self._send_text(cid, "Use Check status to verify the outcome before retrying.", reply_markup=markup)
+
+    @staticmethod
+    def _format_terminal(event: TurnTerminal, bubble: LiveBubble | None) -> tuple[str, bool]:
+        if event.outcome == "completed":
+            if isinstance(event.final_text, str) and event.final_text.strip():
+                return event.final_text, True
+            return "Completed without text.", False
+        if event.outcome == "cancelled":
+            return (bubble.cancelled_text() if bubble is not None else "⏹ Stopped."), False
+        if event.outcome == "failed":
+            if "storage_failed" in event.warnings and isinstance(event.final_text, str) and event.final_text.strip():
+                return "Could not save this exchange.\n\n" + event.final_text, True
+            code = event.error_code or "error"
+            return f"Run failed · {code}", False
+        if "reply_unavailable" in event.warnings:
+            return REPLY_UNAVAILABLE_TEXT, False
+        return UNCERTAIN_TEXT, False
+
+    def _pop_turn(self, chat_id: int, turn_id: str) -> _TurnView | None:
+        with self._lock:
+            view = self._turns.pop((chat_id, turn_id), None)
+            if self._active_turn_id.get(chat_id) == turn_id:
+                self._active_turn_id.pop(chat_id, None)
+            return view
+
+    def run_polling(self, *, poll_timeout: int = 25) -> None:
+        """Register initial slash commands (best-effort) and long-poll until stopped."""
+        commands: list[dict[str, str]] | None = None
+        if self._access.allowed_private_ids:
+            first_cid = min(self._access.allowed_private_ids)
+            with suppress(UiError):
+                snap = self._fresh_snapshot(first_cid)
+                if snap is not None:
+                    commands = build_commands(snap)
+        poll(self._api, self.handle_update, self._stop, commands=commands, poll_timeout=poll_timeout)
+
+    def stop(self, *, timeout_s: float = 3.0) -> None:
+        """Stop polling, cancel active turns in Core, and drain workers within `timeout_s`."""
+        self._stop.set()
+        self._api.abort_poll()
+        with suppress(Exception):
+            self._controller.dispatch(Shutdown(timeout_s=timeout_s))
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        with self._lock:
+            cmd_workers = list(self._cmd_workers.values())
+            turns = list(self._turns.values())
+        for view in turns:
+            if view.bubble is not None:
+                view.bubble.close()
+        for worker in cmd_workers:
+            worker.stop()
+        for worker in cmd_workers:
+            worker.join(timeout=max(0.0, deadline - time.monotonic()))
+        self._events_queue.put(_STOP_SENTINEL)
+        self._event_router.join(timeout=max(0.0, deadline - time.monotonic()))
+        with self._lock:
+            event_workers = list(self._event_workers.values())
+        for worker in event_workers:
+            worker.stop()
+        for worker in event_workers:
+            worker.join(timeout=max(0.0, deadline - time.monotonic()))
