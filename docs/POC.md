@@ -77,6 +77,14 @@ and `H_MESH_TMUX_AGENT` from that file. Only use a dedicated lab office
 approved for real prompts, cancellation and deletion of fresh test
 contexts. The tests never poll Telegram.
 
+For tmux, the controller queues sends in chat order. Once the office
+accepts one envelope the next can be submitted. Only the newest turn
+publishes activity. Older turns may still receive their own correlated
+answers. Independent feed readers resume from their last cursor during
+the process lifetime. Missing replies become uncertain after the bounded
+wait and can be checked manually. Shutdown drops queued work before
+submission and stops local observation of accepted tmux turns.
+
 ## Telegram surface
 
 Run one poller per bot against the private `0600` config file

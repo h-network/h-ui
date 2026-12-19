@@ -11,7 +11,7 @@ import unittest
 from h_ui.config import BackendConfig
 from h_ui.core import (
     CancelTurn, Controller, GetChatSnapshot, ListSessions, NewSession, SelectSession,
-    SelectTarget, Shutdown, SubmitPrompt, TurnAccepted, TurnBusy, TurnRejected,
+    SelectTarget, SetPreference, Shutdown, SubmitPrompt, TurnAccepted, TurnBusy, TurnRejected,
     TurnStarted, TurnTerminal, UiError,
 )
 from h_ui.core.backend import Accepted, CancelSignal, Progress, Result
@@ -23,7 +23,8 @@ class Live(unittest.TestCase):
         work = TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.queue = Queue()
-        self.controller = Controller(adapter, state_dir=Path(work.name), surface_id="integration",
+        self.state_dir = Path(work.name)
+        self.controller = Controller(adapter, state_dir=self.state_dir, surface_id="integration",
                                      allowed_owners={"1", "2", "-3"}, emit=self.queue.put)
         self.dispatch = self.controller.dispatch
         self.addCleanup(self.dispatch, Shutdown())
@@ -96,6 +97,35 @@ class AgentLive(Live):
     def test_stop(self):
         self.stop_turn()
 
+    def test_pre_dispatch_stop_has_no_acceptance(self):
+        def stop_on_start(event):
+            self.queue.put(event)
+            if isinstance(event, TurnStarted):
+                second.dispatch(CancelTurn(event.chat_id, event.turn_id))
+
+        self.dispatch(Shutdown())
+        second = Controller(self.agent, state_dir=self.state_dir, surface_id="integration",
+                            allowed_owners={"1"}, emit=stop_on_start)
+        self.addCleanup(second.dispatch, Shutdown())
+        second.dispatch(GetChatSnapshot("1"))
+        second.dispatch(SubmitPrompt("1", "This pre-dispatch cancellation should prevent submission."))
+        events = self.until(TurnTerminal)
+        self.assertEqual(events[-1].outcome, "cancelled")
+        self.assertFalse(any(isinstance(e, TurnAccepted) for e in events))
+
+    def test_restart_keeps_session_selection_and_dedup(self):
+        session = self.dispatch(NewSession("1", "create")).active_session
+        self.dispatch(SetPreference("1", "activity", False))
+        self.dispatch(Shutdown())
+        second = Controller(self.agent, state_dir=self.state_dir, surface_id="integration",
+                            allowed_owners={"1"}, emit=self.queue.put)
+        self.addCleanup(second.dispatch, Shutdown())
+        snapshot = second.dispatch(GetChatSnapshot("1"))
+        self.assertEqual(snapshot.active_session, session)
+        self.assertFalse(snapshot.preferences.activity)
+        self.assertIsNone(second.dispatch(NewSession("1", "create")))
+        self.assertEqual(second.dispatch(ListSessions("1")), (session,))
+
     def test_disconnect_and_resume_same_job(self):
         marker = "HUI-" + secrets.token_hex(4)
         submit = self.agent.submit(self.target, "job", "hui-test-" + secrets.token_hex(12),
@@ -164,3 +194,22 @@ class MeshLive(Live):
     def test_tmux_correlated_reply(self):
         self.dispatch(SelectTarget("1", self.tmux.id))
         self.exact_reply()
+
+    def test_tmux_sends_queue_in_order_and_replies_remain_bound(self):
+        self.dispatch(SelectTarget("1", self.tmux.id))
+        markers = ["HUI-" + secrets.token_hex(4) for _ in range(2)]
+        turns = [self.dispatch(SubmitPrompt("1", "Reply with exactly this string: " + marker))
+                 for marker in markers]
+        accepted = []
+        replies = {}
+        deadline = time.monotonic() + 100
+        while len(replies) < 2:
+            event = self.queue.get(timeout=max(0, deadline - time.monotonic()))
+            self.assertNotIsInstance(event, (TurnBusy, TurnRejected))
+            if isinstance(event, TurnAccepted):
+                accepted.append(event.turn_id)
+            if isinstance(event, TurnTerminal):
+                self.assertEqual(event.outcome, "completed")
+                replies[event.turn_id] = event.final_text.strip()
+        self.assertEqual(accepted, turns)
+        self.assertTrue([replies[t] for t in turns] == markers)

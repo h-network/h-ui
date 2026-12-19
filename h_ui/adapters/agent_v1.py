@@ -69,6 +69,8 @@ class AgentV1:
     summary = BackendSummary("agent", "1.0.0", True, "backend")
 
     def __init__(self, config, *, scope="default"):
+        if config.kind != "agent":
+            raise UiError("Expected a standalone backend.")
         self.http = Transport(config)
         self.instance_id = reference("agent", config.url, scope)
 
@@ -112,7 +114,8 @@ class AgentV1:
         if data.get("run_id") != job.path.rsplit("/", 1)[1]:
             raise UiError("Unexpected job.")
         if "result" in data:
-            if data["result"].get("run_id") != data["run_id"]:
+            if (data["result"].get("run_id") != data["run_id"] or
+                    data["result"].get("provider") != job.provider):
                 raise UiError("Unexpected terminal job.")
             return _result(data["result"])
         return Result("running" if data.get("status") in {"queued", "running", "cancelling"} else "uncertain")
@@ -185,5 +188,6 @@ class AgentV1:
         yield Result("uncertain", error_code="lost_job")
 
     def close(self, job):
-        if job.reader:
-            job.reader.abort()
+        reader = job.reader
+        if reader:
+            reader.abort()

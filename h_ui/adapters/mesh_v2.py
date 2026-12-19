@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 
 from ..core.backend import Accepted, Progress, Rejected, Result, Text, Uncertain
 from ..core.models import BackendSummary, Limits, PathCaps, TargetCaps, TargetSummary, UiError
-from ._http import HTTPError, Transport, reference, sse
+from ._http import BeforeSend, HTTPError, Transport, reference, sse
 
 
 _AGUI = PathCaps("agui", True, "delta", True, True, False, False, "delivery")
@@ -105,12 +105,14 @@ class MeshV2:
                              office_grants=frozenset({"agents_read", "overview"}))
 
     def __init__(self, config, *, scope="default"):
+        if config.kind != "mesh":
+            raise UiError("Expected an office backend.")
         self.http = Transport(config)
         self.instance_id = reference("mesh", config.url, scope)
 
     def list_targets(self):
         who = self.http.json("GET", "/whoami")
-        if who.get("participant", False) is not None or "*" not in who.get("kinds", []):
+        if who.get("participant", False) is not None or who.get("kinds") != ["*"]:
             raise UiError("Office operator access required.")
         rows = self.http.json("GET", "/agents").get("agent_details", [])
         targets = []
@@ -200,6 +202,8 @@ class MeshV2:
             sid = reply.get("stream_id")
             if isinstance(sid, str) and _ID.fullmatch(sid):
                 return Accepted(OfficeTurn(target.label, path_id, sid, mailbox=mailbox, activity=activity))
+        except BeforeSend:
+            return Rejected("cancelled", "Stopped before submission.")
         except HTTPError as exc:
             if 400 <= exc.status < 500:
                 return Rejected("busy" if exc.status == 429 else "rejected", str(exc))
@@ -214,8 +218,9 @@ class MeshV2:
             self.http.json("POST", f"{turn.base}/runs/{turn.stream_id}/cancel")
             return "requested"
         except UiError:
-            if turn.path == "agui" and turn.reader:
-                turn.reader.abort()
+            reader = turn.reader
+            if turn.path == "agui" and reader:
+                reader.abort()
             raise
 
     def close(self, turn):
@@ -248,7 +253,7 @@ class MeshV2:
             return Result("failed", error_code="delivery_failed", error_text="Delivery failed.")
         return Result("uncertain", error_text="No confirmed reply yet.")
 
-    def _run_feed(self, turn):
+    def _run_feed(self, turn, deadline):
         cursor = None
         calls = {}
         segment = 0
@@ -258,7 +263,16 @@ class MeshV2:
                 query["after"] = cursor
             try:
                 with self.http.request("GET", turn.base + "/runs/stream?" + urlencode(query), stream=True) as reader:
-                    for current, _, event in sse(reader.response):
+                    for current, name, event in sse(reader.response, notify_idle=True):
+                        if turn.closed.is_set() or time.monotonic() >= deadline:
+                            return
+                        if name == "heartbeat":
+                            # A delivery can fail before the agent publishes run events.
+                            check = self.status(turn)
+                            if check.outcome != "uncertain":
+                                yield check
+                                return
+                            continue
                         if not current or event.get("stream_id") != turn.stream_id:
                             break
                         cursor = current
@@ -284,14 +298,17 @@ class MeshV2:
 
     def events(self, turn):
         if turn.path == "agui":
-            yield from _agui(turn, sse(turn.reader.response))
+            try:
+                yield from _agui(turn, sse(turn.reader.response))
+            finally:
+                self.close(turn)
             return
+        deadline = time.monotonic() + 90
         if turn.path == "envelope":
-            for event in self._run_feed(turn):
+            for event in self._run_feed(turn, deadline):
                 yield event
                 if isinstance(event, Result):
                     return
-        deadline = time.monotonic() + 90
         while time.monotonic() < deadline and not turn.closed.is_set():
             try:
                 if turn.path == "tmux":

@@ -1,5 +1,6 @@
 """Per-owner admission, cancellation and event ordering. No authenticated HTTP here."""
 
+from collections import deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import secrets
@@ -72,6 +73,10 @@ class Controller:
         self._refresh_id = 0
         self._applied = 0
         self._active = {}
+        self._queued = {}
+        self._observers = {}
+        self._latest = {}
+        self._selections = {}
         self._checks = {}
         self._closed = False
 
@@ -125,12 +130,19 @@ class Controller:
         if isinstance(intent, m.Shutdown):
             return self._shutdown(intent.timeout_s)
         owner = intent.chat_id
-        if owner not in self._allowed or owner.startswith("-"):
+        if not isinstance(owner, str) or owner not in self._allowed or owner.startswith("-"):
             return None
+        with self._lock:
+            if self._closed:
+                raise m.UiError("Controller is shut down.")
+            if isinstance(intent, m.SelectTarget):
+                if not self._index(owner).claim(intent.dedup_key):
+                    return None
+                selection = self._selections[owner] = object()
         if isinstance(intent, m.CheckTurnStatus):
             return self._check(owner, intent.turn_id)
         if isinstance(intent, (m.ListTargets, m.GetOverview, m.SelectTarget)) or (
-                not self._targets and not isinstance(intent, m.CancelTurn)):
+                not self._targets and not isinstance(intent, (m.CancelTurn, m.SubmitPrompt))):
             self._refresh()
         if isinstance(intent, m.GetOverview):
             if "overview" not in self._adapter.summary.office_grants:
@@ -141,7 +153,10 @@ class Controller:
             if self._closed:
                 raise m.UiError("Controller is shut down.")
             index = self._index(owner)
-            if not index.claim(getattr(intent, "dedup_key", None)):
+            if isinstance(intent, m.SelectTarget):
+                if self._selections[owner] is not selection:
+                    return None  # A newer selection raced this roster lookup.
+            elif not index.claim(getattr(intent, "dedup_key", None)):
                 return None
             if isinstance(intent, m.CancelTurn):
                 return self._stop(owner, intent.turn_id)
@@ -208,8 +223,9 @@ class Controller:
 
     def _start(self, index, intent, target):
         owner = intent.chat_id
-        if owner in self._active:
-            self._emit(m.TurnBusy(owner, self._active[owner].turn_id))
+        current = self._active.get(owner)
+        if current and (current.path.supports_streaming or not target or target.caps.selected_path.supports_streaming):
+            self._emit(m.TurnBusy(owner, current.turn_id))
             return None
         self._require(target, "submit")
         turn_id = secrets.token_hex(12)
@@ -228,10 +244,25 @@ class Controller:
                 index.new(scope, named=target.caps.supports_named_sessions)
             session = index.active(scope)["key"]
         turn = _Turn(intent, target, session, turn_id)
-        self._active[owner] = turn
+        self._latest[owner] = turn_id
+        if current:
+            self._queued.setdefault(owner, deque()).append(turn)
+        else:
+            self._active[owner] = turn
         self._emit(m.TurnStarted(*turn.ids, target.id, target.label, turn.path, turn.cancellable, intent.prompt_ref))
-        self._spawn(self._run, turn)
+        if not current:
+            self._spawn(self._run, turn)
         return turn_id
+
+    def _release(self, turn):
+        """Serialize sends per chat. Mailbox reads can outlive their send slot."""
+        owner = turn.intent.chat_id
+        if self._active.get(owner) is turn:
+            del self._active[owner]
+            queue = self._queued.get(owner)
+            if queue and not self._closed:
+                following = self._active[owner] = queue.popleft()
+                self._spawn(self._run, following)
 
     def _stop(self, owner, turn_id):
         turn = self._active.get(owner)
@@ -269,11 +300,18 @@ class Controller:
             self._emit(m.TurnAccepted(*turn.ids, turn.intent.prompt_ref, turn.target.id,
                                       turn.target.label, turn.path, False, warnings))
             self._cancel_if_ready(turn)
+            if not turn.path.supports_streaming:
+                self._observers[turn.ids] = turn
+                self._release(turn)
+                if self._closed:
+                    return Result("uncertain")
         for event in self._adapter.events(turn.handle):
             if isinstance(event, Result):
                 return event
             if isinstance(event, Progress):
-                self._emit(m.TurnProgress(*turn.ids, event.kind, event.call_id, event.name, event.state))
+                with self._lock:
+                    if self._latest.get(turn.intent.chat_id) == turn.turn_id:
+                        self._emit(m.TurnProgress(*turn.ids, event.kind, event.call_id, event.name, event.state))
             elif isinstance(event, Text):
                 cls = m.TurnTextReplace if event.replace else m.TurnTextDelta
                 self._emit(cls(*turn.ids, event.segment_id, event.text))
@@ -290,7 +328,8 @@ class Controller:
             # Isolate workers and never forward exceptions carrying HTTP data.
             result = Result("uncertain", error_code="reader_lost")
         with self._lock:
-            self._active.pop(turn.intent.chat_id, None)
+            self._observers.pop(turn.ids, None)
+            self._release(turn)
             if isinstance(result, Rejected):
                 self._emit(m.TurnRejected(*turn.ids, result.code, result.message))
                 return
@@ -318,8 +357,14 @@ class Controller:
         deadline = time.monotonic() + timeout
         with self._lock:
             self._closed = True
-            for owner in self._active:
-                self._stop(owner, None)
+            for queue in self._queued.values():
+                while queue:
+                    self._emit(m.TurnTerminal(*queue.popleft().ids, "cancelled"))
+            for owner, turn in list(self._active.items()):
+                if not self._stop(owner, None):
+                    turn.signal.stop()
+            for turn in self._observers.values():
+                self._adapter.close(turn.handle)
             workers = list(self._threads)
         for thread in workers:
             if thread is not threading.current_thread():
