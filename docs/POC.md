@@ -50,3 +50,29 @@ inference and a disposable workspace. Set `H_UI_TEST_AGENT_URL` to the
 service root and `H_UI_TEST_AGENT_BEARER_FILE` to a private file containing
 the bearer alone. The tests send real prompts in fresh conversations, drop
 a live SSE reader, check the original job, and cancel a separate run.
+
+## Office mode
+
+Construct `MeshV2(config.backend, scope="my-office")` from
+`h_ui.adapters.mesh_v2` in place of `AgentV1`. The client checks the
+operator identity, roster and target details. Configure `BACKEND_CA_FILE`
+for a private CA. Verification stays enabled. Office controls are described
+in [ACTIONS.md](ACTIONS.md). `GetOverview` returns the roster and optional
+current ticket titles. `NewSession` rotates the selected memory-capable
+agent's private thread. Cleanup of the old context runs separately and
+emits `SessionWarning` if removal cannot be confirmed.
+
+Interactive headless and openshell prompts hold the AG-UI POST open.
+A dropped reader can trigger cancellation and cannot reattach. A manual
+`CheckTurnStatus` can recover a correlated mailbox reply without a second
+terminal event. A queued envelope uses the independent run or activity
+feed and the shared mailbox. A message without matching source and
+`in_reply_to` never supplies a final answer. tmux has no run cancellation
+or memory. Attachment and administration controls remain disabled.
+
+To run the office tests, set `H_UI_TEST_MESH_DIR` to a private, extracted
+PoC bundle directory. The suite reads `ca.pem` and `poc.env` directly.
+It uses `H_MESH_API_URL`, `H_MESH_API_TOKEN`, `H_MESH_HEADLESS_AGENT`
+and `H_MESH_TMUX_AGENT` from that file. Only use a dedicated lab office
+approved for real prompts, cancellation and deletion of fresh test
+contexts. The tests never poll Telegram.

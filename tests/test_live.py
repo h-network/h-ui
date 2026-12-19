@@ -112,3 +112,55 @@ class AgentLive(Live):
         self.assertTrue(remaining[-1].final_text.strip() == marker)
         self.assertEqual(self.agent.status(job), remaining[-1])
         self.assertGreater(job.after, 1)
+
+
+@unittest.skipUnless(os.getenv("H_UI_TEST_MESH_DIR"), "requires dedicated h-mesh office")
+class MeshLive(Live):
+    def setUp(self):
+        from h_ui.adapters.mesh_v2 import MeshV2
+
+        root = Path(os.environ["H_UI_TEST_MESH_DIR"])
+        values = dict(line.split("=", 1) for line in (root / "poc.env").read_text().splitlines()
+                      if line.startswith("H_MESH_") and "=" in line)
+        self.mesh = MeshV2(BackendConfig("mesh", values["H_MESH_API_URL"],
+                                         values["H_MESH_API_TOKEN"], root / "ca.pem"))
+        snapshot = self.start(self.mesh)
+        self.headless = next(t for t in snapshot.targets if t.label == values["H_MESH_HEADLESS_AGENT"])
+        self.tmux = next(t for t in snapshot.targets if t.label == values["H_MESH_TMUX_AGENT"])
+        self.dispatch(SelectTarget("1", self.headless.id))
+
+    def test_overview_selection_agui_and_new(self):
+        from h_ui.core import GetOverview
+
+        entries = self.dispatch(GetOverview("1"))
+        self.assertIn(self.headless.id, {entry.target.id for entry in entries})
+        self.assertNotIn("cancel", self.tmux.effective_actions)
+        self.assertNotIn("new_session", self.tmux.effective_actions)
+        self.exact_reply()
+        old = self.dispatch(GetChatSnapshot("1")).active_session
+        snapshot = self.dispatch(NewSession("1"))
+        self.assertNotEqual(snapshot.active_session.id, old.id)
+        self.dispatch(SelectTarget("1", self.tmux.id))
+        with self.assertRaises(UiError):
+            self.dispatch(NewSession("1"))
+        self.assertEqual(self.dispatch(SelectTarget("1", self.headless.id)).active_session,
+                         snapshot.active_session)
+
+    def test_agui_stop(self):
+        self.stop_turn()
+
+    def test_headless_envelope(self):
+        session = "hui-test-" + secrets.token_hex(16)
+        self.addCleanup(self.mesh.forget, self.headless, session)
+        marker = "HUI-" + secrets.token_hex(4)
+        submit = self.mesh.submit(self.headless, "envelope", session,
+                                  "Reply with exactly this string: " + marker, {}, CancelSignal())
+        self.assertIsInstance(submit, Accepted)
+        self.addCleanup(self.mesh.close, submit.handle)
+        events = list(self.mesh.events(submit.handle))
+        self.assertEqual(events[-1].outcome, "completed")
+        self.assertTrue(events[-1].final_text.strip() == marker)
+
+    def test_tmux_correlated_reply(self):
+        self.dispatch(SelectTarget("1", self.tmux.id))
+        self.exact_reply()
