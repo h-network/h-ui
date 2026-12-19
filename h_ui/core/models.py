@@ -257,6 +257,12 @@ class ChatStateChanged:
 
 
 @dataclass(frozen=True)
+class SessionWarning:
+    chat_id: str
+    message: str
+
+
+@dataclass(frozen=True)
 class TurnBusy:
     chat_id: str
     active_turn_id: str
@@ -340,5 +346,5 @@ class TurnCheckResult(TurnEvent):
 Intent = (GetChatSnapshot | ListTargets | GetOverview | ListSessions | SelectTarget |
           SelectSession | NewSession | SetPreference | SubmitPrompt | CancelTurn |
           CheckTurnStatus | Shutdown)
-UiEvent = (ChatStateChanged | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
+UiEvent = (ChatStateChanged | SessionWarning | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
            TurnStopping | TurnProgress | TurnTextDelta | TurnTextReplace | TurnTerminal)
