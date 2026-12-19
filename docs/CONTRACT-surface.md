@@ -261,7 +261,6 @@ TurnTerminal {
   usage:            { str: num }?             # optional raw numeric counters
   can_check_status: bool                      # true when CheckTurnStatus(chat_id, turn_id) is available
 }
-```
 
 TurnCheckResult {                             # returned directly by CheckTurnStatus (never a second TurnTerminal)
   chat_id:          str
@@ -271,6 +270,7 @@ TurnCheckResult {                             # returned directly by CheckTurnSt
   summary:          str                       # redacted user-safe status summary
   warnings:         [WarningCode]
 }
+```
 
 **Canonical `WarningCode` values:** `storage_failed`, `reply_unavailable`, `delivery_unverified`, `usage_incomplete`.
 
