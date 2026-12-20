@@ -1,6 +1,6 @@
 # OfficeAction and TargetAction in contract v1
 
-The string values below are the proposed wire vocabulary for mesh discovery.
+The string values below are the frozen wire vocabulary for mesh discovery.
 An office grant applies to the office. A target grant applies only to the
 named agent. Unknown keys never grant an action. Transport support, caller
 permission and release enablement are all required at dispatch.

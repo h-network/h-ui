@@ -86,6 +86,9 @@ class Limits:
     history_turns: Bound | None = None
     history_age_seconds: Bound | None = None
     history_budget_bytes: Bound | None = None
+    envelope_bytes: int | None = None
+    attachment_bytes: int | None = None
+    document_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,7 @@ class TargetCaps:
     supports_attachments: bool
     tuning: Tuning = Tuning()
     limits: Limits = Limits()
+    supports_attachment_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,8 @@ class TargetSummary:
     caps: TargetCaps
     grants: frozenset[str]
     effective_actions: frozenset[str] = frozenset()
+    model: str | None = None
+    effort: str | None = None
 
 
 @dataclass(frozen=True)

@@ -29,7 +29,7 @@ def effective_target(target, backend):
     if "contexts" in grants:
         if caps.supports_new_session:
             actions.add("new_session")
-        if caps.supports_named_sessions:
+        if backend.kind == "agent" and caps.supports_named_sessions:
             actions.update(("list_sessions", "select_session"))
     return replace(target, effective_actions=frozenset(actions))
 
@@ -111,8 +111,9 @@ class Controller:
         tuning = m.SelectedTuning()
         if target:
             session = next((s for s in index.summaries(self._scope(target)) if s.active), None)
-            limits = target.caps.limits.history_turns
-            tuning = m.SelectedTuning(effective_model=target.caps.tuning.model.fixed or "Default",
+            limits = target.caps.limits.history_turns if target.caps.supports_history else None
+            tuning = m.SelectedTuning(effective_model=target.caps.tuning.model.fixed or target.model or "Default",
+                                      effective_effort=target.effort or "Default",
                                       effective_memory=f"{limits.default} turns" if limits else "Default")
         active = None
         turn = self._active.get(owner)
@@ -238,7 +239,7 @@ class Controller:
             self._emit(m.TurnRejected(owner, turn_id, "invalid_request", "Invalid prompt or target."))
             return None
         session = None
-        if target.caps.supports_new_session:
+        if "new_session" in target.effective_actions:
             scope = self._scope(target)
             if not index.active(scope):
                 index.new(scope, named=target.caps.supports_named_sessions)
@@ -333,7 +334,8 @@ class Controller:
             if isinstance(result, Rejected):
                 self._emit(m.TurnRejected(*turn.ids, result.code, result.message))
                 return
-            check = bool(turn.handle and (result.outcome == "uncertain" or "reply_unavailable" in result.warnings))
+            check = bool(turn.handle and turn.path.status_lookup != "none"
+                         and (result.outcome == "uncertain" or "reply_unavailable" in result.warnings))
             if check:
                 self._checks[turn.ids] = turn.handle
                 if len(self._checks) > 128:

@@ -62,6 +62,21 @@ current ticket titles. `NewSession` rotates the selected memory-capable
 agent's private thread. Cleanup of the old context runs separately and
 emits `SessionWarning` if removal cannot be confirmed.
 
+On h-mesh `cd7cfd41` and compatible offices, discovery reads operator
+grants and limits from `GET /capabilities` and each target's paths,
+presence, delivery warning and read-only tuning from `GET /agents`.
+The server's selected path determines how the turn runs. Both headless
+and tmux targets can advertise `envelope`. Only headless and openshell
+use a run feed. The adapter checks the chosen target and grants again
+before sending. Refresh the roster if discovery changed during selection.
+
+Only HTTP 404 from `/capabilities` enables the older operator check via
+`/whoami`. For legacy roster entries without a capabilities field the
+adapter verifies `/agents/{name}` and derives support from `port_type`.
+An explicit null or unusable capabilities record excludes that target.
+Missing grants disable actions. Authentication, transport and malformed
+response errors never trigger a retry with legacy permissions.
+
 Interactive headless and openshell prompts hold the AG-UI POST open.
 A dropped reader can trigger cancellation and cannot reattach. A manual
 `CheckTurnStatus` can recover a correlated mailbox reply without a second
@@ -76,6 +91,13 @@ It uses `H_MESH_API_URL`, `H_MESH_API_TOKEN`, `H_MESH_HEADLESS_AGENT`
 and `H_MESH_TMUX_AGENT` from that file. Only use a dedicated lab office
 approved for real prompts, cancellation and deletion of fresh test
 contexts. The tests never poll Telegram.
+
+Set `H_UI_TEST_MESH_LEGACY_DIR` to a separate private bundle for a
+pre-capabilities office such as `de32630c`. It needs `ca.pem` and a
+`poc.env` with `H_MESH_API_URL` and `H_MESH_API_TOKEN`. Both discovery
+checks expect a headless and a tmux agent. The legacy check uses only
+GET requests. Run `python -m unittest -v tests.test_mesh_discovery`
+for read-only checks on both offices.
 
 For tmux, the controller queues sends in chat order. Once the office
 accepts one envelope the next can be submitted. Only the newest turn
