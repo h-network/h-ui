@@ -189,6 +189,7 @@ class TelegramKeyboardTests(unittest.TestCase):
         self.assertEqual(parse_command("🎯 Agent · dev-1"), ("agents", ""))
         self.assertEqual(parse_command("🎫 Add ticket"), ("addticket", ""))
         self.assertEqual(parse_command("⏯ Lifecycle"), ("lifecycle", ""))
+        self.assertEqual(parse_command("➕ Hire"), ("hire", ""))
         self.assertEqual(parse_command("📢 Broadcast"), ("broadcast", ""))
         self.assertEqual(parse_command("🙈 Hide menu"), ("hide", ""))
         for prompt in ("/var/log/messages is missing", "/tmp/file.json", "hello world"):
@@ -284,7 +285,7 @@ class TelegramKeyboardTests(unittest.TestCase):
             self.assertNotIn(hidden_cmd, read_cmds)
         self.assertIn("@agent", format_help(hl_snap))
 
-        # Office write grants reveal Add ticket, Lifecycle and Broadcast only (never Hire or Retire).
+        # Office write grants without providers reveal Add ticket, Lifecycle, Retire and Broadcast (never Hire).
         hl_snap.backend.effective_office_actions = {
             "overview",
             "agents_read",
@@ -299,17 +300,30 @@ class TelegramKeyboardTests(unittest.TestCase):
         self.assertIn("🎫 Add ticket", write_labels)
         self.assertIn("⏯ Lifecycle", write_labels)
         self.assertIn("📢 Broadcast", write_labels)
-        for forbidden in ("Hire", "Retire"):
-            self.assertFalse(any(forbidden in lbl for lbl in write_labels), write_labels)
+        self.assertNotIn("➕ Hire", write_labels)
         write_cmds = [c["command"] for c in build_commands(hl_snap)]
-        for expected in ("addticket", "lifecycle", "broadcast"):
+        for expected in ("addticket", "lifecycle", "retire", "broadcast"):
             self.assertIn(expected, write_cmds)
-        for forbidden_cmd in ("hire", "retire"):
-            self.assertNotIn(forbidden_cmd, write_cmds)
+        self.assertNotIn("hire", write_cmds)
+
+        # Adding providers grant alongside agents_admin enables Hire too.
+        hl_snap.backend.effective_office_actions = set(hl_snap.backend.effective_office_actions) | {"providers"}
+        hire_labels = [b["text"] for row in build_keyboard(hl_snap)["keyboard"] for b in row]
+        self.assertIn("➕ Hire", hire_labels)
+        hire_cmds = [c["command"] for c in build_commands(hl_snap)]
+        self.assertIn("hire", hire_cmds)
         write_help = format_help(hl_snap)
         self.assertIn("/addticket", write_help)
         self.assertIn("/lifecycle", write_help)
+        self.assertIn("/hire", write_help)
+        self.assertIn("/retire", write_help)
         self.assertIn("/broadcast", write_help)
+
+        # Standalone h-agent never exposes Hire or Retire even if office_actions were populated.
+        agent_snap = _agent_snapshot()
+        agent_cmds = [c["command"] for c in build_commands(agent_snap)]
+        self.assertNotIn("hire", agent_cmds)
+        self.assertNotIn("retire", agent_cmds)
 
         board_text = format_board(
             [

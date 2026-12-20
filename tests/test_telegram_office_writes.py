@@ -293,7 +293,9 @@ class TelegramOfficeWriteSurfaceTests(unittest.TestCase):
             timeout=10.0,
         )
         act_texts = [b["text"] for row in lc_act["reply_markup"]["inline_keyboard"] for b in row]
-        self.assertFalse(any("Retire" in t or "Hire" in t for t in act_texts), act_texts)
+        self.assertTrue(any("Pause" in t for t in act_texts), act_texts)
+        self.assertTrue(any("Resume" in t for t in act_texts), act_texts)
+        self.assertFalse(any("Hire" in t for t in act_texts), act_texts)
 
         idx = bot_srv.count()
         self._tap(bot_srv, next_id(), lc_act, "Pause")
