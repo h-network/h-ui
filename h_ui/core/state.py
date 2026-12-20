@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 from tempfile import NamedTemporaryFile
 
@@ -21,6 +22,13 @@ class Index:
             pass
         except (OSError, ValueError):
             raise UiError("Cannot load private session state.") from None
+        # Older indexes used list length. Capture the high-water mark before
+        # any rename or deletion can remove the only evidence of a number.
+        if "last_chat_number" not in self.data:
+            items = self.sessions("backend")
+            numbers = [int(match[1]) for item in items
+                       if (match := re.fullmatch(r"Chat ([0-9]+)", item["label"]))]
+            self.data["last_chat_number"] = max([len(items), *numbers])
 
     def save(self):
         # A failed checkpoint must not authorize dispatch.
@@ -63,11 +71,39 @@ class Index:
         items = self.sessions(scope) if named else []
         if previous:
             previous["active"] = False
+        label = "Current thread"
+        if named:
+            number = self.data["last_chat_number"] + 1
+            labels = {item["label"] for item in items}
+            while f"Chat {number}" in labels:
+                number += 1
+            self.data["last_chat_number"] = number
+            label = f"Chat {number}"
         item = {"id": secrets.token_hex(12), "key": "hui-" + secrets.token_hex(16),
-                "label": f"Chat {len(items) + 1}" if named else "Current thread", "active": True}
+                "label": label, "active": True}
         self.data["sessions"][scope] = [item, *items]
         self.save()
         return previous
+
+    def require_active(self, scope, session_id):
+        item = self.active(scope)
+        if not item or item["id"] != session_id:
+            raise UiError("Active session changed. Open Sessions again.")
+        return item
+
+    def rename(self, scope, session_id, label):
+        item = self.require_active(scope, session_id)
+        label = label.strip() if isinstance(label, str) else ""
+        if not 1 <= len(label) <= 48 or not label.isprintable():
+            raise UiError("Use a name with 1 to 48 printable characters.")
+        if any(s["id"] != session_id and s["label"] == label for s in self.sessions(scope)):
+            raise UiError("That name is already in use.")
+        item["label"] = label
+        self.save()
+
+    def remove_active(self, scope, session_id):
+        self.sessions(scope).remove(self.require_active(scope, session_id))
+        self.save()
 
     def select(self, scope, session_id):
         items = self.sessions(scope)

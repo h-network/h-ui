@@ -3,6 +3,7 @@
 from .models import (
     Account, ActiveTurn, BackendSummary, Bound, CancelTurn, ChatSnapshot,
     ChatStateChanged, CheckTurnStatus, GetChatSnapshot, GetOverview, Intent,
+    DeleteSession, RenameSession,
     GetUsage, OfficeUsage, RunUsage, SetEffort, SetMemory, SetModel, TargetUsage, UsageSnapshot,
     Limits, ListSessions, ListTargets, Model, NewSession, OfficeAction, OverviewEntry,
     PathCaps, Preferences, Profile, SelectedTuning, SelectSession, SelectTarget,

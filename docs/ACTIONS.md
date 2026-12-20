@@ -35,7 +35,9 @@ The PoC surface uses `overview` and read-only `usage` and derives `select_target
 `agents_read` in office mode. `submit` and `cancel` require path support.
 `activity` reflects inline progress or permitted activity feeds.
 `new_session` requires memory and `contexts` on mesh. Standalone
-`list_sessions`, `select_session` and `new_session` use the private index.
+`list_sessions`, `select_session`, `new_session`, `rename_session` and
+`delete_session` use the private index. Confirm deletion of the active
+session before dispatch.
 Standalone target actions also include `usage` and capability-gated
 `model`, `effort` and `memory`. These are local UI actions. The mesh
 `usage` grant applies only to the whole office.

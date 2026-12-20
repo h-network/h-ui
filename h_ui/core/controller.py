@@ -35,7 +35,7 @@ def effective_target(target, backend):
         if caps.supports_new_session:
             actions.add("new_session")
         if backend.kind == "agent" and caps.supports_named_sessions:
-            actions.update(("list_sessions", "select_session"))
+            actions.update(("list_sessions", "select_session", "rename_session", "delete_session"))
     return replace(target, effective_actions=frozenset(actions))
 
 
@@ -86,6 +86,7 @@ class Controller:
         self._selections = {}
         self._checks = {}
         self._usage = UsageBook()
+        self._deleting = set()
         self._closed = False
 
     def _index(self, owner):
@@ -160,6 +161,8 @@ class Controller:
                 raise m.UiError("Office overview unavailable.")
             doing = self._adapter.overview()
             return tuple(m.OverviewEntry(t, doing.get(t.label)) for t in self._targets)
+        if isinstance(intent, m.DeleteSession):
+            return self._delete_session(intent)
         with self._lock:
             if self._closed:
                 raise m.UiError("Controller is shut down.")
@@ -175,6 +178,9 @@ class Controller:
                 return self._snapshot(owner, index)
             if isinstance(intent, m.ListTargets):
                 return self._targets
+            if owner in self._deleting and isinstance(intent, (m.SubmitPrompt, m.NewSession,
+                                                               m.SelectSession, m.RenameSession)):
+                raise m.UiError("Session deletion in progress.")
             target = self._selected(index)
             if isinstance(intent, m.SelectTarget):
                 target = self._target(intent.target_id)
@@ -204,7 +210,7 @@ class Controller:
                     raise m.UiError("Invalid preference.")
                 index.data["activity"] = not index.data["activity"] if intent.value == "toggle" else intent.value
                 index.save()
-            elif isinstance(intent, (m.NewSession, m.SelectSession)):
+            elif isinstance(intent, (m.NewSession, m.SelectSession, m.RenameSession)):
                 if owner in self._active:
                     self._emit(m.TurnBusy(owner, self._active[owner].turn_id))
                     return None
@@ -213,6 +219,9 @@ class Controller:
                     old = index.new(self._scope(target), named=target.caps.supports_named_sessions)
                     if old and self._adapter.summary.session_scope == "target":
                         self._spawn(self._forget, target, old["key"], owner)
+                elif isinstance(intent, m.RenameSession):
+                    self._require(target, "rename_session")
+                    index.rename(self._scope(target), intent.session_id, intent.label)
                 else:
                     self._require(target, "select_session")
                     index.select(self._scope(target), intent.session_id)
@@ -221,6 +230,41 @@ class Controller:
             snapshot = self._snapshot(owner, index)
             self._emit(m.ChatStateChanged(owner, snapshot))
             return snapshot
+
+    def _delete_session(self, intent):
+        owner = intent.chat_id
+        with self._lock:
+            if self._closed or intent.confirmed is not True:
+                raise m.UiError("Session deletion requires confirmation.")
+            index = self._index(owner)
+            if not index.claim(intent.dedup_key):
+                return None
+            target = self._selected(index)
+            self._require(target, "delete_session")
+            scope = self._scope(target)
+            key = index.require_active(scope, intent.session_id)["key"]
+            if owner in self._active:
+                self._emit(m.TurnBusy(owner, self._active[owner].turn_id))
+                return None
+            if owner in self._deleting:
+                raise m.UiError("Session deletion in progress.")
+            self._deleting.add(owner)
+        try:
+            # Keep Stop and other owners responsive during the remote operation.
+            self._adapter.delete_session(key)
+            with self._lock:
+                index = self._index(owner)
+                index.remove_active(scope, intent.session_id)
+                self._usage.forget(owner, key)
+                for ids, check in list(self._checks.items()):
+                    if ids[0] == owner and check[1] == key:
+                        del self._checks[ids]
+                snapshot = self._snapshot(owner, index)
+                self._emit(m.ChatStateChanged(owner, snapshot))
+                return snapshot
+        finally:
+            with self._lock:
+                self._deleting.discard(owner)
 
     @staticmethod
     def _require(target, action):
