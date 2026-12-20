@@ -172,6 +172,37 @@ the process lifetime. Missing replies become uncertain after the bounded
 wait and can be checked manually. Shutdown drops queued work before
 submission and stops local observation of accepted tmux turns.
 
+## Office routing, boards and alerts
+
+After priming the roster, submit a leading `@agent message` unchanged.
+Only the first token can route. Names ignore ASCII case, and the body may
+contain more mentions. An empty body or unavailable colleague triggers a
+safe error. Already parsed prompts can use a local `target_override` ID.
+The chosen target owns this turn's path and thread. The sticky selection
+stays unchanged. Use `parse_mention` to bypass a missing-selection picker
+for explicitly addressed messages.
+
+Use `GetOverview(chat_id)` for the whole roster with current work.
+With `board_read`, `GetBoard(chat_id)` reads the selected board and
+`GetBoard(chat_id, "all")` reads all colleague boards. Each `BoardEntry`
+contains its target, doing titles, up to ten todo titles, held titles and
+a done count. The adapter excludes infrastructure agents.
+
+With `alerts`, `GetAlerts(chat_id, limit=10)` returns recent watchdog
+events in chronological order. Background delivery is opt-in. Pass
+`alert_recipients` to the controller as a collection of explicitly
+designated owner IDs. For Telegram, use strings from the optional
+`TELEGRAM_ALERT_CHAT_IDS` setting. An empty set starts no reader.
+Only allowlisted recipients get `OfficeAlert` events, one per owner.
+Credential alerts omit account identifiers and raw evidence.
+
+On first use the reader paginates to the true tail. It then follows
+`/alerts/stream`, saving the cursor after enqueue in private state scoped
+by surface, deployment and recipient set. Reconnects and restarts resume
+from that cursor. Shutdown interrupts the held connection. Delivery to
+the surface queue does not guarantee delivery by the messaging service.
+The live replay test requires a retained watchdog event.
+
 ## Telegram surface
 
 Run one poller per bot against the private `0600` config file

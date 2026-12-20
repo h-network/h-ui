@@ -61,6 +61,16 @@ class ConfigTests(unittest.TestCase):
             create_config(SETTINGS.replace("=agent", "=mesh"), self.path)
         self.assertEqual(self.path.read_text(), SETTINGS)
 
+    def test_alerts_are_opt_in_and_limited_to_allowed_private_chats(self):
+        office = SETTINGS.replace("=agent", "=mesh")
+        for value in ("0", "-456", "124", "123,124", "abc"):
+            with self.assertRaises(ConfigError):
+                create_config(office + "TELEGRAM_ALERT_CHAT_IDS=" + value, self.path)
+        with self.assertRaises(ConfigError):
+            create_config(SETTINGS + "TELEGRAM_ALERT_CHAT_IDS=123", self.path)
+        create_config(office + "TELEGRAM_ALERT_CHAT_IDS=123", self.path)
+        self.assertEqual(load_config(self.path).telegram.alert_chat_ids, {123})
+
     def test_missing_and_wrong_permissions_fail_closed(self):
         with self.assertRaises(ConfigError):
             load_config(self.path)

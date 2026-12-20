@@ -182,6 +182,42 @@ class OverviewEntry:
 
 
 @dataclass(frozen=True)
+class GetBoard:
+    chat_id: str
+    scope: str = "target"
+    target_id: str | None = None
+
+
+@dataclass(frozen=True)
+class BoardEntry:
+    target: TargetSummary
+    doing: tuple[str, ...]
+    todo: tuple[str, ...]
+    hold: tuple[str, ...]
+    done_count: int
+
+
+@dataclass(frozen=True)
+class GetAlerts:
+    chat_id: str
+    limit: int = 10
+
+
+@dataclass(frozen=True)
+class OfficeAlert:
+    chat_id: str
+    kind: str
+    target_id: str | None
+    target_label: str | None
+    detail: str
+    ts: str
+
+    @property
+    def recipient_chat_ids(self):
+        return (self.chat_id,)
+
+
+@dataclass(frozen=True)
 class RunUsage:
     label: str
     incomplete: bool
@@ -420,8 +456,8 @@ class TurnCheckResult(TurnEvent):
     warnings: tuple[str, ...] = ()
 
 
-Intent = (GetChatSnapshot | ListTargets | GetOverview | ListSessions | SelectTarget |
+Intent = (GetChatSnapshot | ListTargets | GetOverview | GetAlerts | GetBoard | ListSessions | SelectTarget |
           SelectSession | NewSession | RenameSession | DeleteSession | SetPreference | SubmitPrompt | CancelTurn |
           SetModel | SetEffort | SetMemory | GetUsage | CheckTurnStatus | Shutdown)
-UiEvent = (ChatStateChanged | SessionWarning | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
+UiEvent = (ChatStateChanged | SessionWarning | OfficeAlert | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
            TurnStopping | TurnProgress | TurnTextDelta | TurnTextReplace | TurnTerminal)

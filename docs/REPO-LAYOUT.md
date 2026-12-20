@@ -65,6 +65,7 @@ TELEGRAM_ALLOWED_CHAT_IDS=123456,-100123456
 | `BACKEND_CA_FILE` | Optional absolute path to the backend's trusted CA. The future transport must verify certificates and hostnames. The loader only checks the path form. |
 | `TELEGRAM_BOT_TOKEN` | Bot identifier followed by a colon and its token suffix. Use one poller per bot. |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | Required comma-separated decimal IDs, each with 1–20 ASCII digits and an optional minus sign. The PoC denies group access even for listed negative IDs. One malformed entry rejects the whole file. |
+| `TELEGRAM_ALERT_CHAT_IDS` | Optional in mesh mode. Comma-separated positive IDs must also be on the private chat allowlist. Omit to disable alert push. |
 
 The file is UTF-8 data with one literal `KEY=value` per line. Blank lines
 and whole-line `#` comments are allowed. The first equals sign separates

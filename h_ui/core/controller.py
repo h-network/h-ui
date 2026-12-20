@@ -12,6 +12,7 @@ from .backend import Accepted, BackendAdapter, CancelSignal, Progress, Rejected,
 from .state import Index
 from .tuning import select_target, selected_tuning, set_option, tuning_actions, turn_options
 from .usage import UsageBook
+from .office import alert_event, route, watch_alerts
 
 
 def effective_target(target, backend):
@@ -46,6 +47,7 @@ class _Turn:
     session: str | None
     turn_id: str
     options: dict
+    implicit: bool = False
     started: int = field(default_factory=time.monotonic_ns)
     signal: CancelSignal = field(default_factory=CancelSignal)
     handle: object = None
@@ -68,7 +70,7 @@ class Controller:
     """One running surface instance. emit must enqueue events without blocking."""
 
     def __init__(self, adapter: BackendAdapter, *, state_dir: Path, surface_id: str,
-                 allowed_owners, emit):
+                 allowed_owners, emit, alert_recipients=()):
         self._adapter = adapter
         self._dir = Path(state_dir)
         self._namespace = (surface_id, adapter.instance_id)
@@ -88,6 +90,16 @@ class Controller:
         self._usage = UsageBook()
         self._deleting = set()
         self._closed = False
+        self._alert_stop = CancelSignal()
+        if isinstance(alert_recipients, str):
+            raise m.UiError("Expected a collection of office alert recipients.")
+        recipients = frozenset(alert_recipients)
+        if recipients:
+            if (adapter.summary.kind != "mesh" or not recipients <= self._allowed
+                    or any(not isinstance(o, str) or not o or o.startswith("-") or o == "0" for o in recipients)):
+                raise m.UiError("Invalid office alert recipients.")
+            self._spawn(watch_alerts, adapter, self._dir, self._namespace,
+                        tuple(sorted(recipients)), self._alert_stop, self._emit)
 
     def _index(self, owner):
         return Index(self._dir, self._namespace, owner)
@@ -127,7 +139,8 @@ class Controller:
             state = "stopping" if turn.signal.stopped.is_set() else "running" if turn.handle else "submitting"
             active = m.ActiveTurn(turn.turn_id, turn.target.id, state, turn.cancellable)
         summary = self._adapter.summary
-        office = summary.office_grants & {"overview", "usage"} if summary.auth_ok else frozenset()
+        office = (summary.office_grants & {"overview", "usage", "board_read", "alerts"}
+                  if summary.auth_ok else frozenset())
         return m.ChatSnapshot(owner, replace(summary, effective_office_actions=office),
                               self._targets, target.id if target else None,
                               self._targets[0].id if len(self._targets) == 1 else None,
@@ -153,9 +166,27 @@ class Controller:
             if "usage" not in self._adapter.summary.office_grants:
                 raise m.UiError("Office usage unavailable.")
             return m.UsageSnapshot(office_summary=self._adapter.usage())
-        if isinstance(intent, (m.ListTargets, m.GetOverview, m.SelectTarget)) or (
+        if isinstance(intent, (m.ListTargets, m.GetOverview, m.GetAlerts, m.GetBoard, m.SelectTarget)) or (
                 not self._targets and not isinstance(intent, (m.CancelTurn, m.SubmitPrompt))):
             self._refresh()
+        if isinstance(intent, m.GetAlerts):
+            if ("alerts" not in self._adapter.summary.office_grants
+                    or type(intent.limit) is not int or not 1 <= intent.limit <= 1000):
+                raise m.UiError("Office alerts unavailable or invalid limit.")
+            rows, _ = self._adapter.alerts(intent.limit)
+            return tuple(alert_event(owner, self._targets, row) for row in rows)
+        if isinstance(intent, m.GetBoard):
+            if "board_read" not in self._adapter.summary.office_grants:
+                raise m.UiError("Office board unavailable.")
+            if intent.scope == "all" and intent.target_id is None:
+                return self._adapter.board(self._targets)
+            if intent.scope != "target":
+                raise m.UiError("Invalid board scope.")
+            with self._lock:
+                target = (self._target(intent.target_id) if intent.target_id is not None
+                          else self._selected(self._index(owner)))
+                self._require(target, "select_target")
+            return self._adapter.board((target,), single=True)
         if isinstance(intent, m.GetOverview):
             if "overview" not in self._adapter.summary.office_grants:
                 raise m.UiError("Office overview unavailable.")
@@ -290,6 +321,9 @@ class Controller:
 
     def _start(self, index, intent, target):
         owner = intent.chat_id
+        office = self._adapter.summary.kind == "mesh"
+        if office:
+            intent, target = route(intent, target, self._targets)
         current = self._active.get(owner)
         if current and (current.path.supports_streaming or not target or target.caps.selected_path.supports_streaming):
             self._emit(m.TurnBusy(owner, current.turn_id))
@@ -301,7 +335,7 @@ class Controller:
                      len(intent.text.encode()) <= (target.caps.limits.prompt_bytes or 1048576))
         except UnicodeError:
             valid = False
-        if not valid or intent.target_override is not None:
+        if not valid or (not office and intent.target_override is not None):
             self._emit(m.TurnRejected(owner, turn_id, "invalid_request", "Invalid prompt or target."))
             return None
         session = None
@@ -310,7 +344,8 @@ class Controller:
             if not index.active(scope):
                 index.new(scope, named=target.caps.supports_named_sessions)
             session = index.active(scope)["key"]
-        turn = _Turn(intent, target, session, turn_id, turn_options(index, target))
+        implicit = office and intent.target_override is None and len(self._targets) > 1
+        turn = _Turn(intent, target, session, turn_id, turn_options(index, target), implicit)
         self._latest[owner] = turn_id
         if current:
             self._queued.setdefault(owner, deque()).append(turn)
@@ -365,7 +400,7 @@ class Controller:
             turn.handle = response.handle
             warnings = ("delivery_unverified",) if turn.target.delivery_unverified else ()
             self._emit(m.TurnAccepted(*turn.ids, turn.intent.prompt_ref, turn.target.id,
-                                      turn.target.label, turn.path, False, warnings))
+                                      turn.target.label, turn.path, turn.implicit, warnings))
             self._cancel_if_ready(turn)
             if not turn.path.supports_streaming:
                 self._observers[turn.ids] = turn
@@ -432,6 +467,7 @@ class Controller:
         deadline = time.monotonic() + timeout
         with self._lock:
             self._closed = True
+            self._alert_stop.stop()
             for queue in self._queued.values():
                 while queue:
                     self._emit(m.TurnTerminal(*queue.popleft().ids, "cancelled"))

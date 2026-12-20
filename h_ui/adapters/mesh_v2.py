@@ -13,6 +13,7 @@ from ..core.models import BackendSummary, OfficeUsage, TargetUsage, UiError
 from ..core.usage import counters, numeric
 from ._http import BeforeSend, HTTPError, Transport, reference, sse
 from ._mesh_discovery import discover_office, discover_targets
+from . import _mesh_reads
 
 
 _MAILBOX = "/agents/api/messages"
@@ -151,8 +152,22 @@ class MeshV2:
     def overview(self):
         if "overview" not in self.summary.office_grants:
             raise UiError("Office overview unavailable.")
-        board = self.http.json("GET", "/board")
-        return {row["agent"]: row["doing"][0]["title"] for row in board["agents"] if row.get("doing")}
+        return _mesh_reads.overview(self.http)
+
+    def board(self, targets, *, single=False):
+        if "board_read" not in self.summary.office_grants or (single and len(targets) != 1):
+            raise UiError("Office board unavailable.")
+        return _mesh_reads.board_entries(self.http, targets, single)
+
+    def alerts(self, limit):
+        if "alerts" not in self.summary.office_grants:
+            raise UiError("Office alerts unavailable.")
+        return _mesh_reads.alert_tail(self.http, limit)
+
+    def stream_alerts(self, after, signal):
+        if "alerts" not in self.summary.office_grants:
+            raise UiError("Office alerts unavailable.")
+        yield from _mesh_reads.stream_alerts(self.http, after, signal)
 
     def usage(self):
         if "usage" not in self.summary.office_grants:

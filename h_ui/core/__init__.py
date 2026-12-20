@@ -2,6 +2,7 @@
 
 from .models import (
     Account, ActiveTurn, BackendSummary, Bound, CancelTurn, ChatSnapshot,
+    BoardEntry, GetAlerts, GetBoard, OfficeAlert,
     ChatStateChanged, CheckTurnStatus, GetChatSnapshot, GetOverview, Intent,
     DeleteSession, RenameSession,
     GetUsage, OfficeUsage, RunUsage, SetEffort, SetMemory, SetModel, TargetUsage, UsageSnapshot,
@@ -13,3 +14,4 @@ from .models import (
     TurnTextDelta, TurnTextReplace, UiError, UiEvent,
 )
 from .controller import Controller
+from .office import parse_mention
