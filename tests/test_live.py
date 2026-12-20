@@ -10,7 +10,8 @@ import unittest
 
 from h_ui.config import BackendConfig
 from h_ui.core import (
-    CancelTurn, Controller, GetChatSnapshot, ListSessions, NewSession, SelectSession,
+    CancelTurn, Controller, GetChatSnapshot, GetUsage, ListSessions, NewSession, SelectSession,
+    SetEffort, SetMemory, SetModel,
     SelectTarget, SetPreference, Shutdown, SubmitPrompt, TurnAccepted, TurnBusy, TurnRejected,
     TurnStarted, TurnTerminal, UiError,
 )
@@ -55,6 +56,7 @@ class Live(unittest.TestCase):
         self.assertEqual(events[-1].outcome, "completed")
         self.assertTrue(events[-1].final_text.strip() == marker, "Unexpected live reply")
         self.assertIsNone(self.dispatch(intent))
+        return events[-1]
 
     def stop_turn(self):
         turn = self.dispatch(SubmitPrompt("1", "Count to 300 in prose, one sentence per number."))
@@ -69,6 +71,31 @@ class Live(unittest.TestCase):
         end = self.until(TurnTerminal)[-1]
         self.assertEqual(end.outcome, "cancelled")
         self.assertIsNone(end.final_text)
+
+
+@unittest.skipUnless(os.getenv("H_UI_TEST_POLICY_DIR"), "requires a hosted-mode discovery service")
+class PolicyLive(Live):
+    def test_model_policy_without_inference(self):
+        for scope in ("allowed", "empty", "unrestricted"):
+            key = (Path(os.environ["H_UI_TEST_POLICY_DIR"]) / scope).read_text().strip()
+            agent = AgentV1(BackendConfig("agent", os.environ["H_UI_TEST_POLICY_URL"], key), scope=scope)
+            snapshot = self.start(agent)
+            target = next(t for t in snapshot.targets if t.cli == "claude")
+            self.dispatch(SelectTarget("1", target.id))
+            if scope == "empty":
+                self.assertFalse({"effort", "model"} & target.effective_actions)
+                with self.assertRaises(UiError):
+                    self.dispatch(SetModel("1", "sonnet"))
+                continue
+            self.assertIn("model", target.effective_actions)
+            if scope == "allowed":
+                with self.assertRaises(UiError):
+                    self.dispatch(SetModel("1", "outside-list"))
+                model = "sonnet"
+            else:
+                model = "outside-list"
+            self.assertEqual(self.dispatch(SetModel("1", model)).tuning.effective_model, model)
+            self.assertIsNone(self.dispatch(SetModel("1", None)).tuning.model)
 
 
 @unittest.skipUnless(os.getenv("H_UI_TEST_AGENT_BEARER_FILE"), "requires private h-agent service")
@@ -96,6 +123,41 @@ class AgentLive(Live):
 
     def test_stop(self):
         self.stop_turn()
+
+    def test_fixed_model_explicit_defaults_and_session_usage(self):
+        target = self.target
+        self.assertTrue({"effort", "memory", "usage"} <= target.effective_actions)
+        self.assertNotIn("model", target.effective_actions)
+        snapshot = self.dispatch(GetChatSnapshot("1"))
+        self.assertEqual(snapshot.tuning.effective_model, target.caps.tuning.model.fixed)
+        limit = target.caps.limits.history_turns
+        for invalid in (SetModel("1", "other"), SetEffort("1", None), SetEffort("1", "unknown"),
+                        SetMemory("1", True), SetMemory("1", -1), SetMemory("1", limit.max + 1)):
+            with self.assertRaises(UiError):
+                self.dispatch(invalid)
+        self.assertEqual(self.dispatch(SetMemory("1", limit.max)).tuning.history_turns, limit.max)
+        self.assertEqual(self.dispatch(SetMemory("1", 1)).tuning.effective_memory, "1 turn")
+        self.assertEqual(self.dispatch(SetMemory("1", 0, "off")).tuning.effective_memory, "Off")
+        self.assertIsNone(self.dispatch(SetMemory("1", 1, "off")))
+        self.assertEqual(self.dispatch(SetEffort("1", "")).tuning.effort, "")
+        self.assertIsNone(self.dispatch(GetUsage("1")).last_run)
+        terminal = self.exact_reply()
+        usage = self.dispatch(GetUsage("1"))
+        self.assertEqual(usage.last_run.counters, terminal.usage)
+        tokens = {k: v for k, v in terminal.usage.items() if k.lower().endswith("tokens")}
+        self.assertTrue(tokens)
+        self.assertEqual(usage.session_totals, {target.id: tokens})
+        self.assertIsNone(usage.office_summary)
+        session = self.dispatch(GetChatSnapshot("1")).active_session
+        fresh = self.dispatch(NewSession("1"))
+        self.assertEqual((fresh.tuning.history_turns, fresh.tuning.effort), (0, ""))
+        self.assertIsNone(self.dispatch(GetUsage("1")).last_run)
+        self.dispatch(SelectSession("1", session.id))
+        self.assertEqual(self.dispatch(GetUsage("1")), usage)
+        self.dispatch(SelectTarget("2", target.id))
+        self.assertIsNone(self.dispatch(GetUsage("2")).last_run)
+        self.assertIsNone(self.dispatch(GetChatSnapshot("2")).tuning.history_turns)
+        self.assertIsNone(self.dispatch(SetMemory("1", None)).tuning.history_turns)
 
     def test_pre_dispatch_stop_has_no_acceptance(self):
         def stop_on_start(event):
@@ -178,6 +240,20 @@ class MeshLive(Live):
 
     def test_agui_stop(self):
         self.stop_turn()
+
+    def test_usage_is_office_only_and_tuning_unavailable(self):
+        snapshot = self.dispatch(GetChatSnapshot("1"))
+        self.assertIn("usage", snapshot.backend.effective_office_actions)
+        for target in snapshot.targets:
+            self.assertFalse({"model", "effort", "memory", "usage"} & target.effective_actions)
+        for intent in (SetModel("1", "other"), SetEffort("1", ""), SetMemory("1", 0)):
+            with self.assertRaises(UiError):
+                self.dispatch(intent)
+        report = self.dispatch(GetUsage("1"))
+        self.assertIsNone(report.last_run)
+        self.assertFalse(report.session_totals)
+        self.assertIsInstance(report.office_summary.by_target, tuple)
+        self.assertIsNone(self.dispatch(GetUsage("-3")))
 
     def test_headless_envelope(self):
         session = "hui-test-" + secrets.token_hex(16)

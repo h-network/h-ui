@@ -67,6 +67,13 @@ def _caps(info, limits):
                       Limits(limits["prompt_bytes"], bound("turns"), bound("age_seconds"), bound("budget_bytes")))
 
 
+def _run_request(target, session, text, opts):
+    """Only explicit, validated selectors may be added to the v1 run request."""
+    for key, value in opts.items():
+        validate_option(target.caps, key, value)
+    return {"provider": target.cli, "conversation_id": session, "prompt": text, **opts}
+
+
 class AgentV1:
     summary = BackendSummary("agent", "1.0.0", True, "backend")
 
@@ -93,13 +100,11 @@ class AgentV1:
         if path_id != "job" or not isinstance(opts, dict) or "submit" not in target.grants:
             return Rejected("invalid_request", "Unsupported turn options.")
         try:
-            for key, value in opts.items():
-                validate_option(target.caps, key, value)
+            body = _run_request(target, session, text, opts)
         except UiError:
             return Rejected("invalid_request", "Unsupported turn options.")
         if cancel_signal.stopped.is_set():
             return Rejected("cancelled", "Stopped before submission.")
-        body = {"provider": target.cli, "conversation_id": session, "prompt": text, **opts}
         try:
             reply = self.http.json("POST", _API + "/runs", body)
             run_id = reply.get("run_id")

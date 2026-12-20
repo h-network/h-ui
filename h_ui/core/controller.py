@@ -375,10 +375,11 @@ class Controller:
         handle, session, target, started = check
         result = self._adapter.status(handle)
         with self._lock:
-            if result.outcome in ("completed", "failed", "cancelled"):
+            record_usage = "usage" in target.effective_actions and result.outcome in ("completed", "failed", "cancelled")
+            if result.final_text or record_usage:
                 if self._checks.pop((owner, turn_id), None) is None:
                     raise m.UiError("Answer already recovered.")
-                if "usage" in target.effective_actions:
+                if record_usage:
                     self._usage.record(owner, session, target, started, result)
         return m.TurnCheckResult(owner, turn_id, result.outcome, result.final_text,
                                  result.error_text or result.outcome, result.warnings)

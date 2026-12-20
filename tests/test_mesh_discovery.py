@@ -110,6 +110,8 @@ class DiscoveryLive(unittest.TestCase):
         targets = {t.port_type: t for t in mesh.list_targets()}
         self.assertTrue({"headless", "tmux"}.issubset(targets))
         self.assertEqual(mesh.summary.office_grants, {"agents_read", "overview"})
+        with self.assertRaises(UiError):
+            mesh.usage()
         self.assertEqual(targets["headless"].caps.selected_path.path_id, "agui")
         self.assertEqual(targets["tmux"].caps.selected_path.path_id, "tmux")
         for port, target in targets.items():
