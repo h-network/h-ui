@@ -9,15 +9,12 @@ import time
 from urllib.parse import urlencode
 
 from ..core.backend import Accepted, Progress, Rejected, Result, Text, Uncertain
-from ..core.models import BackendSummary, Limits, PathCaps, TargetCaps, TargetSummary, UiError
+from ..core.models import BackendSummary, UiError
 from ._http import BeforeSend, HTTPError, Transport, reference, sse
+from ._mesh_discovery import discover_office, discover_targets
 
 
-_AGUI = PathCaps("agui", True, "delta", True, True, False, False, "delivery")
-_ENVELOPE = PathCaps("envelope", True, "both", True, True, False, True, "delivery")
-_TMUX = PathCaps("tmux", False, "none", True, False, False, True, "delivery")
 _MAILBOX = "/agents/api/messages"
-_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 _ID = re.compile(r"[a-f0-9]{32}")
 
 
@@ -35,6 +32,7 @@ class OfficeTurn:
     thread: str | None = None
     mailbox: str | None = None
     activity: str | None = None
+    observe_activity: bool = True
     closed: threading.Event = field(default_factory=threading.Event)
 
     @property
@@ -101,8 +99,7 @@ def _agui(turn, records):
 
 
 class MeshV2:
-    summary = BackendSummary("mesh", "2", True, "target", has_office_adapter=True,
-                             office_grants=frozenset({"agents_read", "overview"}))
+    summary = BackendSummary("mesh", "2", False, "target", has_office_adapter=True)
 
     def __init__(self, config, *, scope="default"):
         if config.kind != "mesh":
@@ -111,46 +108,20 @@ class MeshV2:
         self.instance_id = reference("mesh", config.url, scope)
 
     def list_targets(self):
-        who = self.http.json("GET", "/whoami")
-        if who.get("participant", False) is not None or who.get("kinds") != ["*"]:
-            raise UiError("Office operator access required.")
-        rows = self.http.json("GET", "/agents").get("agent_details", [])
-        targets = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            name, port = row.get("agent"), row.get("port_type")
-            if (not isinstance(name, str) or not _NAME.fullmatch(name) or name in {"api", "host", "relay"}
-                    or port not in ("headless", "openshell", "tmux")):
-                continue
-            try:
-                status = self.http.json("GET", "/agents/" + name)
-            except HTTPError as exc:
-                if exc.status == 404:
-                    continue
-                raise
-            if status.get("port_type") != port or status.get("agent") != name:
-                continue
-            presence = (status.get("presence") or {}).get("state")
-            if presence not in ("working", "idle", "offline"):
-                presence = "unknown"
-            memory = port != "tmux"
-            paths = (_AGUI, _ENVELOPE) if memory else (_TMUX,)
-            grants = {"submit", "attachments", "activity_stream"}
-            if memory:
-                grants.update(("cancel", "contexts"))
-            caps = TargetCaps(paths, paths[0], memory, False, memory, True,
-                              limits=Limits(prompt_bytes=1048576))
-            targets.append(TargetSummary(reference(self.instance_id, name, port), name, port, presence,
-                                         row.get("cli"), bool(status.get("delivery_unverified")),
-                                         caps, frozenset(grants)))
-        return tuple(targets)
+        office = discover_office(self.http)
+        targets = discover_targets(self.http, self.instance_id, office)
+        self.summary = office.summary
+        return targets
 
     def overview(self):
+        if "overview" not in self.summary.office_grants:
+            raise UiError("Office overview unavailable.")
         board = self.http.json("GET", "/board")
         return {row["agent"]: row["doing"][0]["title"] for row in board["agents"] if row.get("doing")}
 
     def forget(self, target, session):
+        if "contexts" not in target.grants or not target.caps.supports_new_session:
+            raise UiError("Office context access unavailable.")
         self.http.json("DELETE", f"/agents/{target.label}/contexts/{context_name(session)}")
 
     def _page(self, path, cursor):
@@ -170,16 +141,29 @@ class MeshV2:
         return cursor
 
     def submit(self, target, path_id, session, text, opts, cancel_signal):
-        if opts or path_id not in {p.path_id for p in target.caps.paths}:
+        path = next((p for p in target.caps.paths if p.path_id == path_id), None)
+        if (opts or not path or "submit" not in target.grants
+                or (session and "contexts" not in target.grants)):
             return Rejected("invalid_request", "Unsupported turn options.")
         base = "/agents/" + target.label
         try:
-            live = self.http.json("GET", base)
-            if live.get("port_type") != target.port_type or live.get("agent") != target.label:
-                return Rejected("target_unavailable", "The target has changed.")
+            # Recheck the frozen destination before the POST. A roster refresh
+            # can revoke access, but must never redirect an in-flight turn.
+            office = discover_office(self.http)
+            matches = discover_targets(self.http, self.instance_id, office, only=target.label)
+            if (len(matches) != 1 or matches[0].id != target.id
+                    or matches[0].grants != target.grants or matches[0].caps != target.caps):
+                return Rejected("target_unavailable", "Target permissions or capabilities changed.")
+
+            # On newer offices both run feeds and tmux mailboxes use "envelope".
+            if path_id == "ag_ui":
+                path_id = "agui"
+            elif path_id == "envelope" and target.port_type == "tmux":
+                path_id = "tmux"
             if path_id != "agui":
                 mailbox = self._tail(_MAILBOX, cancel_signal)
-                activity = self._tail(base + "/activity", cancel_signal) if path_id == "tmux" else None
+                observe = path.supports_activity and "activity_stream" in target.grants
+                activity = self._tail(base + "/activity", cancel_signal) if path_id == "tmux" and observe else None
         except UiError:
             return Rejected("target_unavailable", "Cannot verify the selected target.")
         if cancel_signal.stopped.is_set():
@@ -187,21 +171,22 @@ class MeshV2:
         try:
             if path_id == "agui":
                 run = secrets.token_hex(16)
-                body = {"threadId": session, "runId": run, "protocolVersion": "1.0",
+                body = {"threadId": session or secrets.token_hex(16), "runId": run, "protocolVersion": "1.0",
                         "messages": [{"id": secrets.token_hex(16), "role": "user", "content": text}]}
                 reader = self.http.request("POST", base + "/ag-ui", body, stream=True, pending=cancel_signal)
                 sid = reader.response.getheader("X-H-Mesh-Stream-Id", "")
                 if not _ID.fullmatch(sid):
                     reader.close()
                     return Uncertain()
-                return Accepted(OfficeTurn(target.label, path_id, sid, reader, run, session))
+                return Accepted(OfficeTurn(target.label, path_id, sid, reader, run, body["threadId"]))
             payload = {"text": text}
             if session and path_id == "envelope":
                 payload["context"] = context_name(session)
             reply = self.http.json("POST", base + "/envelopes", {"kind": "Message", "payload": payload})
             sid = reply.get("stream_id")
             if isinstance(sid, str) and _ID.fullmatch(sid):
-                return Accepted(OfficeTurn(target.label, path_id, sid, mailbox=mailbox, activity=activity))
+                return Accepted(OfficeTurn(target.label, path_id, sid, mailbox=mailbox, activity=activity,
+                                           observe_activity=observe))
         except BeforeSend:
             return Rejected("cancelled", "Stopped before submission.")
         except HTTPError as exc:
@@ -311,7 +296,7 @@ class MeshV2:
                     return
         while time.monotonic() < deadline and not turn.closed.is_set():
             try:
-                if turn.path == "tmux":
+                if turn.path == "tmux" and turn.observe_activity:
                     items, turn.activity = self._page(turn.base + "/activity", turn.activity)
                     for item in items:
                         if item.get("kind") in ("input", "output"):

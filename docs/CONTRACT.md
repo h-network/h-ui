@@ -94,8 +94,10 @@ such as submit and cancel require the selected target's grants.
   override. Model authorization by the vendor remains unverified. Omit
   inherited selectors. Empty effort is an explicit choice and zero history
   disables recall for that turn.
-- **Mesh** uses `GET /whoami`, `GET /agents` and `GET /agents/{a}` at the
-  pinned revision. Exclude infrastructure participants and unknown port
+- **Mesh** uses `GET /capabilities` and `GET /agents` on enriched offices.
+  At `de32630` the capabilities route returns 404, so discovery uses
+  `GET /whoami`, `GET /agents` and `GET /agents/{a}` with port-based
+  defaults. Exclude infrastructure participants and unknown port
   types. Token authority bounds the actions a caller can receive. A shared
   operator token conveys no individual chat policy. There is no live
   tuning. Headless and openshell support memory. The PoC enables only
@@ -271,8 +273,8 @@ authorized recipients. With no destination, leave them unassigned.
 - First targets: h-agent REST v1 1.0.0 (main c5069be) and h-mesh develop
   de32630. Clients tolerate extra response fields and unknown progress events;
   requests stay strict. Breaking backend changes need a new versioned path.
-- h-mesh `/capabilities` and `agent_details[]` enrichment are additive and
-  scheduled by mesh-dev only after this contract is frozen.
+- h-mesh `cd7cfd41` adds `/capabilities` and `agent_details[]` enrichment.
+  See [office mode](POC.md#office-mode) for compatibility and verification.
 
 ## 9. Open items (need decisions)
 
