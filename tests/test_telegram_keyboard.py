@@ -296,7 +296,7 @@ class TelegramKeyboardTests(unittest.TestCase):
             ],
             selected_target_id="dev-1",
         )
-        self.assertIn("●dev-1 [headless] — idle", board_text)
+        self.assertIn("● dev-1 [headless] — idle", board_text)
         self.assertIn("doing: Build surface", board_text)
         self.assertIn("todo (2):", board_text)
         self.assertIn("done: 4", board_text)

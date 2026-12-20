@@ -651,8 +651,8 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
             for line in (root / "poc.env").read_text(encoding="utf-8").splitlines()
             if line.startswith("H_MESH_") and "=" in line
         )
-        self.headless_name = values["H_MESH_HEADLESS_AGENT"]
-        self.tmux_name = values["H_MESH_TMUX_AGENT"]
+        self.headless_name = os.getenv("H_UI_TEST_MESH_HEADLESS_AGENT") or values["H_MESH_HEADLESS_AGENT"]
+        self.tmux_name = os.getenv("H_UI_TEST_MESH_TMUX_AGENT") or values["H_MESH_TMUX_AGENT"]
         self.mesh = MeshV2(
             BackendConfig("mesh", values["H_MESH_API_URL"], values["H_MESH_API_TOKEN"], root / "ca.pem")
         )
