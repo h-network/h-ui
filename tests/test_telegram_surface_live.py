@@ -1007,6 +1007,131 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
             finally:
                 surf.stop(timeout_s=5.0)
 
+    @unittest.skipUnless(
+        os.getenv("H_UI_TEST_MESH_WRITES") == "wt-tmux",
+        "requires explicit disposable office opt-in",
+    )
+    def test_live_disposable_wt_tmux_pause_resume_and_ticket_cleanup(self) -> None:
+        # Never sends a broadcast; operates strictly on disposable wt-tmux and cleans up its ticket.
+        title = "h-ui tg disposable " + secrets.token_hex(8)
+        board_path = "/agents/wt-tmux/board"
+
+        def _cleanup_ticket() -> None:
+            deadline = time.monotonic() + 20.0
+            tickets = []
+            while time.monotonic() < deadline:
+                board = self.mesh.http.json("GET", board_path)
+                tickets = [
+                    t
+                    for col in ("todo", "doing", "hold", "done")
+                    for t in board[col]
+                    if t["title"] == title and t["created_by"] == "api"
+                ]
+                if tickets:
+                    break
+                time.sleep(0.25)
+            for ticket in tickets:
+                self.mesh.http.json("DELETE", f"{board_path}/{ticket['id']}")
+
+        # Pause -> Confirm -> Undo -> Confirm Resume (always resume in finally).
+        resumed = False
+        try:
+            idx = self.bot_srv.count()
+            self._send("/lifecycle")
+            _, lc_tgt = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "Choose an agent to pause or resume" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(lc_tgt, "wt-tmux")
+            _, lc_act = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "Choose a lifecycle action for wt-tmux" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(lc_act, "Pause")
+            _, lc_confirm = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "Confirm: queue pause for wt-tmux?" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(lc_confirm, "Confirm pause")
+            _, undo_msg = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "Pause queued for wt-tmux." in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(undo_msg, "Undo (resume)")
+            _, resume_confirm = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "Confirm: queue resume for wt-tmux?" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(resume_confirm, "Confirm resume")
+            self.bot_srv.wait_for(
+                lambda item: item[0] == "editMessageText" and "Resume queued for wt-tmux." in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            resumed = True
+        finally:
+            if not resumed:
+                from h_ui.core import ControlTarget
+
+                self.controller.dispatch(
+                    ControlTarget("11", next(t.id for t in self.mesh.list_targets() if t.label == "wt-tmux"), "resume", secrets.token_hex(12), confirmed=True)
+                )
+
+        # Add ticket on wt-tmux -> confirm -> verify queued -> cleanup uniquely titled ticket.
+        self.addCleanup(_cleanup_ticket)
+        idx = self.bot_srv.count()
+        self._send("/addticket")
+        _, tgt_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Choose an agent to receive the ticket" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(tgt_picker, "wt-tmux")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Ticket title for wt-tmux?" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._send(title)
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Send - to reuse the title" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("-")
+        _, prio_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Ticket priority for wt-tmux?" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(prio_picker, "Low")
+        _, confirm_ticket = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Confirm: queue ticket for wt-tmux?" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(confirm_ticket, "Queue ticket")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "editMessageText" and f"Ticket queued for wt-tmux: {title} [low]." in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
