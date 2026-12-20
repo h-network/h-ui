@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import threading
 from typing import Callable, Iterator, Protocol
 
-from .models import BackendSummary, OfficeUsage, TargetSummary, UiError
+from .models import BackendSummary, BoardEntry, OfficeUsage, TargetSummary, UiError
 
 
 class CancelSignal:
@@ -85,7 +85,18 @@ class SessionAdapter(BackendAdapter, Protocol):
     def delete_session(self, session: str) -> None: ...
 
 
+@dataclass(frozen=True)
+class Alert:
+    kind: str
+    agent: str | None
+    detail: str
+    ts: str
+
+
 class OfficeAdapter(BackendAdapter, Protocol):
+    def board(self, targets, *, single=False) -> tuple[BoardEntry, ...]: ...
+    def alerts(self, limit) -> tuple[tuple[Alert, ...], str]: ...
+    def stream_alerts(self, after, signal) -> Iterator[tuple[str, Alert | None]]: ...
     def usage(self) -> OfficeUsage: ...
     def overview(self) -> dict[str, str]: ...
     def forget(self, target, session) -> None: ...

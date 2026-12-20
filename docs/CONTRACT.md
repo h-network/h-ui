@@ -284,8 +284,8 @@ authorized recipients. With no destination, leave them unassigned.
 3. Release artifact, license, Node for web, scoped tokens: after the PoC.
 4. Attachments without chat context and voice (local Bryce): after the PoC.
 5. PoC scope for office: roster/overview, agent select, streaming turn, Stop,
-   new thread and granted read-only office usage. Tickets, hire, lifecycle,
-   broadcast and alerts remain deferred.
+   new thread, one-off routing, boards, alerts and granted office usage.
+   Office writes remain deferred.
 
 ## 10. Surface <-> core
 

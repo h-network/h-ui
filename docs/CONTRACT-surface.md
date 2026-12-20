@@ -136,7 +136,7 @@ Every state-mutating intent accepts an optional `dedup_key: str?` (e.g. Telegram
 | Intent | Parameters | Behaviour |
 |---|---|---|
 | `GetChatSnapshot` | `(chat_id)` | Returns current `ChatSnapshot`. |
-| `SubmitPrompt` | `(chat_id, text, prompt_ref?, dedup_key?, target_override?)` | Checks dedup and busy state synchronously; snapshots intended target (CAS); mints opaque local `turn_id` **before any adapter I/O**; emits `TurnStarted` (or `TurnBusy`); executes `adapter.submit()` and event streaming off the caller's thread. `target_override` (post-PoC `@agent`) routes one turn without mutating `selected_target_id`. |
+| `SubmitPrompt` | `(chat_id, text, prompt_ref?, dedup_key?, target_override?)` | Checks dedup and busy state synchronously; snapshots intended target (CAS); mints opaque local `turn_id` **before any adapter I/O**; emits `TurnStarted` (or `TurnBusy`); executes `adapter.submit()` and event streaming off the caller's thread. `target_override` (leading `@agent`) routes one turn without mutating `selected_target_id`. |
 | `CancelTurn` | `(chat_id, turn_id?)` | Non-blocking. Targets `turn_id` if given (ignoring mismatches so stale Stop buttons cannot cancel a newer turn), or the chat's active turn. Sets the pre-allocated cancel signal, emits `TurnStopping`, and invokes `adapter.cancel()` / stream abort off the caller's thread. |
 | `CheckTurnStatus` | `(chat_id, turn_id)` | Manual recovery lookup for an `uncertain` or `reply_unavailable` turn when `can_check_status == true`. Uses the turn's **original frozen path** (`status_lookup`: `job` or `delivery`) inside the adapter without exposing wire IDs to the surface; returns a `TurnCheckResult` (status summary or recovered answer for that `turn_id`), **never** a second `TurnTerminal`. |
 | `Shutdown` | `(timeout_s)` | Cancels active turns, stops background feed readers, and drains workers within `timeout_s`. |
@@ -171,15 +171,15 @@ Office actions are gated by `effective_office_actions` (`OfficeAdapter` support 
 | Intent | Parameters | Contract Phase | Backend Operation (`mesh-v2`) |
 |---|---|---|---|
 | `GetOverview` | `(chat_id)` | **PoC** | Roster of colleague agents (`headless`, `openshell`, `tmux`; excluding `api`/`host`) with live `presence` (`working \| idle \| offline \| unknown`) and `doing[0]` summary. |
-| `GetBoard` | `(chat_id, scope: target \| all, target_id?)` | Post-PoC | `GET /agents/{a}/board` or `GET /board`. |
+| `GetBoard` | `(chat_id, scope: target \| all, target_id?)` | Office reads | Returns a tuple of `BoardEntry` from `GET /agents/{a}/board` or `GET /board`. |
 | `AddTicket` | `(chat_id, target_id, title, description?, priority)` | Post-PoC | `POST /agents/{a}/board` (`202` queued). |
 | `ControlTarget` | `(chat_id, target_id, action: pause \| resume \| retire)` | Post-PoC | `PauseAgent`/`ResumeAgent` (`POST /agents/host/envelopes`) or `DELETE /agents/{a}` (`202`). |
 | `ListProviders` | `(chat_id)` | Post-PoC | `GET /providers` (provider names/models only, never tokens). |
 | `HireTarget` | `(chat_id, name, port_type, cli, profile?, provider?, model?, effort?)` | Post-PoC | `POST /agents` (`202` admitted — never labelled "created"). |
 | `Broadcast` | `(chat_id, text)` | Post-PoC | `POST /agents/all/envelopes` (`202`). |
-| `GetAlerts` | `(chat_id, limit)` | Post-PoC | Tail slice of `GET /alerts` (`blocked`, `stalled`, `credential`). |
+| `GetAlerts` | `(chat_id, limit)` | Office reads | Tail slice of `GET /alerts` (`blocked`, `stalled`, `credential`). |
 
-*(PoC office scope summary: target roster / `GetOverview`, agent select via `ListTargets`/`SelectTarget`, streaming turn via `SubmitPrompt`, `CancelTurn` / Stop, and `NewSession` / `/new`. All other office intents are specified here for contract stability and enabled after the PoC.)*
+*(PoC office scope summary: target roster / `GetOverview`, agent select via `ListTargets`/`SelectTarget`, streaming turn via `SubmitPrompt`, `CancelTurn` / Stop, and `NewSession` / `/new`. The office read extension adds one-off routing, boards, alerts and usage.)*
 
 ---
 
@@ -284,10 +284,12 @@ ChatStateChanged {
   snapshot: ChatSnapshot
 }
 
-OfficeAlert {                                 # Post-PoC (AlertPusher)
+OfficeAlert {                                 # one event per designated owner
+  chat_id:             str
+  target_label:        str?
   recipient_chat_ids: [str]                   # explicitly configured office recipient(s) only
   kind:               blocked | stalled | credential
-  target_id:          str
+  target_id:          str?
   detail:             str                     # redacted
   ts:                 str
 }

@@ -31,7 +31,8 @@ permission and release enablement are all required at dispatch.
 | `activity_stream` | Follow the agent's activity feed independently of a turn. |
 | `terminal_watch` | View this target's terminal when office access also permits. |
 
-The PoC surface uses `overview` and read-only `usage` and derives `select_target` from
+The core enables `overview`, `board_read`, `alerts` and read-only `usage`
+when granted. It derives `select_target` from
 `agents_read` in office mode. `submit` and `cancel` require path support.
 `activity` reflects inline progress or permitted activity feeds.
 `new_session` requires memory and `contexts` on mesh. Standalone

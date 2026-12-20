@@ -24,6 +24,7 @@ class BackendConfig:
 class TelegramConfig:
     bot_token: str = field(repr=False)
     allowed_chat_ids: frozenset[int]
+    alert_chat_ids: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ _REQUIRED = {
     "BACKEND_KIND", "BACKEND_URL", "BACKEND_TOKEN",
     "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHAT_IDS",
 }
-_KEYS = _REQUIRED | {"BACKEND_CA_FILE"}
+_KEYS = _REQUIRED | {"BACKEND_CA_FILE", "TELEGRAM_ALERT_CHAT_IDS"}
 
 
 def config_path() -> Path:
@@ -95,9 +96,18 @@ def _parse(text: str) -> Config:
     ids = [item.strip() for item in values["TELEGRAM_ALLOWED_CHAT_IDS"].split(",")]
     if not all(re.fullmatch(r"-?[0-9]{1,20}", item) for item in ids):
         raise ConfigError("Expected a comma-separated list of integer chat IDs.")
+    allowed = frozenset(map(int, ids))
+    recipients = frozenset()
+    if "TELEGRAM_ALERT_CHAT_IDS" in values:
+        alerts = [item.strip() for item in values["TELEGRAM_ALERT_CHAT_IDS"].split(",")]
+        if kind != "mesh" or not all(re.fullmatch(r"[1-9][0-9]{0,19}", item) for item in alerts):
+            raise ConfigError("Office alerts require positive private chat IDs.")
+        recipients = frozenset(map(int, alerts))
+        if not recipients <= allowed:
+            raise ConfigError("Office alert recipients must be allowlisted.")
     return Config(
         BackendConfig(kind, _backend_url(values["BACKEND_URL"]), token, ca),
-        TelegramConfig(bot_token, frozenset(map(int, ids))),
+        TelegramConfig(bot_token, allowed, recipients),
     )
 
 
