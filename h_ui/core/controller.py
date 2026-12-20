@@ -12,7 +12,7 @@ from .backend import Accepted, BackendAdapter, CancelSignal, Progress, Rejected,
 from .state import Index
 from .tuning import select_target, selected_tuning, set_option, tuning_actions, turn_options
 from .usage import UsageBook
-from .office import alert_event, confirmed_action, route, watch_alerts
+from .office import alert_event, confirmed_action, retirable_targets, route, watch_alerts
 
 
 def effective_target(target, backend):
@@ -89,6 +89,7 @@ class Controller:
         self._checks = {}
         self._usage = UsageBook()
         self._deleting = set()
+        self._membership_changes = set()
         self._closed = False
         self._alert_stop = CancelSignal()
         if isinstance(alert_recipients, str):
@@ -142,10 +143,13 @@ class Controller:
         office = (summary.office_grants & {"overview", "usage", "board_read", "alerts",
                                            "board_write", "agents_admin", "broadcast"}
                   if summary.auth_ok else frozenset())
+        if "agents_admin" in office and "providers" in summary.office_grants:
+            office = office | {"providers"}
         return m.ChatSnapshot(owner, replace(summary, effective_office_actions=office),
                               self._targets, target.id if target else None,
                               self._targets[0].id if len(self._targets) == 1 else None,
-                              session, tuning, m.Preferences(index.data["activity"]), active)
+                              session, tuning, m.Preferences(index.data["activity"]), active,
+                              retirable_targets(summary, self._targets, target))
 
     def dispatch(self, intent: m.Intent):
         if isinstance(intent, m.Shutdown):
@@ -162,6 +166,15 @@ class Controller:
                 selection = self._selections[owner] = object()
         if isinstance(intent, (m.AddTicket, m.ControlTarget, m.Broadcast)):
             return self._office_write(intent)
+        if isinstance(intent, m.ListProviders):
+            if self._adapter.summary.kind != "mesh":
+                raise m.UiError("Office providers unavailable.")
+            self._refresh()
+            if not {"agents_admin", "providers"} <= self._adapter.summary.office_grants:
+                raise m.UiError("Office providers unavailable.")
+            return self._adapter.list_providers()
+        if isinstance(intent, (m.HireAgent, m.RetireAgent)):
+            return self._change_membership(intent)
         if isinstance(intent, m.CheckTurnStatus):
             return self._check(owner, intent.turn_id)
         if isinstance(intent, m.GetUsage) and self._adapter.summary.kind == "mesh":
@@ -219,6 +232,8 @@ class Controller:
             if isinstance(intent, m.SelectTarget):
                 target = self._target(intent.target_id)
                 self._require(target, "select_target")
+                if target.label in self._membership_changes:
+                    raise m.UiError("Agent membership change in progress.")
                 select_target(index, target)
             elif isinstance(intent, m.SubmitPrompt):
                 return self._start(index, intent, target)
@@ -264,6 +279,43 @@ class Controller:
             snapshot = self._snapshot(owner, index)
             self._emit(m.ChatStateChanged(owner, snapshot))
             return snapshot
+
+    def _change_membership(self, intent):
+        action, grant = confirmed_action(intent)
+        with self._lock:
+            summary = self._adapter.summary
+            if (self._closed or summary.kind != "mesh" or not summary.auth_ok
+                    or grant not in summary.office_grants):
+                raise m.UiError("Agent administration unavailable.")
+            index = self._index(intent.chat_id)
+            if not index.claim(intent.dedup_key):
+                return None
+            if isinstance(intent, m.HireAgent):
+                name = intent.name
+                if "providers" not in summary.office_grants:
+                    raise m.UiError("Office providers unavailable.")
+                if any(t.label == name for t in self._targets):
+                    raise m.UiError("That agent name is already in use.")
+            else:
+                target = self._target(intent.target_id)
+                eligible = retirable_targets(summary, self._targets, self._selected(index))
+                if not target or target.id not in eligible or intent.confirm_name != target.label:
+                    raise m.UiError("Check the agent name and current selection before retiring.")
+                name = target.label
+            if name in self._membership_changes:
+                raise m.UiError("Agent membership change in progress.")
+            self._membership_changes.add(name)
+        try:
+            # Keep unrelated chats responsive. A concurrent selection cannot
+            # make this agent current while the retirement request is pending.
+            if isinstance(intent, m.HireAgent):
+                self._adapter.hire(intent)
+                return m.OfficeWriteResult(action, None, name, "admitted")
+            self._adapter.retire(target, intent)
+            return m.OfficeWriteResult(action, target.id, name, "admitted")
+        finally:
+            with self._lock:
+                self._membership_changes.discard(name)
 
     def _office_write(self, intent):
         action, grant = confirmed_action(intent)

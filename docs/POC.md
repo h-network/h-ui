@@ -220,7 +220,7 @@ An ambiguous response requires checking the office before trying again.
 The adapter never retries a write. Ticket creation accepts priorities
 `low`, `normal` and `high`, defaulting to `normal`. The REST API requires
 a description, so a skipped description uses the title. Show that fallback
-in the confirmation. Hire and retire remain disabled.
+in the confirmation.
 
 `Broadcast(chat_id, text, dedup_key, confirmed=True)` requires the
 `broadcast` office action. Show the full message and the office-wide
@@ -249,6 +249,39 @@ It verifies host delivery of pause and resume, resumes in a cleanup block,
 checks one ticket reaches the board after resume, and deletes only its
 own uniquely titled test ticket. The office API does not expose a paused
 flag. Request a separate state check if delivery cannot be confirmed.
+
+## Office membership
+
+Hire and retire operate only on h-mesh. Each confirmation binds the
+owner, message, original menu and exact choices to a single-use key.
+Both intents return `OfficeWriteResult(status="admitted")` on HTTP 202.
+The host applies the request asynchronously. Refresh the roster before
+reporting a completed change. An ambiguous response requires checking
+the roster. Never automatically repeat a membership request.
+
+- **Hire** requires both `agents_admin` and `providers` in the effective
+  office actions. Use `ListProviders(chat_id)` for the provider names
+  and model choices. The CLI and port options follow the REST v2 schema.
+  The surface receives no provider URLs, tokens or credential metadata.
+  Show name, CLI, port, provider and model before the final
+  `HireAgent(..., confirmed=True)`. For tmux, show the provider default
+  and omit the model selector. Recheck the catalog before submitting.
+- **Retire** requires `agents_admin`. Present only the IDs in
+  `snapshot.retirable_target_ids`. Infrastructure and the current
+  selection are excluded. After the operator types the name exactly,
+  ask separately for confirmation. Dispatch
+  `RetireAgent(chat_id, target_id, confirm_name, dedup_key, confirmed=True)`.
+  Core rechecks selection and live identity. A failed operation leaves
+  the chosen target, threads and preferences intact.
+
+The destructive integration check is off by default. Only for a coordinated
+PoC test, point `H_UI_TEST_HIRE_DIR` at the private PoC bundle. The test
+requires the exact baseline roster and creates a random `wt-hire-<n>`
+headless Claude agent using the discovered local provider. It waits for
+the agent to appear, verifies its identity, retires only that test agent,
+waits for HTTP 404 and compares the full roster to the original. This
+ownership restriction is for the test. Production eligibility depends
+on grants, agent type and the current selection.
 
 ## Telegram surface
 

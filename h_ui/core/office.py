@@ -3,8 +3,23 @@
 from dataclasses import replace
 import re
 
-from .models import AddTicket, Broadcast, ControlTarget, OfficeAlert, UiError
+from .models import AddTicket, Broadcast, ControlTarget, HireAgent, OfficeAlert, RetireAgent, UiError
 from .state import Index
+
+
+_RESERVED = {"api", "host", "relay", "all", "switch", "watchdog", "office", "pod", "tenant", "agent"}
+
+
+def colleague_name(name):
+    return (isinstance(name, str) and name not in _RESERVED and not name.isdigit()
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name) is not None)
+
+
+def retirable_targets(summary, targets, selected):
+    if summary.kind != "mesh" or not summary.auth_ok or "agents_admin" not in summary.office_grants:
+        return frozenset()
+    return frozenset(t.id for t in targets if t.port_type in ("headless", "openshell", "tmux")
+                     and colleague_name(t.label) and (not selected or t.id != selected.id))
 
 
 def confirmed_action(intent):
@@ -21,6 +36,14 @@ def confirmed_action(intent):
         return "add_ticket", "board_write"
     if isinstance(intent, ControlTarget) and intent.action in ("pause", "resume"):
         return intent.action, "agents_admin"
+    if isinstance(intent, HireAgent):
+        if not colleague_name(intent.name):
+            raise UiError("Invalid or reserved agent name.")
+        return "hire", "agents_admin"
+    if isinstance(intent, RetireAgent):
+        if not colleague_name(intent.confirm_name):
+            raise UiError("Type the agent name exactly before confirming.")
+        return "retire", "agents_admin"
     if isinstance(intent, Broadcast):
         if not isinstance(intent.text, str) or not intent.text.strip() or "\0" in intent.text:
             raise UiError("A broadcast needs a text message.")

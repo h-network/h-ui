@@ -173,6 +173,7 @@ class ChatSnapshot:
     tuning: SelectedTuning
     preferences: Preferences
     active_turn: ActiveTurn | None
+    retirable_target_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,40 @@ class GetBoard:
     chat_id: str
     scope: str = "target"
     target_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ListProviders:
+    chat_id: str
+
+
+@dataclass(frozen=True)
+class ProviderSummary:
+    name: str
+    models: tuple[str, ...]
+    clis: tuple[str, ...]
+    port_types: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class HireAgent:
+    chat_id: str
+    name: str
+    cli: str
+    port_type: str = "headless"
+    provider: str | None = None
+    model: str | None = None
+    dedup_key: str | None = None
+    confirmed: bool = field(default=False, kw_only=True)
+
+
+@dataclass(frozen=True)
+class RetireAgent:
+    chat_id: str
+    target_id: str
+    confirm_name: str
+    dedup_key: str | None = None
+    confirmed: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -494,6 +529,7 @@ class TurnCheckResult(TurnEvent):
 
 Intent = (GetChatSnapshot | ListTargets | GetOverview | GetAlerts | GetBoard | ListSessions | SelectTarget |
           SelectSession | NewSession | RenameSession | DeleteSession | SetPreference | SubmitPrompt | CancelTurn |
-          SetModel | SetEffort | SetMemory | GetUsage | AddTicket | ControlTarget | Broadcast | CheckTurnStatus | Shutdown)
+          SetModel | SetEffort | SetMemory | GetUsage | AddTicket | ControlTarget | Broadcast |
+          ListProviders | HireAgent | RetireAgent | CheckTurnStatus | Shutdown)
 UiEvent = (ChatStateChanged | SessionWarning | OfficeAlert | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
            TurnStopping | TurnProgress | TurnTextDelta | TurnTextReplace | TurnTerminal)
