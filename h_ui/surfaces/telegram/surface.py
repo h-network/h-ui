@@ -29,12 +29,14 @@ from h_ui.core import (
     ChatSnapshot,
     ChatStateChanged,
     CheckTurnStatus,
+    DeleteSession,
     GetChatSnapshot,
     GetOverview,
     GetUsage,
     ListSessions,
     ListTargets,
     NewSession,
+    RenameSession,
     SelectSession,
     SelectTarget,
     SessionWarning,
@@ -388,6 +390,13 @@ class TelegramSurface:
             if snap.backend.kind == "agent" and snap.selected_target_id is None and snap.targets:
                 self._open_target_picker(cid, page=0)
                 return
+            if snap.backend.kind == "agent" and snap.active_session is None:
+                self._send_text(
+                    cid,
+                    "No active chat. Open Sessions or send a message to start fresh.",
+                    reply_markup=build_keyboard(snap),
+                )
+                return
             usage = self._controller.dispatch(GetUsage(str(cid)))
             if usage is None:
                 return
@@ -516,10 +525,58 @@ class TelegramSurface:
 
         if cmd == "sessions":
             snap = self._fresh_snapshot(cid)
-            if snap is not None and snap.selected_target_id is None and snap.targets:
+            if snap is None:
+                return
+            if snap.active_turn is not None:
+                self._send_text(cid, BUSY_TEXT)
+                return
+            if snap.selected_target_id is None and snap.targets:
                 self._open_target_picker(cid, page=0)
                 return
             self._open_sessions_picker(cid, page=0)
+            return
+
+        if cmd == "rename":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.active_turn is not None:
+                self._send_text(cid, BUSY_TEXT)
+                return
+            if snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            target = next((t for t in snap.targets if t.id == snap.selected_target_id), None)
+            if target is None or "rename_session" not in target.effective_actions:
+                self._send_text(
+                    cid,
+                    "Renaming conversations is not supported for this target.",
+                    reply_markup=build_keyboard(snap),
+                )
+                return
+            if snap.active_session is None:
+                self._send_text(
+                    cid,
+                    "Open a conversation in Sessions or start one with /new first.",
+                    reply_markup=build_keyboard(snap),
+                )
+                return
+            if not arg:
+                self._send_text(
+                    cid,
+                    "Use /rename Name with up to 48 characters.",
+                    reply_markup=build_keyboard(snap),
+                )
+                return
+            updated = self._controller.dispatch(
+                RenameSession(str(cid), snap.active_session.id, arg, dedup_key=uid)
+            )
+            if isinstance(updated, ChatSnapshot):
+                self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
+            return
+
+        if cmd == "delete":
+            self._open_delete_confirm(cid)
             return
 
         if cmd == "new":
@@ -533,9 +590,12 @@ class TelegramSurface:
                 self._send_text(cid, BUSY_TEXT)
                 return
             if snap.backend.kind == "agent":
+                prompt = "Start a fresh conversation?"
+                if snap.active_session is not None:
+                    prompt += " Reopen this one from Sessions."
                 menu = build_picker(
                     "new",
-                    "Start a fresh conversation? You can reopen this one from /sessions.",
+                    prompt,
                     [],
                     None,
                     extra_rows=[[("✨ Start fresh", {"reset": True})]],
@@ -655,16 +715,72 @@ class TelegramSurface:
         snap = self._fresh_snapshot(cid)
         if snap is None:
             return
+        target = next((t for t in snap.targets if t.id == snap.selected_target_id), None)
+        actions = set(target.effective_actions) if target is not None else set()
         choices = [(s.id, s.label) for s in sessions]
         selected = snap.active_session.id if snap.active_session is not None else None
         prompt = "Resume a conversation." if choices else "No saved conversations."
+        extra_rows: list[list[tuple[str, dict[str, Any]]]] = []
+        if selected is not None:
+            if "rename_session" in actions:
+                prompt += " Use /rename Name to rename the current one."
+            manage_row: list[tuple[str, dict[str, Any]]] = []
+            if "rename_session" in actions:
+                manage_row.append(("Rename current", {"open": "rename"}))
+            if "delete_session" in actions:
+                manage_row.append(("Delete current", {"open": "delete"}))
+            if manage_row:
+                extra_rows.append(manage_row)
+            elif "new_session" in actions:
+                extra_rows.append([("✨ Start fresh", {"reset": True})])
+        elif "new_session" in actions:
+            extra_rows.append([("✨ Start fresh", {"reset": True})])
         menu = build_picker(
             "sessions",
             prompt,
             choices,
             selected,
             page=page,
-            extra_rows=[[("✨ Start fresh", {"reset": True})]],
+            extra_rows=extra_rows,
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_delete_confirm(self, cid: int) -> None:
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        if snap.active_turn is not None:
+            self._send_text(cid, BUSY_TEXT)
+            return
+        if snap.selected_target_id is None and snap.targets:
+            self._open_target_picker(cid, page=0)
+            return
+        target = next((t for t in snap.targets if t.id == snap.selected_target_id), None)
+        if target is None or "delete_session" not in target.effective_actions:
+            self._send_text(
+                cid,
+                "Deleting conversations is not supported for this target.",
+                reply_markup=build_keyboard(snap),
+            )
+            return
+        if snap.active_session is None:
+            self._send_text(
+                cid,
+                "No active chat. Open Sessions or send a message to start fresh.",
+                reply_markup=build_keyboard(snap),
+            )
+            return
+        session = snap.active_session
+        menu = build_picker(
+            "delete",
+            f"Delete the saved conversation “{session.label}”? This cannot be undone.",
+            [],
+            None,
+            extra_rows=[
+                [("Delete conversation", {"delete": True, "session_id": session.id, "session_label": session.label})]
+            ],
         )
         sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
         with self._lock:
@@ -700,10 +816,12 @@ class TelegramSurface:
             return
 
         with self._lock:
+            busy = cid in self._active_turn_id
             menu = self._menus.get(cid)
         key, _, index = data.partition(":") if isinstance(data, str) else ("", "", "")
         if (
-            not menu
+            busy
+            or not menu
             or key != menu["id"]
             or mid != menu.get("message_id")
             or not re.fullmatch(r"[0-9]{1,2}", index)
@@ -713,7 +831,7 @@ class TelegramSurface:
             return
 
         with self._lock:
-            if self._menus.get(cid) is not menu:
+            if cid in self._active_turn_id or self._menus.get(cid) is not menu:
                 self._answer_cb_async(qid, "Expired. Open the menu again.")
                 return
             del self._menus[cid]
@@ -743,7 +861,40 @@ class TelegramSurface:
                         self._open_memory_picker(cid, snap, target, page=action["page"])
             return
 
-        if action.get("reset"):
+        if action.get("open") == "rename":
+            if mid is not None:
+                with suppress(TelegramError):
+                    self._api.edit_message_text(cid, mid, closed, retry=False)
+            self._send_text(cid, "Type /rename followed by a name, for example /rename Research.")
+            return
+
+        if action.get("open") == "delete":
+            if mid is not None:
+                with suppress(TelegramError):
+                    self._api.edit_message_text(cid, mid, closed, retry=False)
+            self._open_delete_confirm(cid)
+            return
+
+        if action.get("delete"):
+            session_id = action["session_id"]
+            label = action["session_label"]
+            try:
+                updated = self._controller.dispatch(
+                    DeleteSession(str(cid), session_id, dedup_key=uid, confirmed=True)
+                )
+            except UiError as exc:
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, "Could not delete conversation.", retry=False)
+                snap = self._fresh_snapshot(cid)
+                markup = build_keyboard(snap) if snap is not None else None
+                self._send_text(cid, str(exc), reply_markup=markup)
+                return
+            if isinstance(updated, ChatSnapshot):
+                closed = f"Deleted “{label}”. Open Sessions or send a message to start fresh."
+            else:
+                closed = "Could not delete conversation."
+        elif action.get("reset"):
             updated = self._controller.dispatch(NewSession(str(cid), dedup_key=uid))
             closed = "New conversation started." if updated is not None else "Could not start a new conversation."
         elif "value" in action:
