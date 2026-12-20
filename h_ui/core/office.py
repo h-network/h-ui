@@ -3,8 +3,25 @@
 from dataclasses import replace
 import re
 
-from .models import OfficeAlert, UiError
+from .models import AddTicket, ControlTarget, OfficeAlert, UiError
 from .state import Index
+
+
+def confirmed_action(intent):
+    """Return the sole allowed action and its required office grant."""
+    if (intent.confirmed is not True or not isinstance(intent.dedup_key, str)
+            or not intent.dedup_key.strip()):
+        raise UiError("A fresh confirmation is required.")
+    if isinstance(intent, AddTicket):
+        if (not isinstance(intent.title, str) or not intent.title.strip()
+                or not intent.title.strip().isprintable()
+                or (intent.description is not None and not isinstance(intent.description, str))
+                or intent.priority not in ("low", "normal", "high")):
+            raise UiError("Invalid ticket details.")
+        return "add_ticket", "board_write"
+    if isinstance(intent, ControlTarget) and intent.action in ("pause", "resume"):
+        return intent.action, "agents_admin"
+    raise UiError("Unsupported office action.")
 
 
 def parse_mention(text):

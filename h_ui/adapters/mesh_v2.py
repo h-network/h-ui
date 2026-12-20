@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 from ..core.backend import Accepted, Progress, Rejected, Result, Text, Uncertain
 from ..core.models import BackendSummary, OfficeUsage, TargetUsage, UiError
 from ..core.usage import counters, numeric
+from ..core.office import confirmed_action
 from ._http import BeforeSend, HTTPError, Transport, reference, sse
 from ._mesh_discovery import discover_office, discover_targets
 from . import _mesh_reads
@@ -173,6 +174,41 @@ class MeshV2:
         if "usage" not in self.summary.office_grants:
             raise UiError("Office usage unavailable.")
         return _office_usage(self.http.json("GET", "/usage"))
+
+    def write(self, target, intent):
+        """Revalidate the frozen destination and grant. Return a private delivery reference."""
+        action, grant = confirmed_action(intent)
+        if intent.target_id != target.id or grant not in self.summary.office_grants:
+            raise UiError("Office action unavailable.")
+        office = discover_office(self.http)
+        if grant not in office.summary.office_grants:
+            raise UiError("Office action no longer granted.")
+        matches = discover_targets(self.http, self.instance_id, office, only=target.label)
+        if len(matches) != 1 or matches[0].id != target.id or matches[0].cli != target.cli:
+            raise UiError("Office target changed. Open the menu again.")
+        if action == "add_ticket":
+            path = f"/agents/{target.label}/board"
+            title = intent.title.strip()
+            body = {"id": secrets.token_hex(16), "title": title, "priority": intent.priority,
+                    "description": (intent.description or "").strip() or title}
+        else:
+            path = "/agents/host/envelopes"
+            kind = {"pause": "PauseAgent", "resume": "ResumeAgent"}[action]
+            body = {"kind": kind, "payload": {"agent": target.label}}
+        try:
+            reply = self.http.json("POST", path, body, expected_status=202)
+            sid = reply.get("stream_id")
+            if (isinstance(sid, str) and _ID.fullmatch(sid)
+                    and (action != "add_ticket" or (
+                        reply.get("status") == "queued" and reply.get("id") == body["id"]
+                        and reply.get("agent") == target.label and reply.get("title") == title))):
+                return sid
+        except HTTPError as exc:
+            if 400 <= exc.status < 500:
+                raise UiError("The office rejected this request.") from None
+        except UiError:
+            pass
+        raise UiError("Office request outcome unknown. Check the office before trying again.")
 
     def forget(self, target, session):
         if "contexts" not in target.grants or not target.caps.supports_new_session:

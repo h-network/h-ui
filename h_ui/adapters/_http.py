@@ -97,8 +97,10 @@ class Transport:
             if pending:
                 pending.bind(None)
 
-    def json(self, method, path, body=None):
+    def json(self, method, path, body=None, *, expected_status=None):
         with self.request(method, path, body) as opened:
+            if expected_status is not None and opened.response.status != expected_status:
+                raise UiError("Unexpected backend status.")
             try:
                 value = json.loads(opened.response.read())
             except (OSError, http.client.HTTPException, ValueError, RecursionError):

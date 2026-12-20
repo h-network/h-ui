@@ -172,8 +172,8 @@ Office actions are gated by `effective_office_actions` (`OfficeAdapter` support 
 |---|---|---|---|
 | `GetOverview` | `(chat_id)` | **PoC** | Roster of colleague agents (`headless`, `openshell`, `tmux`; excluding `api`/`host`) with live `presence` (`working \| idle \| offline \| unknown`) and `doing[0]` summary. |
 | `GetBoard` | `(chat_id, scope: target \| all, target_id?)` | Office reads | Returns a tuple of `BoardEntry` from `GET /agents/{a}/board` or `GET /board`. |
-| `AddTicket` | `(chat_id, target_id, title, description?, priority)` | Post-PoC | `POST /agents/{a}/board` (`202` queued). |
-| `ControlTarget` | `(chat_id, target_id, action: pause \| resume \| retire)` | Post-PoC | `PauseAgent`/`ResumeAgent` (`POST /agents/host/envelopes`) or `DELETE /agents/{a}` (`202`). |
+| `AddTicket` | `(chat_id, target_id, title, description?, priority="normal", dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `board_write`, a confirmation key and `confirmed=True`. Queues via `POST /agents/{a}/board`. |
+| `ControlTarget` | `(chat_id, target_id, action, dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `agents_admin`, a confirmation key and `confirmed=True`. Only `pause` and `resume` via `POST /agents/host/envelopes`. |
 | `ListProviders` | `(chat_id)` | Post-PoC | `GET /providers` (provider names/models only, never tokens). |
 | `HireTarget` | `(chat_id, name, port_type, cli, profile?, provider?, model?, effort?)` | Post-PoC | `POST /agents` (`202` admitted — never labelled "created"). |
 | `Broadcast` | `(chat_id, text)` | Post-PoC | `POST /agents/all/envelopes` (`202`). |
