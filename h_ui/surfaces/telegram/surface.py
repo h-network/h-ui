@@ -31,12 +31,16 @@ from h_ui.core import (
     CheckTurnStatus,
     GetChatSnapshot,
     GetOverview,
+    GetUsage,
     ListSessions,
     ListTargets,
     NewSession,
     SelectSession,
     SelectTarget,
     SessionWarning,
+    SetEffort,
+    SetMemory,
+    SetModel,
     SetPreference,
     Shutdown,
     SubmitPrompt,
@@ -63,6 +67,8 @@ from .keyboard import (
     format_help,
     format_overview,
     format_status,
+    format_usage,
+    memory_choices,
     nonce,
     parse_command,
 )
@@ -368,6 +374,123 @@ class TelegramSurface:
             self._send_text(cid, format_status(snap), reply_markup=build_keyboard(snap))
             return
 
+        if cmd == "settings":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            self._send_text(cid, format_status(snap, settings_view=True), reply_markup=build_keyboard(snap))
+            return
+
+        if cmd == "usage":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.backend.kind == "agent" and snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            usage = self._controller.dispatch(GetUsage(str(cid)))
+            if usage is None:
+                return
+            target_labels = {
+                t.id: (CLI_LABELS.get(t.cli or "", t.label) if snap.backend.kind == "agent" else t.label)
+                for t in snap.targets
+            }
+            self._send_text(cid, format_usage(usage, target_labels=target_labels))
+            return
+
+        if cmd == "model":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.active_turn is not None:
+                self._send_text(cid, BUSY_TEXT)
+                return
+            if snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            target = next((t for t in snap.targets if t.id == snap.selected_target_id), None)
+            if target is None:
+                self._send_text(cid, "Target unavailable.", reply_markup=build_keyboard(snap))
+                return
+            if target.caps.tuning.model.mode == "fixed":
+                self._send_text(
+                    cid,
+                    f"Local model fixed by the service · {snap.tuning.effective_model}",
+                    reply_markup=build_keyboard(snap),
+                )
+                return
+            if "model" not in target.effective_actions:
+                self._send_text(cid, "Model selection is not supported for this target.", reply_markup=build_keyboard(snap))
+                return
+            if arg:
+                desired = None if arg.lower() == "default" else arg
+                updated = self._controller.dispatch(SetModel(str(cid), desired, dedup_key=uid))
+                if isinstance(updated, ChatSnapshot):
+                    self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
+                return
+            self._open_model_picker(cid, snap, target, page=0)
+            return
+
+        if cmd == "effort":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.active_turn is not None:
+                self._send_text(cid, BUSY_TEXT)
+                return
+            if snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            target = next((t for t in snap.targets if t.id == snap.selected_target_id), None)
+            if target is None or "effort" not in target.effective_actions:
+                self._send_text(cid, "Effort selection is not supported for this target.", reply_markup=build_keyboard(snap))
+                return
+            if arg:
+                desired = "" if arg.lower() == "default" else arg.lower()
+                updated = self._controller.dispatch(SetEffort(str(cid), desired, dedup_key=uid))
+                if isinstance(updated, ChatSnapshot):
+                    self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
+                return
+            self._open_effort_picker(cid, snap, target, page=0)
+            return
+
+        if cmd == "memory":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.active_turn is not None:
+                self._send_text(cid, BUSY_TEXT)
+                return
+            if snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            target = next((t for t in snap.targets if t.id == snap.selected_target_id), None)
+            if target is None or "memory" not in target.effective_actions:
+                self._send_text(cid, "Memory depth is not supported for this target.", reply_markup=build_keyboard(snap))
+                return
+            self._open_memory_picker(cid, snap, target, page=0)
+            return
+
+        if cmd == "recall":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.active_turn is not None:
+                self._send_text(cid, BUSY_TEXT)
+                return
+            if snap.selected_target_id is None and snap.targets:
+                self._open_target_picker(cid, page=0)
+                return
+            target = next((t for t in snap.targets if t.id == snap.selected_target_id), None)
+            if target is None or "memory" not in target.effective_actions:
+                self._send_text(cid, "Memory depth is not supported for this target.", reply_markup=build_keyboard(snap))
+                return
+            new_turns = None if snap.tuning.history_turns == 0 else 0
+            updated = self._controller.dispatch(SetMemory(str(cid), new_turns, dedup_key=uid))
+            if isinstance(updated, ChatSnapshot):
+                self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
+            return
+
         if cmd == "overview":
             entries = self._controller.dispatch(GetOverview(str(cid)))
             snap = self._fresh_snapshot(cid)
@@ -477,6 +600,56 @@ class TelegramSurface:
         with self._lock:
             self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
 
+    def _open_model_picker(self, cid: int, snap: ChatSnapshot, target: Any, *, page: int = 0) -> None:
+        model_caps = target.caps.tuning.model
+        choices: list[tuple[str | None, str]] = [(None, "Service default")] + [
+            (choice, choice) for choice in model_caps.choices
+        ]
+        if len(choices) <= 1:
+            if model_caps.mode == "unrestricted":
+                self._send_text(
+                    cid,
+                    "Use /model <name> to choose a model, or /model default to reset.",
+                    reply_markup=build_keyboard(snap),
+                )
+            else:
+                self._send_text(cid, "No alternative models configured.", reply_markup=build_keyboard(snap))
+            return
+        menu = build_picker("model", "Choose a model", choices, snap.tuning.model, page=page)
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_effort_picker(self, cid: int, snap: ChatSnapshot, target: Any, *, page: int = 0) -> None:
+        efforts = list(target.caps.tuning.efforts)
+        if not efforts:
+            self._send_text(cid, "No effort choices configured.", reply_markup=build_keyboard(snap))
+            return
+        choices: list[tuple[str, str]] = []
+        if "" in efforts:
+            choices.append(("", "Service default"))
+        choices.extend((eff, eff) for eff in efforts if eff)
+        selected = snap.tuning.effort if snap.tuning.effort is not None else ("" if "" in efforts else None)
+        menu = build_picker("effort", "Choose reasoning effort", choices, selected, page=page)
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_memory_picker(self, cid: int, snap: ChatSnapshot, target: Any, *, page: int = 0) -> None:
+        bounds = target.caps.limits.history_turns
+        max_turns = bounds.max if bounds is not None else None
+        choices = memory_choices(max_turns)
+        menu = build_picker(
+            "memory",
+            "How many previous exchanges should the CLI see? Off still saves new replies.",
+            choices,
+            snap.tuning.history_turns,
+            page=page,
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
     def _open_sessions_picker(self, cid: int, *, page: int = 0) -> None:
         sessions = list(self._controller.dispatch(ListSessions(str(cid))) or ())
         snap = self._fresh_snapshot(cid)
@@ -558,6 +731,16 @@ class TelegramSurface:
                 self._open_target_picker(cid, page=action["page"])
             elif menu["field"] == "sessions":
                 self._open_sessions_picker(cid, page=action["page"])
+            elif menu["field"] in ("model", "effort", "memory"):
+                snap = self._fresh_snapshot(cid)
+                target = next((t for t in snap.targets if t.id == snap.selected_target_id), None) if snap else None
+                if snap is not None and target is not None:
+                    if menu["field"] == "model":
+                        self._open_model_picker(cid, snap, target, page=action["page"])
+                    elif menu["field"] == "effort":
+                        self._open_effort_picker(cid, snap, target, page=action["page"])
+                    else:
+                        self._open_memory_picker(cid, snap, target, page=action["page"])
             return
 
         if action.get("reset"):
@@ -571,6 +754,15 @@ class TelegramSurface:
                 closed += " ✓"
             elif field == "sessions":
                 updated = self._controller.dispatch(SelectSession(str(cid), value, dedup_key=uid))
+                closed += " ✓"
+            elif field == "model":
+                updated = self._controller.dispatch(SetModel(str(cid), value, dedup_key=uid))
+                closed += " ✓"
+            elif field == "effort":
+                updated = self._controller.dispatch(SetEffort(str(cid), value, dedup_key=uid))
+                closed += " ✓"
+            elif field == "memory":
+                updated = self._controller.dispatch(SetMemory(str(cid), value, dedup_key=uid))
                 closed += " ✓"
 
         if mid is not None:

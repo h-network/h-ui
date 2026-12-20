@@ -216,8 +216,71 @@ class TelegramSurfaceAgentLiveTests(unittest.TestCase):
         # Select claude explicitly if multiple CLIs are installed.
         idx = self.bot_srv.count()
         self._send("/cli claude")
-        self.bot_srv.wait_for(
+        _, cli_status = self.bot_srv.wait_for(
             lambda item: item[0] == "sendMessage" and "Claude" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        cli_labels = [b["text"] for row in cli_status["reply_markup"]["keyboard"] for b in row]
+        self.assertTrue(any(lbl.startswith("🎛 Model · ") for lbl in cli_labels), cli_labels)
+        self.assertTrue(any(lbl.startswith("⚡ Effort · ") for lbl in cli_labels), cli_labels)
+        self.assertTrue(any(lbl.startswith("🧠 Memory · ") for lbl in cli_labels), cli_labels)
+        self.assertIn("📊 Usage", cli_labels)
+        self.assertIn("⚙️ Settings", cli_labels)
+
+        # Fixed local-inference model shows info with no inline picker.
+        idx = self.bot_srv.count()
+        self._send("/model")
+        _, model_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Local model fixed" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        self.assertNotIn("inline_keyboard", model_msg.get("reply_markup", {}))
+
+        # /effort picker and /memory picker + /recall + /settings.
+        idx = self.bot_srv.count()
+        self._send("/effort")
+        _, effort_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Choose reasoning effort" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(effort_picker, "Service default")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Effort · Default" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        idx = self.bot_srv.count()
+        self._send("/memory")
+        _, mem_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "previous exchanges" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(mem_picker, "1 turn")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Memory · 1 turn" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        idx = self.bot_srv.count()
+        self._send("/recall")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Memory · Off" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        idx = self.bot_srv.count()
+        self._send("/settings")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Change command permissions" in item[1].get("text", ""),
             since=idx,
             timeout=15.0,
         )
@@ -242,6 +305,16 @@ class TelegramSurfaceAgentLiveTests(unittest.TestCase):
             timeout=90.0,
         )
         self.assertIn(marker, final_call["text"])
+
+        # /usage reports real numeric counters from the completed turn.
+        idx = self.bot_srv.count()
+        self._send("/usage")
+        _, usage_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Last run" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        self.assertIn("session token counts since startup", usage_msg["text"])
 
         # Replaying the same update_id must not resubmit or add another 👀.
         replay_idx = self.bot_srv.count()
@@ -456,11 +529,37 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
         )
         idx = self.bot_srv.count()
         self._tap(picker, self.headless_name)
-        self.bot_srv.wait_for(
+        _, hl_status = self.bot_srv.wait_for(
             lambda item: item[0] == "sendMessage" and f"Active agent · {self.headless_name}" in item[1].get("text", ""),
             since=idx,
             timeout=20.0,
         )
+        hl_labels = [b["text"] for row in hl_status["reply_markup"]["keyboard"] for b in row]
+        self.assertTrue(any(lbl.startswith("🎛 Model · ") for lbl in hl_labels), hl_labels)
+        self.assertIn("📊 Usage", hl_labels)
+        self.assertIn("⚙️ Settings", hl_labels)
+        for forbidden in ("⚡ Effort", "🧠 Memory", "📂 Sessions"):
+            self.assertFalse(any(lbl.startswith(forbidden) for lbl in hl_labels), hl_labels)
+
+        # /model on fixed-model mesh agent reports fixed model with no picker.
+        idx = self.bot_srv.count()
+        self._send("/model")
+        _, mesh_model = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Local model fixed" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        self.assertNotIn("inline_keyboard", mesh_model.get("reply_markup", {}))
+
+        # /usage on mesh returns office summary with enrolled targets.
+        idx = self.bot_srv.count()
+        self._send("/usage")
+        _, mesh_usage = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Office usage" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        self.assertIn(self.headless_name, mesh_usage["text"])
 
         # 3. Live AG-UI streaming turn on hl-claude with 👀 receipt and exact marker.
         marker = "HUI-MESH-" + secrets.token_hex(4)
@@ -482,6 +581,17 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
             timeout=90.0,
         )
         self.assertIn(marker, final_call["text"])
+
+        # /usage reports office usage summary after the completed turn.
+        idx = self.bot_srv.count()
+        self._send("/usage")
+        _, usage_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Office usage" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        self.assertIn(self.headless_name, usage_msg["text"])
+        self.assertIn(self.tmux_name, usage_msg["text"])
 
         # 4. /new rotates thread cleanly on headless agent.
         idx = self.bot_srv.count()
@@ -534,6 +644,9 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
         )
         tm_labels = [b["text"] for row in tm_status["reply_markup"]["keyboard"] for b in row]
         self.assertNotIn("✨ New chat", tm_labels)
+        self.assertFalse(any(lbl.startswith("🎛 Model") for lbl in tm_labels), tm_labels)
+        self.assertFalse(any(lbl.startswith("⚡ Effort") for lbl in tm_labels), tm_labels)
+        self.assertFalse(any(lbl.startswith("🧠 Memory") for lbl in tm_labels), tm_labels)
 
         tm_marker = "HUI-TMUX-" + secrets.token_hex(4)
         idx = self.bot_srv.count()
