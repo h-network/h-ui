@@ -44,7 +44,8 @@ Standalone target actions also include `usage` and capability-gated
 `usage` grant applies only to the whole office.
 
 With explicit confirmation, `board_write` enables ticket creation and
-`agents_admin` enables pause and resume. Other operations covered by these
+`agents_admin` enables pause and resume. The separate `broadcast` grant
+enables a confirmed office-wide Message. Other operations covered by these
 grants remain disabled. See [confirmed office writes](POC.md#confirmed-office-writes).
 The remaining office operations and terminal viewing are disabled in this
 release. Mailbox reply correlation is separate from office-wide monitoring.

@@ -220,7 +220,27 @@ An ambiguous response requires checking the office before trying again.
 The adapter never retries a write. Ticket creation accepts priorities
 `low`, `normal` and `high`, defaulting to `normal`. The REST API requires
 a description, so a skipped description uses the title. Show that fallback
-in the confirmation. Hire, retire and broadcast remain disabled.
+in the confirmation. Hire and retire remain disabled.
+
+`Broadcast(chat_id, text, dedup_key, confirmed=True)` requires the
+`broadcast` office action. Show the full message and the office-wide
+destination before confirmation. This sends one plain Message through
+`POST /agents/all/envelopes`. The adapter checks the current colleague
+roster and envelope size before sending. A queued result has
+`target_id=None` and `target_label="All"`. It gives no guarantee that
+every recipient opened the message. This operation creates no local turn,
+does not change the selected chat target and is never retried automatically.
+
+On h-mesh `cd7cfd41` the switch forwards to every registered participant
+except the sender. That includes the fixed host. Its lifecycle-only port
+dead-letters an ordinary Message, so delivery can remain partial even when
+colleagues acknowledge. Inspect the office feed before considering any
+further action.
+
+The regression suite never broadcasts. `H_UI_TEST_BROADCAST_AFTER` can
+point to the feed cursor immediately before the single approved PoC
+broadcast while it is retained. The read-only check verifies one stream
+and one copy for each of the four colleagues and the host.
 
 The live write test is separately opt-in. Set `H_UI_TEST_MESH_WRITES=wt-tmux`
 only for an approved, initially unpaused disposable `wt-tmux` in the
