@@ -1,8 +1,10 @@
 """Capability-driven Telegram keyboards, slash-command parser, and inline pickers.
 
 Invariants:
-- Persistent ReplyKeyboardMarkup and `setMyCommands` reflect ONLY actions
-  present in `effective_actions` / `effective_office_actions`.
+- Persistent ReplyKeyboardMarkup and `setMyCommands` reflect ONLY controls
+  supported by the active target's `effective_actions` / `effective_office_actions`
+  (plus read-only fixed model display when `tuning.model.mode == "fixed"`).
+- Controls unsupported by the selected target are hidden completely.
 - Slash-command parsing uses `r"/(\\w+)(?:@\\w+)?(?:\\s|$)"` so prompts starting
   with Unix paths (e.g. `/var/log/messages`) are never misclassified as commands.
 - Sticky reply-keyboard taps match both current and stale button labels.
@@ -34,6 +36,7 @@ BUTTON_LABELS: dict[str, str] = {
     "model": "🎛 Model",
     "effort": "⚡ Effort",
     "memory": "🧠 Memory",
+    "recall": "🧠 Recall",
     "usage": "📊 Usage",
     "settings": "⚙️ Settings",
     "status": "📍 Status",
@@ -45,9 +48,15 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "start": "Show the keyboard and help",
     "menu": "Show the persistent keyboard",
     "status": "Show the current target and settings",
+    "settings": "Show session, tuning and permission settings",
     "overview": "Show office agents and live presence",
     "agents": "Choose an office agent",
     "cli": "Switch CLI in this conversation",
+    "model": "Show or choose a model",
+    "effort": "Choose reasoning effort",
+    "memory": "Choose how many prior turns to include",
+    "recall": "Toggle prior context on or off",
+    "usage": "Show last run and session usage",
     "sessions": "Resume or start a conversation",
     "new": "Start a fresh conversation",
     "activity": "Toggle live tool activity for this chat",
@@ -111,15 +120,56 @@ def _short(value: str, max_len: int = 22) -> str:
     return value[: max_len - 1] + "…"
 
 
+def _target_model_caps(target: Any | None) -> Any | None:
+    caps = getattr(target, "caps", None)
+    tuning = getattr(caps, "tuning", None)
+    return getattr(tuning, "model", None)
+
+
+def _is_model_fixed(target: Any | None) -> bool:
+    model_caps = _target_model_caps(target)
+    return model_caps is not None and getattr(model_caps, "mode", None) == "fixed"
+
+
+def _control_flags(snapshot: Any) -> dict[str, bool]:
+    backend = snapshot.backend
+    office_actions = set(getattr(backend, "effective_office_actions", ()) or ())
+    target = _selected_target(snapshot)
+    target_actions = set(getattr(target, "effective_actions", ()) or ()) if target is not None else set()
+    tuning = getattr(snapshot, "tuning", None)
+    effective_model = getattr(tuning, "effective_model", "") if tuning is not None else ""
+    model_editable = "model" in target_actions
+    model_fixed = _is_model_fixed(target) and bool(effective_model)
+    return {
+        "model_editable": model_editable,
+        "model_fixed": model_fixed,
+        "show_model": model_editable or model_fixed,
+        "show_effort": "effort" in target_actions,
+        "show_memory": "memory" in target_actions,
+        "show_usage": "usage" in target_actions or "usage" in office_actions,
+        "show_sessions": "list_sessions" in target_actions or "sessions" in target_actions,
+        "show_new": "new_session" in target_actions or "new" in target_actions,
+        "show_overview": "overview" in office_actions,
+        "show_agents": "agents_read" in office_actions or "select_target" in office_actions,
+    }
+
+
+def _labelled(key: str, value: str | None = None) -> dict[str, str]:
+    base = BUTTON_LABELS[key]
+    if value:
+        return {"text": f"{base} · {_short(value)}"}
+    return {"text": base}
+
+
 def build_keyboard(snapshot: Any) -> dict[str, Any]:
     """Build a capability-driven persistent `ReplyKeyboardMarkup` from `ChatSnapshot`."""
     backend = snapshot.backend
     kind = getattr(backend, "kind", "agent")
-    office_actions = set(getattr(backend, "effective_office_actions", ()) or ())
     target = _selected_target(snapshot)
-    target_actions = set(getattr(target, "effective_actions", ()) or ()) if target is not None else set()
     targets = list(getattr(snapshot, "targets", ()) or ())
     activity_on = bool(getattr(snapshot.preferences, "activity", True))
+    tuning = getattr(snapshot, "tuning", None)
+    flags = _control_flags(snapshot)
 
     rows: list[list[dict[str, str]]] = []
 
@@ -133,32 +183,59 @@ def build_keyboard(snapshot: Any) -> dict[str, Any]:
                 cli_row.append({"text": base + mark})
             rows.append(cli_row)
 
+        tuning_row: list[dict[str, str]] = []
+        if flags["show_model"]:
+            val = getattr(tuning, "effective_model", "Default") if tuning is not None else "Default"
+            tuning_row.append(_labelled("model", val))
+        if flags["show_effort"]:
+            val = getattr(tuning, "effective_effort", "Default") if tuning is not None else "Default"
+            tuning_row.append(_labelled("effort", val))
+        if tuning_row:
+            rows.append(tuning_row)
+
+        mem_usage_row: list[dict[str, str]] = []
+        if flags["show_memory"]:
+            val = getattr(tuning, "effective_memory", "Default") if tuning is not None else "Default"
+            mem_usage_row.append(_labelled("memory", val))
+        if flags["show_usage"]:
+            mem_usage_row.append(_labelled("usage"))
+        if mem_usage_row:
+            rows.append(mem_usage_row)
+
         session_row: list[dict[str, str]] = []
-        if "list_sessions" in target_actions or "sessions" in target_actions:
-            session_row.append({"text": BUTTON_LABELS["sessions"]})
-        if "new_session" in target_actions or "new" in target_actions:
-            session_row.append({"text": BUTTON_LABELS["new"]})
+        if flags["show_sessions"]:
+            session_row.append(_labelled("sessions"))
+        if flags["show_new"]:
+            session_row.append(_labelled("new"))
         if session_row:
             rows.append(session_row)
     else:
-        if "agents_read" in office_actions or "select_target" in office_actions or targets:
+        if flags["show_agents"] or targets:
             active_label = getattr(target, "label", "(select agent)") if target is not None else "(none)"
             rows.append([{"text": STICKY_AGENT_PREFIX + _short(active_label)}])
 
+        tuning_row = []
+        if flags["show_model"]:
+            val = getattr(tuning, "effective_model", "Default") if tuning is not None else "Default"
+            tuning_row.append(_labelled("model", val))
+        if flags["show_effort"]:
+            val = getattr(tuning, "effective_effort", "Default") if tuning is not None else "Default"
+            tuning_row.append(_labelled("effort", val))
+        if tuning_row:
+            rows.append(tuning_row)
+
         office_row: list[dict[str, str]] = []
-        if "overview" in office_actions:
-            office_row.append({"text": BUTTON_LABELS["overview"]})
-        if "new_session" in target_actions or "new" in target_actions:
-            office_row.append({"text": BUTTON_LABELS["new"]})
+        if flags["show_overview"]:
+            office_row.append(_labelled("overview"))
+        if flags["show_new"]:
+            office_row.append(_labelled("new"))
+        if flags["show_usage"]:
+            office_row.append(_labelled("usage"))
         if office_row:
             rows.append(office_row)
 
-    controls_row: list[dict[str, str]] = [
-        {"text": f"{BUTTON_LABELS['activity']} · {'On' if activity_on else 'Off'}"},
-        {"text": BUTTON_LABELS["help"]},
-        {"text": BUTTON_LABELS["hide"]},
-    ]
-    rows.append(controls_row)
+    rows.append([_labelled("activity", "On" if activity_on else "Off"), _labelled("settings")])
+    rows.append([_labelled("help"), _labelled("hide")])
 
     return {
         "resize_keyboard": True,
@@ -168,30 +245,47 @@ def build_keyboard(snapshot: Any) -> dict[str, Any]:
 
 
 def build_commands(snapshot: Any) -> list[dict[str, str]]:
-    """Build the Telegram `setMyCommands` payload strictly from effective PoC actions."""
+    """Build the Telegram `setMyCommands` payload strictly from supported target/office actions."""
     backend = snapshot.backend
     kind = getattr(backend, "kind", "agent")
-    office_actions = set(getattr(backend, "effective_office_actions", ()) or ())
-    target = _selected_target(snapshot)
-    target_actions = set(getattr(target, "effective_actions", ()) or ()) if target is not None else set()
     targets = list(getattr(snapshot, "targets", ()) or ())
+    flags = _control_flags(snapshot)
 
-    names: list[str] = ["start", "menu", "status"]
+    names: list[str] = ["start", "menu", "status", "settings"]
     if kind == "mesh":
-        if "overview" in office_actions:
+        if flags["show_overview"]:
             names.append("overview")
-        if "agents_read" in office_actions or "select_target" in office_actions or targets:
+        if flags["show_agents"] or targets:
             names.append("agents")
     elif len(targets) > 1:
         names.append("cli")
 
-    if "list_sessions" in target_actions or "sessions" in target_actions:
+    if flags["show_model"]:
+        names.append("model")
+    if flags["show_effort"]:
+        names.append("effort")
+    if flags["show_memory"]:
+        names.extend(["memory", "recall"])
+    if flags["show_usage"]:
+        names.append("usage")
+    if flags["show_sessions"]:
         names.append("sessions")
-    if "new_session" in target_actions or "new" in target_actions:
+    if flags["show_new"]:
         names.append("new")
     names.extend(["activity", "cancel", "help"])
 
     return [{"command": name, "description": COMMAND_DESCRIPTIONS[name]} for name in names]
+
+
+def memory_choices(max_turns: int | None) -> list[tuple[int | None, str]]:
+    """Build `/memory` depth options bounded by the backend's `max_turns` ceiling."""
+    choices: list[tuple[int | None, str]] = [(None, "Service default"), (0, "Off")]
+    if isinstance(max_turns, int) and max_turns > 0:
+        candidates = sorted({1, 2, 3, 4, 5, 10, min(10, max_turns)})
+        for count in candidates:
+            if 0 < count <= max_turns:
+                choices.append((count, f"{count} turn" + ("s" if count != 1 else "")))
+    return choices
 
 
 def build_picker(
@@ -243,10 +337,12 @@ def build_picker(
     }
 
 
-def format_status(snapshot: Any) -> str:
-    """Format `/status` cleanly from `ChatSnapshot`."""
+def format_status(snapshot: Any, *, settings_view: bool = False) -> str:
+    """Format `/status` or `/settings` cleanly from `ChatSnapshot`."""
     backend = snapshot.backend
     target = _selected_target(snapshot)
+    tuning = getattr(snapshot, "tuning", None)
+    flags = _control_flags(snapshot)
     activity_state = "Working" if snapshot.active_turn is not None else "Idle"
     act_pref = "On" if getattr(snapshot.preferences, "activity", True) else "Off"
 
@@ -261,19 +357,40 @@ def format_status(snapshot: Any) -> str:
         lines = [
             f"{target_label} · {activity_state}",
             f"Session · {session_label}",
-            f"Activity · {act_pref}",
         ]
+        if flags["show_model"] and tuning is not None:
+            suffix = " (fixed)" if flags["model_fixed"] else ""
+            lines.append(f"Model · {tuning.effective_model}{suffix}")
+        if flags["show_effort"] and tuning is not None:
+            lines.append(f"Effort · {tuning.effective_effort}")
+        if flags["show_memory"] and tuning is not None:
+            lines.append(f"Memory · {tuning.effective_memory}")
+        lines.append(f"Activity · {act_pref}")
         policy = getattr(backend, "permissions_policy", None)
         if policy:
             lines.append(f"Permissions · {policy}")
+        if settings_view:
+            lines.append("Change command permissions at the service. Telegram cannot approve CLI prompts.")
         return "\n".join(lines)
 
     active_label = getattr(target, "label", "(none selected)") if target is not None else "(none selected)"
     lines = [
         f"Office · {activity_state}",
         f"Active agent · {active_label}",
-        f"Activity · {act_pref}",
     ]
+    if target is not None:
+        lines.append(f"Port · {target.port_type} ({target.presence})")
+    if flags["show_model"] and tuning is not None:
+        suffix = " (fixed)" if flags["model_fixed"] else ""
+        lines.append(f"Model · {tuning.effective_model}{suffix}")
+    if flags["show_effort"] and tuning is not None:
+        lines.append(f"Effort · {tuning.effective_effort}")
+    if flags["show_memory"] and tuning is not None:
+        lines.append(f"Memory · {tuning.effective_memory}")
+    lines.append(f"Activity · {act_pref}")
+    if settings_view:
+        lines.append("Agent model, provider, and permissions are managed by the office.")
+        return "\n".join(lines)
     targets = list(getattr(snapshot, "targets", ()) or ())
     if targets:
         lines.append("")
@@ -281,6 +398,75 @@ def format_status(snapshot: Any) -> str:
             mark = "● " if getattr(item, "id", None) == snapshot.selected_target_id else "  "
             lines.append(f"{mark}{item.label} [{item.port_type}] — {item.presence}")
     return "\n".join(lines)
+
+
+def _fmt_counter(value: Any) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def format_usage(usage: Any, *, target_labels: dict[str, str] | None = None) -> str:
+    """Format `UsageSnapshot(last_run, session_totals, office_summary)`."""
+    last_run = getattr(usage, "last_run", None)
+    totals = getattr(usage, "session_totals", None) or {}
+    office = getattr(usage, "office_summary", None)
+    labels = target_labels or {}
+
+    if last_run is None and not totals and not office:
+        return "No runs in this session since startup."
+
+    lines: list[str] = []
+    if last_run is not None:
+        counters = getattr(last_run, "counters", None) or {}
+        run_label = getattr(last_run, "label", "")
+        prefix = f"{run_label} · " if run_label else ""
+        if counters:
+            title = f"{prefix}Last run (partial)" if getattr(last_run, "incomplete", False) else f"{prefix}Last run"
+            lines.append(title)
+            lines.extend(f"{k}: {_fmt_counter(v)}" for k, v in counters.items())
+        else:
+            lines.append(f"{prefix}No usage reported for the last run.")
+    elif totals:
+        lines.append("No runs in this session since startup.")
+
+    for target_id, counters in totals.items():
+        if not counters:
+            continue
+        name = labels.get(target_id, target_id)
+        if lines:
+            lines.append("")
+        lines.append(f"{name} · session token counts since startup")
+        lines.extend(f"{k}: {_fmt_counter(v)}" for k, v in counters.items())
+
+    if office is not None:
+        if lines:
+            lines.append("")
+        total_usd = getattr(office, "total_usd", None)
+        if isinstance(total_usd, (int, float)) and not isinstance(total_usd, bool):
+            lines.append(f"Office usage · total: ${total_usd:.2f}")
+        else:
+            lines.append("Office usage")
+        by_target = getattr(office, "by_target", None) or ()
+        if not by_target:
+            lines.append("(no usage recorded)")
+        for row in by_target:
+            parts: list[str] = []
+            usd = getattr(row, "usd", None)
+            if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+                parts.append(f"${usd:.4f}")
+            runs = getattr(row, "runs", 0)
+            if isinstance(runs, int) and runs:
+                parts.append(f"{runs} run" + ("s" if runs != 1 else ""))
+            if getattr(row, "incomplete", False):
+                parts.append("partial")
+            suffix = ": " + ", ".join(parts) if parts else ""
+            lines.append(f"- {row.label}{suffix}")
+            row_counters = getattr(row, "counters", None) or {}
+            for k, v in row_counters.items():
+                lines.append(f"  {k}: {_fmt_counter(v)}")
+
+    return "\n".join(lines) if lines else "No runs in this session since startup."
 
 
 def format_overview(entries: list[Any], selected_target_id: str | None = None) -> str:
@@ -306,11 +492,12 @@ def format_help(snapshot: Any) -> str:
             "Connected to h-mesh office. Send a message to talk to the active agent.\n"
             "Use /overview to see enrolled agents, /agents to switch active agent, "
             "/new to start a fresh thread, /activity to toggle live tool progress, "
-            "and Stop or /cancel during a run. Use /menu to restore the keyboard."
+            "/settings for current settings, and Stop or /cancel during a run. "
+            "Use /menu to restore the keyboard."
         )
     return (
         "Connected to h-agent. Send a message to get started.\n"
-        "Use /sessions to switch or start conversations, /new for a fresh chat, "
-        "/activity to toggle live tool progress, and Stop or /cancel during a run. "
-        "Use /menu to restore the keyboard."
+        "Use /model, /effort and /memory to adjust supported settings, /usage for token counts, "
+        "/sessions to switch conversations, /new for a fresh chat, /activity to toggle live tool progress, "
+        "/settings for permissions, and Stop or /cancel during a run. Use /menu to restore the keyboard."
     )

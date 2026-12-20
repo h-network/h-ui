@@ -1,4 +1,4 @@
-"""Tests for capability-driven Telegram keyboards, slash parsing, and paginated inline pickers."""
+"""Tests for capability-driven Telegram keyboards, slash parsing, pickers, and formatters."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -12,31 +12,47 @@ from h_ui.surfaces.telegram.keyboard import (
     compact_target_callback,
     format_overview,
     format_status,
+    format_usage,
+    memory_choices,
     parse_command,
 )
 from h_ui.surfaces.telegram.surface import REPLY_UNAVAILABLE_TEXT, UNCERTAIN_TEXT, TelegramSurface
 
 
-def _agent_snapshot(*, activity: bool = True, multi_cli: bool = True):
+def _agent_snapshot(*, activity: bool = True, multi_cli: bool = True, fixed_model: str | None = None):
+    if fixed_model:
+        model_caps = SimpleNamespace(mode="fixed", fixed=fixed_model, choices=())
+        actions = {"submit", "cancel", "list_sessions", "new_session", "activity", "effort", "memory", "usage"}
+        eff_model = fixed_model
+    else:
+        model_caps = SimpleNamespace(mode="allowed", fixed=None, choices=("claude-sonnet", "claude-opus"))
+        actions = {"submit", "cancel", "list_sessions", "new_session", "activity", "model", "effort", "memory", "usage"}
+        eff_model = "Default"
+    caps = SimpleNamespace(
+        tuning=SimpleNamespace(model=model_caps, efforts=("", "low", "high")),
+        limits=SimpleNamespace(history_turns=SimpleNamespace(default=3, max=10)),
+    )
     targets = [
         SimpleNamespace(
             id="claude",
-            label="🤖 Claude",
+            label="claude",
             port_type="cli",
             cli="claude",
             presence="idle",
-            effective_actions={"submit", "cancel", "list_sessions", "new_session", "activity"},
+            caps=caps,
+            effective_actions=actions,
         )
     ]
     if multi_cli:
         targets.append(
             SimpleNamespace(
                 id="codex",
-                label="⚙️ Codex",
+                label="codex",
                 port_type="cli",
                 cli="codex",
                 presence="idle",
-                effective_actions={"submit", "cancel", "list_sessions", "new_session", "activity"},
+                caps=caps,
+                effective_actions=actions,
             )
         )
     return SimpleNamespace(
@@ -49,28 +65,54 @@ def _agent_snapshot(*, activity: bool = True, multi_cli: bool = True):
         targets=targets,
         selected_target_id="claude",
         active_session=SimpleNamespace(id="s1", label="Chat 1", active=True),
+        tuning=SimpleNamespace(
+            model=None,
+            effort="high",
+            profile=None,
+            history_turns=3,
+            effective_model=eff_model,
+            effective_effort="high",
+            effective_memory="3 turns",
+        ),
         preferences=SimpleNamespace(activity=activity),
         active_turn=None,
     )
 
 
-def _mesh_snapshot():
+def _mesh_snapshot(*, selected_id: str = "dev-1"):
+    hl_caps = SimpleNamespace(
+        tuning=SimpleNamespace(
+            model=SimpleNamespace(mode="fixed", fixed="qwen4-35b-a3b-obliterated", choices=()),
+            efforts=(),
+        ),
+        limits=SimpleNamespace(history_turns=None),
+    )
+    tm_caps = SimpleNamespace(
+        tuning=SimpleNamespace(
+            model=SimpleNamespace(mode="none", fixed=None, choices=()),
+            efforts=(),
+        ),
+        limits=SimpleNamespace(history_turns=None),
+    )
     t1 = SimpleNamespace(
         id="dev-1",
         label="dev-1",
         port_type="headless",
         cli="claude",
         presence="idle",
+        caps=hl_caps,
         effective_actions={"submit", "cancel", "new_session", "activity"},
     )
     t2 = SimpleNamespace(
         id="ops-2",
         label="ops-2",
-        port_type="openshell",
-        cli="codex",
+        port_type="tmux",
+        cli="claude",
         presence="working",
-        effective_actions={"submit", "cancel", "new_session", "activity"},
+        caps=tm_caps,
+        effective_actions={"submit", "activity"},
     )
+    eff_model = "qwen4-35b-a3b-obliterated" if selected_id == "dev-1" else "Default"
     return SimpleNamespace(
         chat_id="11",
         backend=SimpleNamespace(
@@ -79,8 +121,17 @@ def _mesh_snapshot():
             effective_office_actions={"overview", "agents_read"},
         ),
         targets=(t1, t2),
-        selected_target_id="dev-1",
+        selected_target_id=selected_id,
         active_session=None,
+        tuning=SimpleNamespace(
+            model=None,
+            effort=None,
+            profile=None,
+            history_turns=None,
+            effective_model=eff_model,
+            effective_effort="Default",
+            effective_memory="Default",
+        ),
         preferences=SimpleNamespace(activity=True),
         active_turn=None,
     )
@@ -91,46 +142,123 @@ class TelegramKeyboardTests(unittest.TestCase):
         self.assertEqual(parse_command("/status@my_bot"), ("status", ""))
         self.assertEqual(parse_command("/activity off"), ("activity", "off"))
         self.assertEqual(parse_command("🤖 Claude ●"), ("cli:claude", ""))
+        self.assertEqual(parse_command("🎛 Model · Default"), ("model", ""))
+        self.assertEqual(parse_command("⚡ Effort · high"), ("effort", ""))
+        self.assertEqual(parse_command("🧠 Memory · 3 turns"), ("memory", ""))
+        self.assertEqual(parse_command("🧠 Recall · ✓"), ("recall", ""))
+        self.assertEqual(parse_command("📊 Usage"), ("usage", ""))
+        self.assertEqual(parse_command("⚙️ Settings"), ("settings", ""))
         self.assertEqual(parse_command("🛠 Activity · Off"), ("activity", ""))
         self.assertEqual(parse_command("🎯 Agent · dev-1"), ("agents", ""))
         self.assertEqual(parse_command("🙈 Hide menu"), ("hide", ""))
         for prompt in ("/var/log/messages is missing", "/tmp/file.json", "hello world"):
             self.assertEqual(parse_command(prompt), (None, ""))
 
-    def test_keyboard_and_commands_follow_effective_actions_for_agent_and_mesh(self):
+    def test_agent_full_keyboard_fixed_model_and_settings_view(self):
         agent_snap = _agent_snapshot(activity=False)
         kb = build_keyboard(agent_snap)
         self.assertTrue(kb["resize_keyboard"] and kb["is_persistent"])
         labels = [b["text"] for row in kb["keyboard"] for b in row]
         self.assertIn("🤖 Claude ●", labels)
         self.assertIn("⚙️ Codex", labels)
+        self.assertIn("🎛 Model · Default", labels)
+        self.assertIn("⚡ Effort · high", labels)
+        self.assertIn("🧠 Memory · 3 turns", labels)
+        self.assertIn("📊 Usage", labels)
         self.assertIn("📂 Sessions", labels)
         self.assertIn("✨ New chat", labels)
         self.assertIn("🛠 Activity · Off", labels)
+        self.assertIn("⚙️ Settings", labels)
         self.assertNotIn("📋 Overview", labels)
         cmd_names = [c["command"] for c in build_commands(agent_snap)]
-        self.assertIn("sessions", cmd_names)
+        for expected in ("model", "effort", "memory", "recall", "usage", "settings", "sessions", "new"):
+            self.assertIn(expected, cmd_names)
         self.assertNotIn("overview", cmd_names)
-        self.assertNotIn("agents", cmd_names)
-        self.assertIn("Chat 1", format_status(agent_snap))
 
-        mesh_snap = _mesh_snapshot()
-        mkb = build_keyboard(mesh_snap)
-        mlabels = [b["text"] for row in mkb["keyboard"] for b in row]
-        self.assertIn("🎯 Agent · dev-1", mlabels)
-        self.assertIn("📋 Overview", mlabels)
-        self.assertIn("✨ New chat", mlabels)
-        self.assertNotIn("📂 Sessions", mlabels)
-        mcmds = [c["command"] for c in build_commands(mesh_snap)]
-        self.assertIn("overview", mcmds)
-        self.assertIn("agents", mcmds)
-        self.assertNotIn("sessions", mcmds)
+        # Fixed local-inference model is shown read-only even though "model" is not in effective_actions.
+        fixed_snap = _agent_snapshot(fixed_model="qwen4-35b-a3b-obliterated")
+        f_labels = [b["text"] for row in build_keyboard(fixed_snap)["keyboard"] for b in row]
+        self.assertTrue(any(lbl.startswith("🎛 Model · qwen4-35b") for lbl in f_labels))
+        status_text = format_status(fixed_snap, settings_view=True)
+        self.assertIn("Model · qwen4-35b-a3b-obliterated (fixed)", status_text)
+        self.assertIn("Change command permissions at the service.", status_text)
+
+    def test_mesh_keyboard_hides_unsupported_controls_and_shows_fixed_model_when_present(self):
+        # Headless agent with fixed local model: shows fixed Model + Overview + New chat; hides Effort/Memory/Usage/Sessions.
+        hl_snap = _mesh_snapshot(selected_id="dev-1")
+        hl_labels = [b["text"] for row in build_keyboard(hl_snap)["keyboard"] for b in row]
+        self.assertIn("🎯 Agent · dev-1", hl_labels)
+        self.assertTrue(any(lbl.startswith("🎛 Model · qwen4-35b") for lbl in hl_labels))
+        self.assertIn("📋 Overview", hl_labels)
+        self.assertIn("✨ New chat", hl_labels)
+        self.assertIn("⚙️ Settings", hl_labels)
+        for forbidden in ("⚡ Effort", "🧠 Memory", "📊 Usage", "📂 Sessions"):
+            self.assertFalse(any(lbl.startswith(forbidden) for lbl in hl_labels), hl_labels)
+
+        # tmux agent (model.mode=none, no new_session): hides Model and New chat too.
+        tm_snap = _mesh_snapshot(selected_id="ops-2")
+        tm_labels = [b["text"] for row in build_keyboard(tm_snap)["keyboard"] for b in row]
+        self.assertFalse(any(lbl.startswith("🎛 Model") for lbl in tm_labels), tm_labels)
+        self.assertNotIn("✨ New chat", tm_labels)
+        tm_cmds = [c["command"] for c in build_commands(tm_snap)]
+        self.assertNotIn("model", tm_cmds)
+        self.assertNotIn("effort", tm_cmds)
+        self.assertNotIn("memory", tm_cmds)
+        self.assertNotIn("usage", tm_cmds)
+
         entries = [
-            SimpleNamespace(target=mesh_snap.targets[0], doing="Fix login"),
-            SimpleNamespace(target=mesh_snap.targets[1], doing=None),
+            SimpleNamespace(target=hl_snap.targets[0], doing="Fix login"),
+            SimpleNamespace(target=hl_snap.targets[1], doing=None),
         ]
-        ov = format_overview(entries, mesh_snap.selected_target_id)
+        ov = format_overview(entries, hl_snap.selected_target_id)
         self.assertIn("dev-1 [headless] — idle · doing: Fix login", ov)
+
+    def test_memory_choices_and_usage_formatting(self):
+        self.assertEqual([v for v, _ in memory_choices(5)], [None, 0, 1, 2, 3, 4, 5])
+        self.assertEqual([v for v, _ in memory_choices(12)], [None, 0, 1, 2, 3, 4, 5, 10])
+
+        empty = SimpleNamespace(last_run=None, session_totals={}, office_summary=None)
+        self.assertEqual(format_usage(empty), "No runs in this session since startup.")
+
+        populated = SimpleNamespace(
+            last_run=SimpleNamespace(label="claude", incomplete=True, counters={"input_tokens": 12, "output_tokens": 5}),
+            session_totals={"claude": {"input_tokens": 20, "output_tokens": 9}},
+            office_summary=None,
+        )
+        rendered = format_usage(populated, target_labels={"claude": "🤖 Claude"})
+        self.assertIn("claude · Last run (partial)", rendered)
+        self.assertIn("input_tokens: 12", rendered)
+        self.assertIn("🤖 Claude · session token counts since startup", rendered)
+        self.assertIn("input_tokens: 20", rendered)
+
+        mesh_usage = SimpleNamespace(
+            last_run=None,
+            session_totals={},
+            office_summary=SimpleNamespace(
+                total_usd=1.25,
+                by_target=(
+                    SimpleNamespace(
+                        label="hl-claude",
+                        usd=None,
+                        runs=2,
+                        counters={"input_tokens": 150.0},
+                        incomplete=False,
+                    ),
+                    SimpleNamespace(
+                        label="tm-claude",
+                        usd=1.25,
+                        runs=0,
+                        counters={},
+                        incomplete=True,
+                    ),
+                ),
+            ),
+        )
+        mesh_rendered = format_usage(mesh_usage)
+        self.assertIn("Office usage · total: $1.25", mesh_rendered)
+        self.assertIn("- hl-claude: 2 runs", mesh_rendered)
+        self.assertIn("  input_tokens: 150", mesh_rendered)
+        self.assertIn("- tm-claude: $1.2500, partial", mesh_rendered)
 
     def test_picker_pagination_and_64_byte_callback_limit(self):
         long_agent = "a" * 63
@@ -159,7 +287,9 @@ class TelegramKeyboardTests(unittest.TestCase):
         ev_empty = TurnTerminal("11", "t2", "completed", "   \n")
         self.assertEqual(TelegramSurface._format_terminal(ev_empty, None), ("Completed without text.", False))
 
-        ev_storage = TurnTerminal("11", "t3", "failed", "kept answer", error_code="storage_failed", warnings=("storage_failed",))
+        ev_storage = TurnTerminal(
+            "11", "t3", "failed", "kept answer", error_code="storage_failed", warnings=("storage_failed",)
+        )
         self.assertEqual(
             TelegramSurface._format_terminal(ev_storage, None),
             ("Could not save this exchange.\n\nkept answer", True),

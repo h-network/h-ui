@@ -28,6 +28,8 @@ from .keyboard import (
     format_help,
     format_overview,
     format_status,
+    format_usage,
+    memory_choices,
     nonce,
     parse_command,
 )
@@ -60,6 +62,8 @@ __all__ = [
     "format_help",
     "format_overview",
     "format_status",
+    "format_usage",
+    "memory_choices",
     "nonce",
     "parse_command",
     "poll",
