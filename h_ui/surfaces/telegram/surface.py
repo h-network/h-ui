@@ -25,10 +25,13 @@ import time
 from typing import Any
 
 from h_ui.core import (
+    AddTicket,
+    Broadcast,
     CancelTurn,
     ChatSnapshot,
     ChatStateChanged,
     CheckTurnStatus,
+    ControlTarget,
     DeleteSession,
     GetAlerts,
     GetBoard,
@@ -39,6 +42,7 @@ from h_ui.core import (
     ListTargets,
     NewSession,
     OfficeAlert,
+    OfficeWriteResult,
     RenameSession,
     SelectSession,
     SelectTarget,
@@ -159,6 +163,7 @@ class TelegramSurface:
         self._turns: dict[tuple[int, str], _TurnView] = {}
         self._active_turn_id: dict[int, str] = {}
         self._menus: dict[int, dict[str, Any]] = {}
+        self._wizards: dict[int, dict[str, Any]] = {}
         self._checks: dict[tuple[int, str], str] = {}  # (chat_id, token) -> turn_id
 
         self._event_router = threading.Thread(
@@ -285,8 +290,8 @@ class TelegramSurface:
             cancelled = self._controller.dispatch(CancelTurn(str(auth.chat_id), view.turn_id, str(auth.update_id)))
             if cancelled:
                 return True
-        # No active turn (or already ended) — enqueue reply off polling thread.
-        self._get_cmd_worker(auth.chat_id).submit(("no_active_run", auth.chat_id))
+        # No active turn (or already ended) — enqueue cancel handling (wizard/menu or no active run).
+        self._get_cmd_worker(auth.chat_id).submit(("cancel_cmd", auth.chat_id))
         return True
 
     def handle_update(self, update: dict[str, Any]) -> None:
@@ -295,7 +300,11 @@ class TelegramSurface:
         if auth is None:
             return
         if auth.kind == "edited_message":
-            # An edit is not a send; decline silently so edits never re-prompt.
+            # An edit is not a send; decline silently unless an interactive wizard prompt is open.
+            with self._lock:
+                in_wizard = auth.chat_id in self._wizards
+            if in_wizard:
+                self._get_cmd_worker(auth.chat_id).submit(auth)
             return
         if auth.kind == "callback_query":
             if self._try_immediate_stop_callback(auth):
@@ -306,13 +315,34 @@ class TelegramSurface:
         self._get_cmd_worker(auth.chat_id).submit(auth)
 
     def _handle_authorized(self, item: Any) -> None:
-        if isinstance(item, tuple) and item[0] == "no_active_run":
+        if isinstance(item, tuple) and item[0] == "cancel_cmd":
+            cid = item[1]
+            with self._lock:
+                wizard = self._wizards.pop(cid, None)
+                menu = self._menus.pop(cid, None)
+            if wizard is not None or menu is not None:
+                if menu is not None and menu.get("message_id") is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, menu["message_id"], "Cancelled.", retry=False)
+                snap = self._fresh_snapshot(cid)
+                markup = build_keyboard(snap) if snap is not None else None
+                with suppress(TelegramError):
+                    self._send_text(cid, "Cancelled.", reply_markup=markup)
+                return
             with suppress(TelegramError):
-                self._send_text(item[1], "No active run.")
+                self._send_text(cid, "No active run.")
             return
         auth: AuthorizedUpdate = item
         try:
-            if auth.kind == "callback_query":
+            if auth.kind == "edited_message":
+                with self._lock:
+                    in_wizard = auth.chat_id in self._wizards
+                if in_wizard:
+                    self._send_text(
+                        auth.chat_id,
+                        "Edits don't answer the open prompt. Send a new message, or send /cancel to abort.",
+                    )
+            elif auth.kind == "callback_query":
                 self._handle_callback(auth)
             elif auth.kind == "message":
                 self._handle_message(auth)
@@ -331,7 +361,15 @@ class TelegramSurface:
 
         cmd, arg = parse_command(text)
         if cmd is not None:
+            with self._lock:
+                self._wizards.pop(cid, None)
             self._handle_command(cid, auth.update_id, cmd, arg)
+            return
+
+        with self._lock:
+            wizard = self._wizards.get(cid)
+        if wizard is not None:
+            self._advance_wizard(cid, text)
             return
 
         # Ordinary prompt: prime targets on worker if needed, then submit.
@@ -567,6 +605,33 @@ class TelegramSurface:
             if alerts is None:
                 return
             self._send_text(cid, format_alerts(list(alerts)), reply_markup=build_keyboard(snap))
+            return
+
+        if cmd == "addticket":
+            self._open_addticket_target_picker(cid, page=0)
+            return
+
+        if cmd == "lifecycle":
+            self._open_lifecycle_target_picker(cid, page=0)
+            return
+
+        if cmd == "broadcast":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            if snap.backend.kind != "mesh" or "broadcast" not in snap.backend.effective_office_actions:
+                self._send_text(cid, "Office broadcast is unavailable.", reply_markup=build_keyboard(snap))
+                return
+            if arg:
+                if "\0" in arg:
+                    self._send_text(cid, "A broadcast needs a valid text message.", reply_markup=build_keyboard(snap))
+                    return
+                self._open_broadcast_confirm(cid, arg)
+                return
+            with self._lock:
+                self._menus.pop(cid, None)
+                self._wizards[cid] = {"flow": "broadcast", "step": "text"}
+            self._send_text(cid, "Message to broadcast to the whole office? (Send /cancel to abort.)")
             return
 
         if cmd in ("agents", "cli") or cmd.startswith("cli:"):
@@ -843,6 +908,213 @@ class TelegramSurface:
         with self._lock:
             self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
 
+    def _open_addticket_target_picker(self, cid: int, *, page: int = 0) -> None:
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        if snap.backend.kind != "mesh" or "board_write" not in snap.backend.effective_office_actions:
+            self._send_text(cid, "Adding tickets is unavailable.", reply_markup=build_keyboard(snap))
+            return
+        targets = list(self._controller.dispatch(ListTargets(str(cid))) or ())
+        if not targets:
+            self._send_text(cid, "No office agents available.", reply_markup=build_keyboard(snap))
+            return
+        choices = [(t.id, f"{t.label} [{t.port_type}] — {t.presence}") for t in targets]
+        menu = build_picker("addticket_target", "Choose an agent to receive the ticket:", choices, None, page=page)
+        menu["target_labels"] = {t.id: t.label for t in targets}
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._wizards.pop(cid, None)
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_addticket_priority_picker(
+        self, cid: int, target_id: str, target_label: str, title: str, description: str | None
+    ) -> None:
+        choices = [("low", "Low"), ("normal", "Normal"), ("high", "High")]
+        menu = build_picker("addticket_priority", f"Ticket priority for {target_label}?", choices, "normal")
+        menu["ticket"] = {
+            "target_id": target_id,
+            "target_label": target_label,
+            "title": title,
+            "description": description,
+        }
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_addticket_confirm(
+        self,
+        cid: int,
+        target_id: str,
+        target_label: str,
+        title: str,
+        description: str | None,
+        priority: str,
+    ) -> None:
+        confirm_key = f"ow:ticket:{nonce()}"
+        desc_display = f"{title} (same as title)" if description is None else description
+        text = (
+            f"Confirm: queue ticket for {target_label}?\n"
+            f"Title: {title}\n"
+            f"Description: {desc_display}\n"
+            f"Priority: {priority}"
+        )
+        menu = build_picker(
+            "office_confirm",
+            text,
+            [],
+            None,
+            extra_rows=[
+                [
+                    (
+                        "✅ Queue ticket",
+                        {
+                            "office_write": "add_ticket",
+                            "target_id": target_id,
+                            "target_label": target_label,
+                            "title": title,
+                            "description": description,
+                            "priority": priority,
+                            "confirm_key": confirm_key,
+                        },
+                    )
+                ]
+            ],
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_lifecycle_target_picker(self, cid: int, *, page: int = 0) -> None:
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        if snap.backend.kind != "mesh" or "agents_admin" not in snap.backend.effective_office_actions:
+            self._send_text(cid, "Agent lifecycle controls are unavailable.", reply_markup=build_keyboard(snap))
+            return
+        targets = list(self._controller.dispatch(ListTargets(str(cid))) or ())
+        if not targets:
+            self._send_text(cid, "No office agents available.", reply_markup=build_keyboard(snap))
+            return
+        choices = [(t.id, f"{t.label} [{t.port_type}] — {t.presence}") for t in targets]
+        menu = build_picker("lifecycle_target", "Choose an agent to pause or resume:", choices, None, page=page)
+        menu["target_meta"] = {t.id: (t.label, t.port_type, t.presence) for t in targets}
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._wizards.pop(cid, None)
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_lifecycle_action_picker(
+        self, cid: int, target_id: str, target_label: str, port_type: str, presence: str
+    ) -> None:
+        menu = build_picker(
+            "lifecycle_action",
+            f"Choose a lifecycle action for {target_label} [{port_type}] ({presence}):",
+            [],
+            None,
+            extra_rows=[
+                [
+                    ("⏸ Pause", {"lifecycle_choose": "pause", "target_id": target_id, "target_label": target_label}),
+                    ("▶️ Resume", {"lifecycle_choose": "resume", "target_id": target_id, "target_label": target_label}),
+                ]
+            ],
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_lifecycle_confirm(self, cid: int, target_id: str, target_label: str, action_name: str) -> None:
+        confirm_key = f"ow:{action_name}:{nonce()}"
+        menu = build_picker(
+            "office_confirm",
+            f"Confirm: queue {action_name} for {target_label}?",
+            [],
+            None,
+            extra_rows=[
+                [
+                    (
+                        f"✅ Confirm {action_name}",
+                        {
+                            "office_write": action_name,
+                            "target_id": target_id,
+                            "target_label": target_label,
+                            "confirm_key": confirm_key,
+                        },
+                    )
+                ]
+            ],
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_broadcast_confirm(self, cid: int, text: str) -> None:
+        confirm_key = f"ow:broadcast:{nonce()}"
+        prompt = (
+            "⚠️ Confirm office-wide broadcast?\n"
+            "This sends one message to the whole office (every enrolled colleague plus the host copy) "
+            "and cannot be undone.\n\n"
+            f"Message:\n{text}"
+        )
+        menu = build_picker(
+            "office_confirm",
+            prompt,
+            [],
+            None,
+            extra_rows=[
+                [("📢 Queue broadcast", {"office_write": "broadcast", "text": text, "confirm_key": confirm_key})]
+            ],
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _advance_wizard(self, cid: int, text: str) -> None:
+        with self._lock:
+            wizard = self._wizards.get(cid)
+        if wizard is None:
+            return
+        flow = wizard.get("flow")
+        step = wizard.get("step")
+        if flow == "addticket":
+            if step == "title":
+                title = text.strip()
+                if not title or "\0" in title:
+                    self._send_text(cid, "Ticket title cannot be empty. Send a title, or /cancel to abort.")
+                    return
+                with self._lock:
+                    wizard["title"] = title
+                    wizard["step"] = "description"
+                self._send_text(cid, "Ticket description? Send - to reuse the title (or /cancel to abort).")
+                return
+            if step == "description":
+                raw = text.strip()
+                if not raw or "\0" in raw:
+                    self._send_text(cid, "Send a description, - to reuse the title, or /cancel to abort.")
+                    return
+                description = None if raw == "-" else raw
+                with self._lock:
+                    self._wizards.pop(cid, None)
+                self._open_addticket_priority_picker(
+                    cid,
+                    wizard["target_id"],
+                    wizard["target_label"],
+                    wizard["title"],
+                    description,
+                )
+                return
+        if flow == "broadcast" and step == "text":
+            body = text.strip()
+            if not body or "\0" in body:
+                self._send_text(cid, "Broadcast message cannot be empty. Send a message, or /cancel to abort.")
+                return
+            with self._lock:
+                self._wizards.pop(cid, None)
+            self._open_broadcast_confirm(cid, body)
+            return
+        with self._lock:
+            self._wizards.pop(cid, None)
+
     def _handle_callback(self, auth: AuthorizedUpdate) -> None:
         cid = auth.chat_id
         qid = auth.payload.get("id") or ""
@@ -906,6 +1178,10 @@ class TelegramSurface:
                 self._open_target_picker(cid, page=action["page"])
             elif menu["field"] == "sessions":
                 self._open_sessions_picker(cid, page=action["page"])
+            elif menu["field"] == "addticket_target":
+                self._open_addticket_target_picker(cid, page=action["page"])
+            elif menu["field"] == "lifecycle_target":
+                self._open_lifecycle_target_picker(cid, page=action["page"])
             elif menu["field"] in ("model", "effort", "memory"):
                 snap = self._fresh_snapshot(cid)
                 target = next((t for t in snap.targets if t.id == snap.selected_target_id), None) if snap else None
@@ -930,6 +1206,119 @@ class TelegramSurface:
                 with suppress(TelegramError):
                     self._api.edit_message_text(cid, mid, closed, retry=False)
             self._open_delete_confirm(cid)
+            return
+
+        if "lifecycle_choose" in action:
+            if mid is not None:
+                with suppress(TelegramError):
+                    self._api.edit_message_text(cid, mid, closed, retry=False)
+            self._open_lifecycle_confirm(
+                cid,
+                action["target_id"],
+                action["target_label"],
+                action["lifecycle_choose"],
+            )
+            return
+
+        if "office_write" in action:
+            write_kind = action["office_write"]
+            confirm_key = action["confirm_key"]
+            # Clear confirmation buttons immediately before network I/O.
+            if mid is not None:
+                with suppress(TelegramError):
+                    self._api.edit_message_text(cid, mid, "Queuing…", retry=False)
+            try:
+                if write_kind == "add_ticket":
+                    result = self._controller.dispatch(
+                        AddTicket(
+                            str(cid),
+                            action["target_id"],
+                            action["title"],
+                            action["description"],
+                            action["priority"],
+                            dedup_key=confirm_key,
+                            confirmed=True,
+                        )
+                    )
+                elif write_kind in ("pause", "resume"):
+                    result = self._controller.dispatch(
+                        ControlTarget(
+                            str(cid),
+                            action["target_id"],
+                            write_kind,
+                            dedup_key=confirm_key,
+                            confirmed=True,
+                        )
+                    )
+                elif write_kind == "broadcast":
+                    result = self._controller.dispatch(
+                        Broadcast(
+                            str(cid),
+                            action["text"],
+                            dedup_key=confirm_key,
+                            confirmed=True,
+                        )
+                    )
+                else:
+                    raise UiError("Unsupported office action.")
+            except UiError as exc:
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, "Could not queue office action.", retry=False)
+                snap = self._fresh_snapshot(cid)
+                markup = build_keyboard(snap) if snap is not None else None
+                self._send_text(cid, str(exc), reply_markup=markup)
+                return
+
+            if not isinstance(result, OfficeWriteResult):
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, "Duplicate request ignored.", retry=False)
+                return
+
+            if write_kind == "add_ticket":
+                done_text = (
+                    f"✅ Ticket queued for {result.target_label}: "
+                    f"{action['title']} [{action['priority']}]."
+                )
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, done_text, retry=False)
+                return
+
+            if write_kind == "broadcast":
+                done_text = "✅ Broadcast queued for All (office-wide; check the office feed to inspect delivery)."
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, done_text, retry=False)
+                return
+
+            done_text = f"✅ {write_kind.capitalize()} queued for {result.target_label}."
+            if mid is not None:
+                with suppress(TelegramError):
+                    self._api.edit_message_text(cid, mid, done_text, retry=False)
+            undo_action = "resume" if write_kind == "pause" else "pause"
+            undo_menu = build_picker(
+                "lifecycle_undo",
+                f"{write_kind.capitalize()} queued for {result.target_label}.",
+                [],
+                None,
+                extra_rows=[
+                    [
+                        (
+                            f"↩ Undo ({undo_action})",
+                            {
+                                "lifecycle_choose": undo_action,
+                                "target_id": result.target_id,
+                                "target_label": result.target_label,
+                            },
+                        )
+                    ]
+                ],
+            )
+            sent = self._send_text(cid, undo_menu["text"], reply_markup=undo_menu["markup"])
+            with self._lock:
+                self._menus[cid] = dict(undo_menu, message_id=sent.get("message_id"))
             return
 
         if action.get("delete"):
@@ -972,6 +1361,41 @@ class TelegramSurface:
             elif field == "memory":
                 updated = self._controller.dispatch(SetMemory(str(cid), value, dedup_key=uid))
                 closed += " ✓"
+            elif field == "addticket_target":
+                label = menu.get("target_labels", {}).get(value, value)
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"Add ticket · {label} ✓", retry=False)
+                with self._lock:
+                    self._wizards[cid] = {
+                        "flow": "addticket",
+                        "step": "title",
+                        "target_id": value,
+                        "target_label": label,
+                    }
+                self._send_text(cid, f"Ticket title for {label}? (Send /cancel to abort.)")
+                return
+            elif field == "addticket_priority":
+                ticket = menu["ticket"]
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"Priority · {value} ✓", retry=False)
+                self._open_addticket_confirm(
+                    cid,
+                    ticket["target_id"],
+                    ticket["target_label"],
+                    ticket["title"],
+                    ticket["description"],
+                    value,
+                )
+                return
+            elif field == "lifecycle_target":
+                label, port_type, presence = menu.get("target_meta", {}).get(value, (value, "unknown", "unknown"))
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"Lifecycle · {label} ✓", retry=False)
+                self._open_lifecycle_action_picker(cid, value, label, port_type, presence)
+                return
 
         if mid is not None:
             with suppress(TelegramError):

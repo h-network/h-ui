@@ -187,6 +187,9 @@ class TelegramKeyboardTests(unittest.TestCase):
         self.assertEqual(parse_command("⚙️ Settings"), ("settings", ""))
         self.assertEqual(parse_command("🛠 Activity · Off"), ("activity", ""))
         self.assertEqual(parse_command("🎯 Agent · dev-1"), ("agents", ""))
+        self.assertEqual(parse_command("🎫 Add ticket"), ("addticket", ""))
+        self.assertEqual(parse_command("⏯ Lifecycle"), ("lifecycle", ""))
+        self.assertEqual(parse_command("📢 Broadcast"), ("broadcast", ""))
         self.assertEqual(parse_command("🙈 Hide menu"), ("hide", ""))
         for prompt in ("/var/log/messages is missing", "/tmp/file.json", "hello world"):
             self.assertEqual(parse_command(prompt), (None, ""))
@@ -268,14 +271,45 @@ class TelegramKeyboardTests(unittest.TestCase):
         self.assertIn("dev-1 [headless] — idle · doing: Fix login", ov)
         self.assertIn("⚠️ delivery unverified", ov)
 
-        # Office read grants add Alerts button and /board + /alerts commands.
+        # Office read grants add Alerts button and /board + /alerts commands (write controls stay hidden).
         hl_snap.backend.effective_office_actions = {"overview", "agents_read", "board_read", "alerts", "usage"}
         read_labels = [b["text"] for row in build_keyboard(hl_snap)["keyboard"] for b in row]
         self.assertIn("🔔 Alerts", read_labels)
+        for hidden_write in ("🎫 Add ticket", "⏯ Lifecycle", "📢 Broadcast"):
+            self.assertNotIn(hidden_write, read_labels)
         read_cmds = [c["command"] for c in build_commands(hl_snap)]
         self.assertIn("board", read_cmds)
         self.assertIn("alerts", read_cmds)
+        for hidden_cmd in ("addticket", "lifecycle", "broadcast", "hire", "retire"):
+            self.assertNotIn(hidden_cmd, read_cmds)
         self.assertIn("@agent", format_help(hl_snap))
+
+        # Office write grants reveal Add ticket, Lifecycle and Broadcast only (never Hire or Retire).
+        hl_snap.backend.effective_office_actions = {
+            "overview",
+            "agents_read",
+            "board_read",
+            "board_write",
+            "agents_admin",
+            "alerts",
+            "broadcast",
+            "usage",
+        }
+        write_labels = [b["text"] for row in build_keyboard(hl_snap)["keyboard"] for b in row]
+        self.assertIn("🎫 Add ticket", write_labels)
+        self.assertIn("⏯ Lifecycle", write_labels)
+        self.assertIn("📢 Broadcast", write_labels)
+        for forbidden in ("Hire", "Retire"):
+            self.assertFalse(any(forbidden in lbl for lbl in write_labels), write_labels)
+        write_cmds = [c["command"] for c in build_commands(hl_snap)]
+        for expected in ("addticket", "lifecycle", "broadcast"):
+            self.assertIn(expected, write_cmds)
+        for forbidden_cmd in ("hire", "retire"):
+            self.assertNotIn(forbidden_cmd, write_cmds)
+        write_help = format_help(hl_snap)
+        self.assertIn("/addticket", write_help)
+        self.assertIn("/lifecycle", write_help)
+        self.assertIn("/broadcast", write_help)
 
         board_text = format_board(
             [

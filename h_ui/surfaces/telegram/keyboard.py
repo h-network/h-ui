@@ -29,7 +29,10 @@ STICKY_AGENT_PREFIX = "🎯 Agent · "
 
 BUTTON_LABELS: dict[str, str] = {
     "overview": "📋 Overview",
+    "addticket": "🎫 Add ticket",
+    "lifecycle": "⏯ Lifecycle",
     "alerts": "🔔 Alerts",
+    "broadcast": "📢 Broadcast",
     "agents": "🎯 Agent",
     "sessions": "📂 Sessions",
     "new": "✨ New chat",
@@ -52,7 +55,10 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "settings": "Show session, tuning and permission settings",
     "overview": "Show office agents and live presence",
     "board": "Show task board for active agent or all",
+    "addticket": "Queue a task ticket for an office agent",
+    "lifecycle": "Pause or resume an office agent",
     "alerts": "Show recent office watchdog alerts",
+    "broadcast": "Send a message to the whole office",
     "agents": "Choose an office agent",
     "cli": "Switch CLI in this conversation",
     "model": "Show or choose a model",
@@ -158,7 +164,10 @@ def _control_flags(snapshot: Any) -> dict[str, bool]:
         "show_new": "new_session" in target_actions or "new" in target_actions,
         "show_overview": "overview" in office_actions,
         "show_board": "board_read" in office_actions,
+        "show_addticket": "board_write" in office_actions,
+        "show_lifecycle": "agents_admin" in office_actions,
         "show_alerts": "alerts" in office_actions,
+        "show_broadcast": "broadcast" in office_actions,
         "show_agents": "agents_read" in office_actions or "select_target" in office_actions,
     }
 
@@ -233,13 +242,23 @@ def build_keyboard(snapshot: Any) -> dict[str, Any]:
         if tuning_row:
             rows.append(tuning_row)
 
-        office_read_row: list[dict[str, str]] = []
+        office_primary_row: list[dict[str, str]] = []
         if flags["show_overview"]:
-            office_read_row.append(_labelled("overview"))
+            office_primary_row.append(_labelled("overview"))
+        if flags["show_addticket"]:
+            office_primary_row.append(_labelled("addticket"))
+        if office_primary_row:
+            rows.append(office_primary_row)
+
+        office_ops_row: list[dict[str, str]] = []
+        if flags["show_lifecycle"]:
+            office_ops_row.append(_labelled("lifecycle"))
         if flags["show_alerts"]:
-            office_read_row.append(_labelled("alerts"))
-        if office_read_row:
-            rows.append(office_read_row)
+            office_ops_row.append(_labelled("alerts"))
+        if flags["show_broadcast"]:
+            office_ops_row.append(_labelled("broadcast"))
+        if office_ops_row:
+            rows.append(office_ops_row)
 
         office_session_row: list[dict[str, str]] = []
         if flags["show_new"]:
@@ -272,8 +291,14 @@ def build_commands(snapshot: Any) -> list[dict[str, str]]:
             names.append("overview")
         if flags["show_board"]:
             names.append("board")
+        if flags["show_addticket"]:
+            names.append("addticket")
+        if flags["show_lifecycle"]:
+            names.append("lifecycle")
         if flags["show_alerts"]:
             names.append("alerts")
+        if flags["show_broadcast"]:
+            names.append("broadcast")
         if flags["show_agents"] or targets:
             names.append("agents")
     elif len(targets) > 1:
@@ -583,8 +608,14 @@ def format_help(snapshot: Any) -> str:
             cmds.append("/overview to see enrolled agents")
         if flags["show_board"]:
             cmds.append("/board [all] for task boards")
+        if flags["show_addticket"]:
+            cmds.append("/addticket to queue a ticket")
+        if flags["show_lifecycle"]:
+            cmds.append("/lifecycle to pause or resume an agent")
         if flags["show_alerts"]:
             cmds.append("/alerts for watchdog alerts")
+        if flags["show_broadcast"]:
+            cmds.append("/broadcast to message the whole office")
         if flags["show_agents"] or getattr(snapshot, "targets", ()):
             cmds.append("/agents to switch active agent (or lead with @agent for one message)")
         if flags["show_new"]:
