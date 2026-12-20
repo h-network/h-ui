@@ -25,6 +25,14 @@ CLI_LABELS: dict[str, str] = {
     "grok": "🚀 Grok",
 }
 
+_CLI_REASONS = {
+    "not_installed": "not installed",
+    "local_unsupported": "local inference unsupported",
+    "mcp_unsupported": "incompatible MCP settings",
+    "account_unavailable": "default account unavailable",
+    "unknown_account_state": "unrecognized account state",
+}
+
 STICKY_AGENT_PREFIX = "🎯 Agent · "
 
 BUTTON_LABELS: dict[str, str] = {
@@ -401,6 +409,26 @@ def build_picker(
     }
 
 
+def with_unavailable_clis(snapshot: Any, text: str, *, cli: str | None = None) -> str:
+    """Render only known labels and local explanations, never backend-provided text."""
+    lines = [text]
+    for name, reason in getattr(snapshot.backend, "unavailable_clis", ()):
+        if name in CLI_LABELS and (cli is None or name == cli):
+            detail = _CLI_REASONS.get(reason, "unrecognized service response")
+            lines.append(f"{CLI_LABELS[name]} unavailable · {detail}")
+    return "\n".join(lines)
+
+
+def build_target_picker(snapshot: Any, *, page: int = 0) -> dict[str, Any]:
+    if snapshot.backend.kind == "mesh":
+        choices = [(t.id, f"{t.label} [{t.port_type}] — {t.presence}") for t in snapshot.targets]
+        prompt = "Choose an active office agent:"
+    else:
+        choices = [(t.id, CLI_LABELS.get(t.cli or "", t.label)) for t in snapshot.targets]
+        prompt = with_unavailable_clis(snapshot, "Choose a CLI for this conversation:")
+    return build_picker("target", prompt, choices, snapshot.selected_target_id, page=page)
+
+
 def format_status(snapshot: Any, *, settings_view: bool = False) -> str:
     """Format `/status` or `/settings` cleanly from `ChatSnapshot`."""
     backend = snapshot.backend
@@ -435,7 +463,7 @@ def format_status(snapshot: Any, *, settings_view: bool = False) -> str:
             lines.append(f"Permissions · {policy}")
         if settings_view:
             lines.append("Change command permissions at the service. Telegram cannot approve CLI prompts.")
-        return "\n".join(lines)
+        return with_unavailable_clis(snapshot, "\n".join(lines))
 
     active_label = getattr(target, "label", "(none selected)") if target is not None else "(none selected)"
     lines = [
@@ -666,6 +694,8 @@ def format_help(snapshot: Any) -> str:
         tuning_parts.append("/effort")
     if flags["show_memory"]:
         tuning_parts.append("/memory")
+    if not getattr(snapshot, "targets", ()):
+        return with_unavailable_clis(snapshot, "No CLI available. Use /cli to check again.")
     lines = ["Connected to h-agent. Send a message to get started."]
     if tuning_parts:
         tuning_line = "Use " + ", ".join(tuning_parts) + " to adjust supported settings"

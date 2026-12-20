@@ -41,6 +41,20 @@ and surface identity. Change scope if the backing authorization scope
 changes. Standalone sessions stay selected across CLI switches. Recovery handles
 are process-local. There is no replay of submissions after a restart.
 
+## Standalone CLI availability
+
+Only installed, available providers with no reported failure reason appear
+in the keyboard or picker. The adapter checks each provider separately.
+An unfamiliar reason or account state disables that CLI. A known `missing`
+optional account still permits a usable service default. An unusable
+default disables the provider with `account_unavailable`.
+
+`BackendSummary.unavailable_clis` carries display-only pairs of CLI name and
+normalized reason. Telegram shows local explanations in `/cli`, `/status`
+and `/settings`. Unknown values get a generic explanation. Account names
+and raw service diagnostics stay out of these messages. If no CLI is
+available, `/start` and `/help` explain why. Use `/cli` to refresh discovery.
+
 ## Standalone sessions
 
 Use `ListSessions` and `SelectSession` with the owner's local session IDs.

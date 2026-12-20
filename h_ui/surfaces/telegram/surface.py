@@ -79,6 +79,7 @@ from .keyboard import (
     build_commands,
     build_keyboard,
     build_picker,
+    build_target_picker,
     format_alert,
     format_alerts,
     format_board,
@@ -89,6 +90,7 @@ from .keyboard import (
     memory_choices,
     nonce,
     parse_command,
+    with_unavailable_clis,
 )
 
 BUSY_TEXT = "Still working. Use Stop or /cancel before starting another run."
@@ -381,7 +383,8 @@ class TelegramSurface:
         # On mesh, a leading @agent mention routes directly without requiring a sticky selection.
         snap = self._prime_snapshot(cid)
         bypass_picker = snap is not None and snap.backend.kind == "mesh" and parse_mention(text) is not None
-        if snap is not None and snap.selected_target_id is None and snap.targets and not bypass_picker:
+        if (snap is not None and snap.selected_target_id is None and not bypass_picker
+                and (snap.targets or snap.backend.kind == "agent")):
             self._open_target_picker(cid, page=0)
             return
         with self._lock:
@@ -770,27 +773,25 @@ class TelegramSurface:
         if match is None:
             snap = self._fresh_snapshot(cid)
             markup = build_keyboard(snap) if snap is not None else None
-            self._send_text(cid, "Target unavailable.", reply_markup=markup)
+            text = "Target unavailable."
+            if snap is not None:
+                text = with_unavailable_clis(snap, text, cli=name)
+            self._send_text(cid, text, reply_markup=markup)
             return
         updated = self._controller.dispatch(SelectTarget(str(cid), match.id, dedup_key=dedup_key))
         if isinstance(updated, ChatSnapshot):
             self._send_text(cid, format_status(updated), reply_markup=build_keyboard(updated))
 
     def _open_target_picker(self, cid: int, *, page: int = 0) -> None:
-        targets = list(self._controller.dispatch(ListTargets(str(cid))) or ())
+        self._controller.dispatch(ListTargets(str(cid)))
         snap = self._fresh_snapshot(cid)
         if snap is None:
             return
-        if not targets:
-            self._send_text(cid, "No targets available.", reply_markup=build_keyboard(snap))
+        if not snap.targets:
+            text = with_unavailable_clis(snap, "No targets available.")
+            self._send_text(cid, text, reply_markup=build_keyboard(snap))
             return
-        if snap.backend.kind == "mesh":
-            choices = [(t.id, f"{t.label} [{t.port_type}] — {t.presence}") for t in targets]
-            prompt = "Choose an active office agent:"
-        else:
-            choices = [(t.id, CLI_LABELS.get(t.cli or "", t.label)) for t in targets]
-            prompt = "Choose a CLI for this conversation:"
-        menu = build_picker("target", prompt, choices, snap.selected_target_id, page=page)
+        menu = build_target_picker(snap, page=page)
         sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
         with self._lock:
             self._menus[cid] = dict(menu, message_id=sent.get("message_id"))

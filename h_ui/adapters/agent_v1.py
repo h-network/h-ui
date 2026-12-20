@@ -1,6 +1,6 @@
 """Standalone h-agent jobs, sequence replay and authoritative result recovery."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import time
 
@@ -15,6 +15,7 @@ from ._http import HTTPError, Transport, reference, sse
 
 
 _API = "/api/v1"
+_REASONS = ("not_installed", "local_unsupported", "mcp_unsupported", "account_unavailable")
 
 
 @dataclass
@@ -67,6 +68,44 @@ def _caps(info, limits):
                       Limits(limits["prompt_bytes"], bound("turns"), bound("age_seconds"), bound("budget_bytes")))
 
 
+def _unavailable_reason(info):
+    if not isinstance(info, dict):
+        return "unknown"
+    reason = info.get("reason")
+    if info.get("available") is not True or info.get("installed") is not True or "reason" in info:
+        return reason if reason in _REASONS else "unknown"
+    # A missing optional selector does not invalidate a usable service default.
+    accounts = info.get("accounts")
+    if not isinstance(accounts, list) or any(
+        not isinstance(a, dict) or not isinstance(a.get("name"), str)
+        or a.get("state") not in ("prepared", "missing") for a in accounts
+    ):
+        return "unknown_account_state"
+    return None
+
+
+def _discovery(data, instance_id):
+    """Keep disabled providers out of the roster and raw service details out of diagnostics."""
+    if not isinstance(data, dict) or not isinstance(data.get("providers"), dict):
+        raise UiError("Invalid service capabilities.")
+    targets, unavailable = [], []
+    for name, info in data["providers"].items():
+        if name not in {"claude", "codex", "agy", "grok"}:
+            continue
+        reason = _unavailable_reason(info)
+        if reason:
+            unavailable.append((name, reason))
+            continue
+        try:
+            caps = _caps(info, data["limits"])
+        except (KeyError, AttributeError, TypeError):
+            unavailable.append((name, "unknown"))
+            continue
+        targets.append(TargetSummary(reference(instance_id, name), name, "cli", "unknown", name,
+                                     False, caps, frozenset({"submit", "cancel", "contexts"})))
+    return tuple(targets), tuple(unavailable)
+
+
 def _run_request(target, session, text, opts):
     """Only explicit, validated selectors may be added to the v1 run request."""
     for key, value in opts.items():
@@ -85,16 +124,9 @@ class AgentV1:
 
     def list_targets(self):
         data = self.http.json("GET", _API + "/capabilities")
-        try:
-            return tuple(
-                TargetSummary(reference(self.instance_id, name), name, "cli", "unknown", name,
-                              False, _caps(info, data["limits"]),
-                              frozenset({"submit", "cancel", "contexts"}))
-                for name, info in data["providers"].items()
-                if name in {"claude", "codex", "agy", "grok"} and info.get("available") is True
-            )
-        except (KeyError, AttributeError, TypeError):
-            raise UiError("Invalid service capabilities.") from None
+        targets, unavailable = _discovery(data, self.instance_id)
+        self.summary = replace(self.summary, unavailable_clis=unavailable)
+        return targets
 
     def submit(self, target, path_id, session, text, opts, cancel_signal):
         if path_id != "job" or not isinstance(opts, dict) or "submit" not in target.grants:

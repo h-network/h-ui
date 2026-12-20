@@ -114,6 +114,8 @@ class BackendSummary:
     has_office_adapter: bool = False
     office_grants: frozenset[str] = frozenset()
     effective_office_actions: frozenset[str] = frozenset()
+    # Display-only (CLI, normalized reason) pairs, never selectable target IDs.
+    unavailable_clis: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
