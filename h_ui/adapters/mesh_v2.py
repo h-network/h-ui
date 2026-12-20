@@ -9,7 +9,8 @@ import time
 from urllib.parse import urlencode
 
 from ..core.backend import Accepted, Progress, Rejected, Result, Text, Uncertain
-from ..core.models import BackendSummary, UiError
+from ..core.models import BackendSummary, OfficeUsage, TargetUsage, UiError
+from ..core.usage import counters, numeric
 from ._http import BeforeSend, HTTPError, Transport, reference, sse
 from ._mesh_discovery import discover_office, discover_targets
 
@@ -20,6 +21,40 @@ _ID = re.compile(r"[a-f0-9]{32}")
 
 def context_name(thread):
     return "agui-" + hashlib.sha256(thread.encode()).hexdigest()[:24]
+
+
+def _office_usage(report):
+    """Keep priced rows separate from unpriced native headless counters."""
+    try:
+        by_name = {}
+        partial = set()
+        priced = set()
+        for row in report["rows"]:
+            name = row["agent"]
+            values = by_name.setdefault(name, {})
+            if numeric(row.get("usd")):
+                priced.add(name)
+            for key in ("input", "cache_read", "cache_write", "output"):
+                if numeric(row.get(key)):
+                    values[key] = values.get(key, 0) + row[key]
+        for row in report["headless"]:
+            name = row["agent"]
+            values = by_name.setdefault(name, {})
+            if row.get("usage_is_incomplete"):
+                partial.add(name)
+            for key, value in counters(row.get("usage")).items():
+                values[key] = values.get(key, 0) + value
+        targets = []
+        for row in report["by_agent"]:
+            name, runs = row["agent"], row["headless_runs"]
+            if not isinstance(name, str) or type(runs) is not int or runs < 0:
+                raise ValueError
+            usd = row.get("usd") if name in priced and numeric(row.get("usd")) else None
+            targets.append(TargetUsage(name, usd, runs, by_name.get(name, {}), name in partial))
+        total = report.get("total_usd")
+        return OfficeUsage(total if numeric(total) else None, tuple(targets))
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise UiError("Invalid office usage report.") from None
 
 
 @dataclass
@@ -118,6 +153,11 @@ class MeshV2:
             raise UiError("Office overview unavailable.")
         board = self.http.json("GET", "/board")
         return {row["agent"]: row["doing"][0]["title"] for row in board["agents"] if row.get("doing")}
+
+    def usage(self):
+        if "usage" not in self.summary.office_grants:
+            raise UiError("Office usage unavailable.")
+        return _office_usage(self.http.json("GET", "/usage"))
 
     def forget(self, target, session):
         if "contexts" not in target.grants or not target.caps.supports_new_session:

@@ -5,6 +5,8 @@ import re
 import time
 
 from ..core.backend import Accepted, Progress, Rejected, Result, Text, Uncertain
+from ..core.tuning import validate_option
+from ..core.usage import counters
 from ..core.models import (
     Account, BackendSummary, Bound, Limits, Model, PathCaps, Profile,
     TargetCaps, TargetSummary, Tuning, UiError,
@@ -25,7 +27,7 @@ class Job:
 
 def _result(event):
     kind = event["type"]
-    usage = event.get("usage")
+    usage = counters(event["usage"]) if isinstance(event.get("usage"), dict) else None
     warnings = ("usage_incomplete",) if event.get("usage_is_incomplete") else ()
     if kind == "run.completed" and isinstance(event.get("response"), str):
         return Result("completed", event["response"], warnings=warnings, usage=usage)
@@ -88,11 +90,16 @@ class AgentV1:
             raise UiError("Invalid service capabilities.") from None
 
     def submit(self, target, path_id, session, text, opts, cancel_signal):
-        if path_id != "job" or opts:
+        if path_id != "job" or not isinstance(opts, dict) or "submit" not in target.grants:
+            return Rejected("invalid_request", "Unsupported turn options.")
+        try:
+            for key, value in opts.items():
+                validate_option(target.caps, key, value)
+        except UiError:
             return Rejected("invalid_request", "Unsupported turn options.")
         if cancel_signal.stopped.is_set():
             return Rejected("cancelled", "Stopped before submission.")
-        body = {"provider": target.cli, "conversation_id": session, "prompt": text}
+        body = {"provider": target.cli, "conversation_id": session, "prompt": text, **opts}
         try:
             reply = self.http.json("POST", _API + "/runs", body)
             run_id = reply.get("run_id")

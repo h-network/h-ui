@@ -10,6 +10,8 @@ import time
 from . import models as m
 from .backend import Accepted, BackendAdapter, CancelSignal, Progress, Rejected, Result, Text
 from .state import Index
+from .tuning import select_target, selected_tuning, set_option, tuning_actions, turn_options
+from .usage import UsageBook
 
 
 def effective_target(target, backend):
@@ -22,6 +24,9 @@ def effective_target(target, backend):
         actions.add("select_target")
     if "submit" in grants:
         actions.add("submit")
+        if backend.kind == "agent":
+            actions.update(tuning_actions(caps))
+            actions.add("usage")
         if "cancel" in grants and path.supports_cancel:
             actions.add("cancel")
         if path.supports_activity and (path.supports_streaming or "activity_stream" in grants):
@@ -40,6 +45,8 @@ class _Turn:
     target: m.TargetSummary
     session: str | None
     turn_id: str
+    options: dict
+    started: int = field(default_factory=time.monotonic_ns)
     signal: CancelSignal = field(default_factory=CancelSignal)
     handle: object = None
     cancelling: bool = False
@@ -78,6 +85,7 @@ class Controller:
         self._latest = {}
         self._selections = {}
         self._checks = {}
+        self._usage = UsageBook()
         self._closed = False
 
     def _index(self, owner):
@@ -111,17 +119,14 @@ class Controller:
         tuning = m.SelectedTuning()
         if target:
             session = next((s for s in index.summaries(self._scope(target)) if s.active), None)
-            limits = target.caps.limits.history_turns if target.caps.supports_history else None
-            tuning = m.SelectedTuning(effective_model=target.caps.tuning.model.fixed or target.model or "Default",
-                                      effective_effort=target.effort or "Default",
-                                      effective_memory=f"{limits.default} turns" if limits else "Default")
+            tuning = selected_tuning(index, target)
         active = None
         turn = self._active.get(owner)
         if turn:
             state = "stopping" if turn.signal.stopped.is_set() else "running" if turn.handle else "submitting"
             active = m.ActiveTurn(turn.turn_id, turn.target.id, state, turn.cancellable)
         summary = self._adapter.summary
-        office = summary.office_grants & {"overview"} if summary.auth_ok else frozenset()
+        office = summary.office_grants & {"overview", "usage"} if summary.auth_ok else frozenset()
         return m.ChatSnapshot(owner, replace(summary, effective_office_actions=office),
                               self._targets, target.id if target else None,
                               self._targets[0].id if len(self._targets) == 1 else None,
@@ -142,6 +147,11 @@ class Controller:
                 selection = self._selections[owner] = object()
         if isinstance(intent, m.CheckTurnStatus):
             return self._check(owner, intent.turn_id)
+        if isinstance(intent, m.GetUsage) and self._adapter.summary.kind == "mesh":
+            self._refresh()
+            if "usage" not in self._adapter.summary.office_grants:
+                raise m.UiError("Office usage unavailable.")
+            return m.UsageSnapshot(office_summary=self._adapter.usage())
         if isinstance(intent, (m.ListTargets, m.GetOverview, m.SelectTarget)) or (
                 not self._targets and not isinstance(intent, (m.CancelTurn, m.SubmitPrompt))):
             self._refresh()
@@ -169,13 +179,25 @@ class Controller:
             if isinstance(intent, m.SelectTarget):
                 target = self._target(intent.target_id)
                 self._require(target, "select_target")
-                index.data["target"] = target.id
-                index.save()
+                select_target(index, target)
             elif isinstance(intent, m.SubmitPrompt):
                 return self._start(index, intent, target)
             elif isinstance(intent, m.ListSessions):
                 self._require(target, "list_sessions")
                 return index.summaries(self._scope(target))
+            elif isinstance(intent, m.GetUsage):
+                self._require(target, "usage")
+                session = index.active(self._scope(target))
+                return self._usage.read(owner, session["key"]) if session else m.UsageSnapshot()
+            elif isinstance(intent, m.SetModel):
+                self._require(target, "model")
+                set_option(index, target, "model", intent.model)
+            elif isinstance(intent, m.SetEffort):
+                self._require(target, "effort")
+                set_option(index, target, "effort", intent.effort)
+            elif isinstance(intent, m.SetMemory):
+                self._require(target, "memory")
+                set_option(index, target, "history_turns", intent.history_turns)
             elif isinstance(intent, m.SetPreference):
                 self._require(target, "activity")
                 if intent.key != "activity" or not (type(intent.value) is bool or intent.value == "toggle"):
@@ -244,7 +266,7 @@ class Controller:
             if not index.active(scope):
                 index.new(scope, named=target.caps.supports_named_sessions)
             session = index.active(scope)["key"]
-        turn = _Turn(intent, target, session, turn_id)
+        turn = _Turn(intent, target, session, turn_id, turn_options(index, target))
         self._latest[owner] = turn_id
         if current:
             self._queued.setdefault(owner, deque()).append(turn)
@@ -290,7 +312,7 @@ class Controller:
         if turn.signal.stopped.is_set():
             return Result("cancelled")
         response = self._adapter.submit(turn.target, turn.path.path_id, turn.session,
-                                        turn.intent.text, {}, turn.signal)
+                                        turn.intent.text, turn.options, turn.signal)
         if isinstance(response, Rejected):
             return Result("cancelled") if response.code == "cancelled" else response
         if not isinstance(response, Accepted):
@@ -336,8 +358,10 @@ class Controller:
                 return
             check = bool(turn.handle and turn.path.status_lookup != "none"
                          and (result.outcome == "uncertain" or "reply_unavailable" in result.warnings))
+            if turn.handle and "usage" in turn.target.effective_actions and result.outcome != "uncertain":
+                self._usage.record(turn.intent.chat_id, turn.session, turn.target, turn.started, result)
             if check:
-                self._checks[turn.ids] = turn.handle
+                self._checks[turn.ids] = (turn.handle, turn.session, turn.target, turn.started)
                 if len(self._checks) > 128:
                     self._checks.pop(next(iter(self._checks)))
             self._emit(m.TurnTerminal(*turn.ids, result.outcome, result.final_text, result.error_code,
@@ -345,13 +369,17 @@ class Controller:
 
     def _check(self, owner, turn_id):
         with self._lock:
-            handle = self._checks.get((owner, turn_id))
-        if not handle:
+            check = self._checks.get((owner, turn_id))
+        if not check:
             raise m.UiError("No recovery reference for this turn.")
+        handle, session, target, started = check
         result = self._adapter.status(handle)
         with self._lock:
-            if result.final_text and self._checks.pop((owner, turn_id), None) is None:
-                raise m.UiError("Answer already recovered.")
+            if result.outcome in ("completed", "failed", "cancelled"):
+                if self._checks.pop((owner, turn_id), None) is None:
+                    raise m.UiError("Answer already recovered.")
+                if "usage" in target.effective_actions:
+                    self._usage.record(owner, session, target, started, result)
         return m.TurnCheckResult(owner, turn_id, result.outcome, result.final_text,
                                  result.error_text or result.outcome, result.warnings)
 

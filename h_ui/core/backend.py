@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import threading
 from typing import Callable, Iterator, Protocol
 
-from .models import BackendSummary, TargetSummary, UiError
+from .models import BackendSummary, OfficeUsage, TargetSummary, UiError
 
 
 class CancelSignal:
@@ -82,5 +82,6 @@ class BackendAdapter(Protocol):
 
 
 class OfficeAdapter(BackendAdapter, Protocol):
+    def usage(self) -> OfficeUsage: ...
     def overview(self) -> dict[str, str]: ...
     def forget(self, target, session) -> None: ...
