@@ -1,5 +1,6 @@
 """Opt-in real service tests. See docs/POC.md for private inputs and side effects."""
 
+from dataclasses import replace
 import os
 from pathlib import Path
 from queue import Queue
@@ -11,11 +12,13 @@ import unittest
 from h_ui.config import BackendConfig
 from h_ui.core import (
     CancelTurn, Controller, GetChatSnapshot, GetUsage, ListSessions, NewSession, SelectSession,
-    SetEffort, SetMemory, SetModel,
+    DeleteSession, RenameSession, SetEffort, SetMemory, SetModel,
     SelectTarget, SetPreference, Shutdown, SubmitPrompt, TurnAccepted, TurnBusy, TurnRejected,
     TurnStarted, TurnTerminal, UiError,
 )
 from h_ui.core.backend import Accepted, CancelSignal, Progress, Result
+from h_ui.core.state import Index
+from h_ui.adapters._http import HTTPError
 from h_ui.adapters.agent_v1 import AgentV1
 
 
@@ -123,6 +126,57 @@ class AgentLive(Live):
 
     def test_stop(self):
         self.stop_turn()
+
+    def test_confirmed_delete_is_bound_to_active_session_and_owner(self):
+        self.assertTrue({"rename_session", "delete_session"} <= self.target.effective_actions)
+        first = self.dispatch(NewSession("1")).active_session
+        renamed = self.dispatch(RenameSession("1", first.id, "  Research  ", "rename"))
+        self.assertEqual(renamed.active_session.label, "Research")
+        self.assertIsNone(self.dispatch(RenameSession("1", first.id, "Other", "rename")))
+        current = self.dispatch(NewSession("1")).active_session
+        self.dispatch(SelectTarget("2", self.target.id))
+        self.dispatch(NewSession("2"))
+        for intent in (DeleteSession("1", current.id), DeleteSession("1", first.id, confirmed=True),
+                       DeleteSession("2", current.id, confirmed=True), RenameSession("2", current.id, "Other"),
+                       RenameSession("1", first.id, "Other"), RenameSession("1", current.id, "Research")):
+            with self.assertRaises(UiError):
+                self.dispatch(intent)
+        self.exact_reply()
+        self.assertTrue(self.dispatch(GetUsage("1")).session_totals)
+        intent = DeleteSession("1", current.id, "delete", confirmed=True)
+        self.assertIsNone(self.dispatch(intent).active_session)
+        self.assertIsNone(self.dispatch(intent))
+        self.assertEqual(self.dispatch(ListSessions("1")), (replace(renamed.active_session, active=False),))
+        self.assertIsNone(self.dispatch(GetUsage("1")).last_run)
+        with self.assertRaises(UiError):
+            self.dispatch(SelectSession("1", current.id))
+        self.dispatch(SelectSession("1", first.id))
+        # The empty first chat has no transcript, so DELETE responds with 404.
+        self.assertIsNone(self.dispatch(DeleteSession("1", first.id, confirmed=True)).active_session)
+        self.assertEqual(self.dispatch(ListSessions("1")), ())
+        self.dispatch(SubmitPrompt("1", "Reply with OK."))
+        self.assertEqual(self.until(TurnTerminal)[-1].outcome, "completed")
+        self.assertEqual(self.dispatch(GetChatSnapshot("1")).active_session.label, "Chat 3")
+
+    def test_server_busy_preserves_active_session_and_usage(self):
+        self.exact_reply()
+        active = self.dispatch(GetChatSnapshot("1")).active_session
+        usage = self.dispatch(GetUsage("1"))
+        index = Index(self.state_dir, ("integration", self.agent.instance_id), "1")
+        key = index.active("backend")["key"]
+        other = self.agent.submit(self.target, "job", key, "Count to 300 in prose.", {}, CancelSignal())
+        self.assertIsInstance(other, Accepted)
+        try:
+            with self.assertRaises(HTTPError) as error:
+                self.dispatch(DeleteSession("1", active.id, "busy", confirmed=True))
+            self.assertEqual(error.exception.status, 409)
+            self.assertEqual(self.dispatch(GetChatSnapshot("1")).active_session, active)
+            self.assertEqual(self.dispatch(GetUsage("1")), usage)
+        finally:
+            self.agent.cancel(other.handle)
+            list(self.agent.events(other.handle))
+            self.agent.close(other.handle)
+        self.assertIsNone(self.dispatch(DeleteSession("1", active.id, "retry", confirmed=True)).active_session)
 
     def test_fixed_model_explicit_defaults_and_session_usage(self):
         target = self.target

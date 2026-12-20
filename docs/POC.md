@@ -38,9 +38,31 @@ One process owns each state directory and surface namespace. Private files
 retain target selection, Activity, session labels and bindings, and the most
 recent 512 deduplication keys per owner. The namespace includes deployment
 and surface identity. Change scope if the backing authorization scope
-changes. Standalone sessions stay selected across CLI switches. The PoC
-only implements list, new and select for named sessions. Recovery handles
+changes. Standalone sessions stay selected across CLI switches. Recovery handles
 are process-local. There is no replay of submissions after a restart.
+
+## Standalone sessions
+
+Use `ListSessions` and `SelectSession` with the owner's local session IDs.
+Confirm before dispatching `NewSession` on h-agent. Render status and help
+from the snapshot. `RenameSession(chat_id, session_id, label, dedup_key)`
+acts on the active session. Names must be unique in the chat and contain
+1–48 printable characters after trimming.
+
+Bind a single-use delete confirmation to the owner, active session ID and
+original menu. On confirmation, dispatch
+`DeleteSession(chat_id, session_id, dedup_key, confirmed=True)` on a worker.
+Core rejects stale IDs, unconfirmed requests and attempts during a turn.
+While deletion is pending, the owner cannot start a turn or change sessions.
+Other chats can continue.
+
+The adapter deletes only the private conversation bound to that ID.
+An empty conversation may have no transcript (HTTP 404). A busy session,
+transport failure or invalid success response keeps the local entry and
+usage intact. After success, usage and recovery references are cleared.
+No other chat becomes active. Resume an existing chat explicitly or send
+a prompt to allocate the next unused `Chat N`. The counter survives deletion
+and restart. Mesh continues to use per-target thread rotation only.
 
 ## Tuning and usage
 

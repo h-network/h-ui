@@ -34,6 +34,27 @@ class StateTests(unittest.TestCase):
         self.assertFalse(Index(self.root, "surface", "1").claim("receipt"))
         self.assertEqual(index.path.stat().st_mode & 0o777, 0o600)
 
+    def test_monotonic_labels_survive_migration_rename_and_delete(self):
+        index = Index(self.root, "surface", "1")
+        index.new("backend", named=True)
+        item = index.active("backend")
+        item["label"] = "Chat 12"
+        del index.data["last_chat_number"]  # Original PoC state file.
+        index.save()
+        index = Index(self.root, "surface", "1")
+        index.rename("backend", item["id"], "Chat 13")
+        index.new("backend", named=True)
+        current = index.active("backend")
+        self.assertEqual(current["label"], "Chat 14")
+        for label in ("", "  ", "x" * 49, "bad\nname", "Chat 13"):
+            with self.assertRaises(UiError):
+                index.rename("backend", current["id"], label)
+        index.remove_active("backend", current["id"])
+        index = Index(self.root, "surface", "1")
+        self.assertIsNone(index.active("backend"))
+        index.new("backend", named=True)
+        self.assertEqual(index.active("backend")["label"], "Chat 15")
+
     def test_target_rotation_is_independent(self):
         index = Index(self.root, "surface", "1")
         for agent in ("A", "B"):

@@ -51,3 +51,6 @@ class UsageBook:
     def read(self, owner, session):
         entry = self._sessions.get((owner, session))
         return deepcopy(entry[1]) if entry else UsageSnapshot()
+
+    def forget(self, owner, session):
+        self._sessions.pop((owner, session), None)

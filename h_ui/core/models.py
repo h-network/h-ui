@@ -277,6 +277,22 @@ class NewSession:
 
 
 @dataclass(frozen=True)
+class RenameSession:
+    chat_id: str
+    session_id: str
+    label: str
+    dedup_key: str | None = None
+
+
+@dataclass(frozen=True)
+class DeleteSession:
+    chat_id: str
+    session_id: str
+    dedup_key: str | None = None
+    confirmed: bool = field(default=False, kw_only=True)
+
+
+@dataclass(frozen=True)
 class SetPreference:
     chat_id: str
     key: str
@@ -405,7 +421,7 @@ class TurnCheckResult(TurnEvent):
 
 
 Intent = (GetChatSnapshot | ListTargets | GetOverview | ListSessions | SelectTarget |
-          SelectSession | NewSession | SetPreference | SubmitPrompt | CancelTurn |
+          SelectSession | NewSession | RenameSession | DeleteSession | SetPreference | SubmitPrompt | CancelTurn |
           SetModel | SetEffort | SetMemory | GetUsage | CheckTurnStatus | Shutdown)
 UiEvent = (ChatStateChanged | SessionWarning | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
            TurnStopping | TurnProgress | TurnTextDelta | TurnTextReplace | TurnTerminal)

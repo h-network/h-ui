@@ -121,6 +121,18 @@ class AgentV1:
         data = self.http.json("POST", job.path + "/cancel")
         return "already_terminal" if "result" in data else "requested"
 
+    def delete_session(self, session):
+        if not isinstance(session, str) or not re.fullmatch(r"hui-[0-9a-f]{32}", session):
+            raise UiError("Invalid conversation reference.")
+        try:
+            result = self.http.json("DELETE", _API + "/sessions/" + session)
+        except HTTPError as exc:
+            if exc.status == 404:
+                return  # Empty sessions have no transcript yet.
+            raise
+        if result.get("forgotten") != session:
+            raise UiError("Could not verify session deletion.")
+
     def status(self, job):
         data = self.http.json("GET", job.path)
         if data.get("run_id") != job.path.rsplit("/", 1)[1]:
