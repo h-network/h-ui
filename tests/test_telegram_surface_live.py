@@ -15,6 +15,8 @@ import unittest
 from h_ui.adapters.agent_v1 import AgentV1
 from h_ui.config import BackendConfig
 from h_ui.core import Controller
+from h_ui.core.backend import Accepted, CancelSignal
+from h_ui.core.state import Index
 from h_ui.surfaces.telegram.api import TelegramApi
 from h_ui.surfaces.telegram.surface import TelegramSurface
 
@@ -117,12 +119,12 @@ class TelegramSurfaceAgentLiveTests(unittest.TestCase):
         self.addCleanup(self.bot_srv.close)
 
         bearer = Path(os.environ["H_UI_TEST_AGENT_BEARER_FILE"]).read_text(encoding="utf-8").strip()
-        adapter = AgentV1(BackendConfig("agent", os.environ["H_UI_TEST_AGENT_URL"], bearer), scope="tg-live")
+        self.adapter = AgentV1(BackendConfig("agent", os.environ["H_UI_TEST_AGENT_URL"], bearer), scope="tg-live")
         self.stop_event = threading.Event()
         self.events: queue.Queue = queue.Queue()
         self.api = TelegramApi(FAKE_BOT_TOKEN, self.stop_event, api_base=self.bot_srv.url)
         self.controller = Controller(
-            adapter,
+            self.adapter,
             state_dir=Path(self._state_dir.name),
             surface_id=f"telegram:{self.api.bot_id}",
             allowed_owners={"11", "22"},
@@ -327,7 +329,56 @@ class TelegramSurfaceAgentLiveTests(unittest.TestCase):
         )
         self.assertEqual([c for c in self.bot_srv.calls[replay_idx:] if c[0] == "setMessageReaction"], [])
 
-        # 4. Private h-agent sessions: /new (confirm) -> /sessions (list & select Chat 1) + chat 22 isolation.
+        # 4. Private h-agent sessions: /help, /rename, /new confirm, /sessions, /delete confirm
+        #    (cancel, real HTTP 409 failure preservation, confirmed delete -> No active chat), chat 22 isolation.
+        idx = self.bot_srv.count()
+        self._send("/help")
+        _, help_msg = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "/rename Name" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        self.assertIn("/delete", help_msg["text"])
+
+        # Rename active Chat 1 -> Research; reject invalid empty/overlong rename.
+        idx = self.bot_srv.count()
+        self._send("/rename Research")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Research" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("/rename")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Use /rename Name" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        # /new requires explicit confirmation: Cancel leaves Research active, Start fresh creates Chat 2.
+        idx = self.bot_srv.count()
+        self._send("/new")
+        _, new_cancel_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Start a fresh conversation?" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(new_cancel_picker, "Cancel")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "editMessageText" and "Cancelled." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("/status")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Research" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
         idx = self.bot_srv.count()
         self._send("/new")
         _, new_picker = self.bot_srv.wait_for(
@@ -343,6 +394,16 @@ class TelegramSurfaceAgentLiveTests(unittest.TestCase):
             timeout=15.0,
         )
 
+        # Duplicate name rejected cleanly without modifying Chat 2.
+        idx = self.bot_srv.count()
+        self._send("/rename Research")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "already in use" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        # /sessions shows Rename current (hint) and Delete current; Cancel delete leaves Chat 2 intact.
         idx = self.bot_srv.count()
         self._send("/sessions")
         _, sess_picker = self.bot_srv.wait_for(
@@ -351,9 +412,162 @@ class TelegramSurfaceAgentLiveTests(unittest.TestCase):
             timeout=15.0,
         )
         idx = self.bot_srv.count()
-        self._tap(sess_picker, "Chat 1")
+        self._tap(sess_picker, "Rename current")
         self.bot_srv.wait_for(
-            lambda item: item[0] == "sendMessage" and "Session · Chat 1" in item[1].get("text", ""),
+            lambda item: item[0] == "sendMessage" and "Type /rename followed by a name" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        idx = self.bot_srv.count()
+        self._send("/sessions")
+        _, sess_picker2 = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Resume a conversation." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(sess_picker2, "Delete current")
+        _, del_confirm = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage"
+            and "Delete the saved conversation “Chat 2”?" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(del_confirm, "Cancel")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "editMessageText" and "Cancelled." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        # Real server failure (HTTP 409 while a remote job runs on Chat 2's session key)
+        # must preserve Chat 2 untouched on failure, then succeed once the job finishes.
+        index = Index(
+            Path(self._state_dir.name),
+            (f"telegram:{self.api.bot_id}", self.adapter.instance_id),
+            "11",
+        )
+        chat2_key = index.active("backend")["key"]
+        target = next(t for t in self.adapter.list_targets() if t.cli == "claude")
+        busy_job = self.adapter.submit(target, "job", chat2_key, "Count from 1 to 300 in prose.", {}, CancelSignal())
+        self.assertIsInstance(busy_job, Accepted)
+        try:
+            idx = self.bot_srv.count()
+            self._send("/delete")
+            _, del_fail_picker = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage"
+                and "Delete the saved conversation “Chat 2”?" in item[1].get("text", ""),
+                since=idx,
+                timeout=15.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(del_fail_picker, "Delete conversation")
+            self.bot_srv.wait_for(
+                lambda item: item[0] == "editMessageText" and "Could not delete conversation." in item[1].get("text", ""),
+                since=idx,
+                timeout=15.0,
+            )
+            self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "HTTP 409" in item[1].get("text", ""),
+                since=idx,
+                timeout=15.0,
+            )
+            idx = self.bot_srv.count()
+            self._send("/status")
+            self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "Session · Chat 2" in item[1].get("text", ""),
+                since=idx,
+                timeout=15.0,
+            )
+        finally:
+            self.adapter.cancel(busy_job.handle)
+            list(self.adapter.events(busy_job.handle))
+            self.adapter.close(busy_job.handle)
+
+        # Confirmed delete now succeeds -> No active chat; /delete and /usage guard against No active chat.
+        idx = self.bot_srv.count()
+        self._send("/delete")
+        _, del_ok_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage"
+            and "Delete the saved conversation “Chat 2”?" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(del_ok_picker, "Delete conversation")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "editMessageText" and "Deleted “Chat 2”." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · No active chat" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        for empty_cmd in ("/delete", "/usage"):
+            idx = self.bot_srv.count()
+            self._send(empty_cmd)
+            self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "No active chat." in item[1].get("text", ""),
+                since=idx,
+                timeout=15.0,
+            )
+
+        # Resume Research from /sessions (Chat 2 is gone), and verify stale /delete menu cannot delete another session.
+        idx = self.bot_srv.count()
+        self._send("/sessions")
+        _, sess_after_del = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Resume a conversation." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        self.assertNotIn("Chat 2", json.dumps(sess_after_del))
+        idx = self.bot_srv.count()
+        self._tap(sess_after_del, "Research")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Research" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        # Open /delete on Research, then switch away via /new -> Chat 3 (monotonic numbering);
+        # tapping the old Delete conversation button must expire cleanly without touching Chat 3.
+        idx = self.bot_srv.count()
+        self._send("/delete")
+        _, stale_del_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage"
+            and "Delete the saved conversation “Research”?" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("/new")
+        _, chat3_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Start a fresh conversation?" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(chat3_picker, "Start fresh")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Chat 3" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(stale_del_picker, "Delete conversation")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "answerCallbackQuery" and "Expired" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("/status")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Session · Chat 3" in item[1].get("text", ""),
             since=idx,
             timeout=15.0,
         )
@@ -374,7 +588,7 @@ class TelegramSurfaceAgentLiveTests(unittest.TestCase):
             timeout=15.0,
         )
         self.assertIn("No saved conversations.", c22_sess["text"])
-        self.assertNotIn("Chat 1", json.dumps(c22_sess))
+        self.assertNotIn("Research", json.dumps(c22_sess))
 
         # 5. Real Stop cancellation + busy rejection (no 👀 on busy prompt).
         idx = self.bot_srv.count()

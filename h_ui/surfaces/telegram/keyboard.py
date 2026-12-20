@@ -58,6 +58,8 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "recall": "Toggle prior context on or off",
     "usage": "Show last run and session usage",
     "sessions": "Resume or start a conversation",
+    "rename": "Rename the current conversation",
+    "delete": "Delete the current conversation",
     "new": "Start a fresh conversation",
     "activity": "Toggle live tool activity for this chat",
     "cancel": "Stop the active run",
@@ -148,6 +150,8 @@ def _control_flags(snapshot: Any) -> dict[str, bool]:
         "show_memory": "memory" in target_actions,
         "show_usage": "usage" in target_actions or "usage" in office_actions,
         "show_sessions": "list_sessions" in target_actions or "sessions" in target_actions,
+        "show_rename": "rename_session" in target_actions,
+        "show_delete": "delete_session" in target_actions,
         "show_new": "new_session" in target_actions or "new" in target_actions,
         "show_overview": "overview" in office_actions,
         "show_agents": "agents_read" in office_actions or "select_target" in office_actions,
@@ -270,6 +274,10 @@ def build_commands(snapshot: Any) -> list[dict[str, str]]:
         names.append("usage")
     if flags["show_sessions"]:
         names.append("sessions")
+    if flags["show_rename"]:
+        names.append("rename")
+    if flags["show_delete"]:
+        names.append("delete")
     if flags["show_new"]:
         names.append("new")
     names.extend(["activity", "cancel", "help"])
@@ -306,7 +314,7 @@ def build_picker(
     actions: list[dict[str, Any]] = []
     rows: list[list[dict[str, str]]] = []
 
-    def button(label: str, **action: Any) -> dict[str, str]:
+    def button(label: str, /, **action: Any) -> dict[str, str]:
         data = f"{menu_id}:{len(actions)}"
         actions.append(action)
         return {"text": label[:64], "callback_data": data}
@@ -487,17 +495,56 @@ def format_help(snapshot: Any) -> str:
     """Format concise capability-accurate help text."""
     backend = snapshot.backend
     kind = getattr(backend, "kind", "agent")
+    flags = _control_flags(snapshot)
     if kind == "mesh":
-        return (
-            "Connected to h-mesh office. Send a message to talk to the active agent.\n"
-            "Use /overview to see enrolled agents, /agents to switch active agent, "
-            "/new to start a fresh thread, /activity to toggle live tool progress, "
-            "/settings for current settings, and Stop or /cancel during a run. "
-            "Use /menu to restore the keyboard."
-        )
-    return (
-        "Connected to h-agent. Send a message to get started.\n"
-        "Use /model, /effort and /memory to adjust supported settings, /usage for token counts, "
-        "/sessions to switch conversations, /new for a fresh chat, /activity to toggle live tool progress, "
-        "/settings for permissions, and Stop or /cancel during a run. Use /menu to restore the keyboard."
+        parts = [
+            "Connected to h-mesh office. Send a message to talk to the active agent.",
+        ]
+        cmds: list[str] = []
+        if flags["show_overview"]:
+            cmds.append("/overview to see enrolled agents")
+        if flags["show_agents"] or getattr(snapshot, "targets", ()):
+            cmds.append("/agents to switch active agent")
+        if flags["show_new"]:
+            cmds.append("/new to start a fresh thread")
+        if flags["show_usage"]:
+            cmds.append("/usage for office usage")
+        cmds.extend([
+            "/activity to toggle live tool progress",
+            "/status and /settings for current settings",
+            "Stop or /cancel during a run",
+        ])
+        parts.append("Use " + ", ".join(cmds) + ". Use /menu to restore the keyboard.")
+        return "\n".join(parts)
+
+    session_parts: list[str] = []
+    if flags["show_sessions"]:
+        session_parts.append("/sessions to switch conversations")
+    if flags["show_rename"]:
+        session_parts.append("/rename Name to label the current chat")
+    if flags["show_delete"]:
+        session_parts.append("/delete to remove the current chat")
+    if flags["show_new"]:
+        session_parts.append("/new for a fresh chat")
+    tuning_parts: list[str] = []
+    if flags["show_model"]:
+        tuning_parts.append("/model")
+    if flags["show_effort"]:
+        tuning_parts.append("/effort")
+    if flags["show_memory"]:
+        tuning_parts.append("/memory")
+    lines = ["Connected to h-agent. Send a message to get started."]
+    if tuning_parts:
+        tuning_line = "Use " + ", ".join(tuning_parts) + " to adjust supported settings"
+        if flags["show_usage"]:
+            tuning_line += " and /usage for token counts"
+        lines.append(tuning_line + ".")
+    elif flags["show_usage"]:
+        lines.append("Use /usage for token counts.")
+    if session_parts:
+        lines.append("Use " + ", ".join(session_parts) + ".")
+    lines.append(
+        "Use /activity to toggle live tool progress, /status and /settings for permissions, "
+        "and Stop or /cancel during a run. Use /menu to restore the keyboard."
     )
+    return "\n".join(lines)

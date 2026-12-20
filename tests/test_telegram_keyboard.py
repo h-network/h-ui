@@ -10,6 +10,7 @@ from h_ui.surfaces.telegram.keyboard import (
     build_keyboard,
     build_picker,
     compact_target_callback,
+    format_help,
     format_overview,
     format_status,
     format_usage,
@@ -19,14 +20,45 @@ from h_ui.surfaces.telegram.keyboard import (
 from h_ui.surfaces.telegram.surface import REPLY_UNAVAILABLE_TEXT, UNCERTAIN_TEXT, TelegramSurface
 
 
-def _agent_snapshot(*, activity: bool = True, multi_cli: bool = True, fixed_model: str | None = None):
+def _agent_snapshot(
+    *,
+    activity: bool = True,
+    multi_cli: bool = True,
+    fixed_model: str | None = None,
+    active_session: Any = "default",
+):
     if fixed_model:
         model_caps = SimpleNamespace(mode="fixed", fixed=fixed_model, choices=())
-        actions = {"submit", "cancel", "list_sessions", "new_session", "activity", "effort", "memory", "usage"}
+        actions = {
+            "submit",
+            "cancel",
+            "list_sessions",
+            "select_session",
+            "rename_session",
+            "delete_session",
+            "new_session",
+            "activity",
+            "effort",
+            "memory",
+            "usage",
+        }
         eff_model = fixed_model
     else:
         model_caps = SimpleNamespace(mode="allowed", fixed=None, choices=("claude-sonnet", "claude-opus"))
-        actions = {"submit", "cancel", "list_sessions", "new_session", "activity", "model", "effort", "memory", "usage"}
+        actions = {
+            "submit",
+            "cancel",
+            "list_sessions",
+            "select_session",
+            "rename_session",
+            "delete_session",
+            "new_session",
+            "activity",
+            "model",
+            "effort",
+            "memory",
+            "usage",
+        }
         eff_model = "Default"
     caps = SimpleNamespace(
         tuning=SimpleNamespace(model=model_caps, efforts=("", "low", "high")),
@@ -64,7 +96,9 @@ def _agent_snapshot(*, activity: bool = True, multi_cli: bool = True, fixed_mode
         ),
         targets=targets,
         selected_target_id="claude",
-        active_session=SimpleNamespace(id="s1", label="Chat 1", active=True),
+        active_session=(
+            SimpleNamespace(id="s1", label="Chat 1", active=True) if active_session == "default" else active_session
+        ),
         tuning=SimpleNamespace(
             model=None,
             effort="high",
@@ -171,8 +205,25 @@ class TelegramKeyboardTests(unittest.TestCase):
         self.assertIn("⚙️ Settings", labels)
         self.assertNotIn("📋 Overview", labels)
         cmd_names = [c["command"] for c in build_commands(agent_snap)]
-        for expected in ("model", "effort", "memory", "recall", "usage", "settings", "sessions", "new"):
+        for expected in ("model", "effort", "memory", "recall", "usage", "settings", "sessions", "rename", "delete", "new"):
             self.assertIn(expected, cmd_names)
+
+        help_text = format_help(agent_snap)
+        self.assertIn("/rename Name", help_text)
+        self.assertIn("/delete", help_text)
+        self.assertIn("/sessions", help_text)
+        self.assertIn("/new", help_text)
+
+        empty_snap = _agent_snapshot(active_session=None)
+        self.assertIn("Session · No active chat", format_status(empty_snap))
+
+        mesh_help = format_help(_mesh_snapshot(selected_id="dev-1"))
+        self.assertIn("/overview", mesh_help)
+        self.assertNotIn("/rename", mesh_help)
+        self.assertNotIn("/delete", mesh_help)
+        mesh_cmds = [c["command"] for c in build_commands(_mesh_snapshot(selected_id="dev-1"))]
+        self.assertNotIn("rename", mesh_cmds)
+        self.assertNotIn("delete", mesh_cmds)
         self.assertNotIn("overview", cmd_names)
 
         # Fixed local-inference model is shown read-only even though "model" is not in effective_actions.
