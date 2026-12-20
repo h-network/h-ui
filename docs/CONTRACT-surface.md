@@ -176,7 +176,7 @@ Office actions are gated by `effective_office_actions` (`OfficeAdapter` support 
 | `ControlTarget` | `(chat_id, target_id, action, dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `agents_admin`, a confirmation key and `confirmed=True`. Only `pause` and `resume` via `POST /agents/host/envelopes`. |
 | `ListProviders` | `(chat_id)` | Post-PoC | `GET /providers` (provider names/models only, never tokens). |
 | `HireTarget` | `(chat_id, name, port_type, cli, profile?, provider?, model?, effort?)` | Post-PoC | `POST /agents` (`202` admitted — never labelled "created"). |
-| `Broadcast` | `(chat_id, text)` | Post-PoC | `POST /agents/all/envelopes` (`202`). |
+| `Broadcast` | `(chat_id, text, dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `broadcast`, a stable confirmation key and `confirmed=True`. Queues one office-wide Message through `POST /agents/all/envelopes`. |
 | `GetAlerts` | `(chat_id, limit)` | Office reads | Tail slice of `GET /alerts` (`blocked`, `stalled`, `credential`). |
 
 *(PoC office scope summary: target roster / `GetOverview`, agent select via `ListTargets`/`SelectTarget`, streaming turn via `SubmitPrompt`, `CancelTurn` / Stop, and `NewSession` / `/new`. The office read extension adds one-off routing, boards, alerts and usage.)*

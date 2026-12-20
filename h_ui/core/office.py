@@ -3,7 +3,7 @@
 from dataclasses import replace
 import re
 
-from .models import AddTicket, ControlTarget, OfficeAlert, UiError
+from .models import AddTicket, Broadcast, ControlTarget, OfficeAlert, UiError
 from .state import Index
 
 
@@ -21,6 +21,10 @@ def confirmed_action(intent):
         return "add_ticket", "board_write"
     if isinstance(intent, ControlTarget) and intent.action in ("pause", "resume"):
         return intent.action, "agents_admin"
+    if isinstance(intent, Broadcast):
+        if not isinstance(intent.text, str) or not intent.text.strip() or "\0" in intent.text:
+            raise UiError("A broadcast needs a text message.")
+        return "broadcast", "broadcast"
     raise UiError("Unsupported office action.")
 
 

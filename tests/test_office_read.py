@@ -42,7 +42,7 @@ class OfficeReadLive(Live):
     def setUp(self):
         self.mesh = MeshV2(office_bundle("H_UI_TEST_MESH_DIR"))
         snapshot = self.start(self.mesh)
-        self.assertTrue({"overview", "board_read", "alerts"} <= snapshot.backend.effective_office_actions)
+        self.assertTrue({"overview", "board_read", "alerts", "broadcast"} <= snapshot.backend.effective_office_actions)
         root = Path(os.environ["H_UI_TEST_MESH_DIR"])
         names = dict(line.split("=", 1) for line in (root / "poc.env").read_text().splitlines()
                      if line.startswith(("H_MESH_HEADLESS_AGENT=", "H_MESH_TMUX_AGENT=")))

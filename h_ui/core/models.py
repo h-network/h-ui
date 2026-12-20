@@ -209,9 +209,17 @@ class ControlTarget:
 
 
 @dataclass(frozen=True)
+class Broadcast:
+    chat_id: str
+    text: str
+    dedup_key: str | None = None
+    confirmed: bool = field(default=False, kw_only=True)
+
+
+@dataclass(frozen=True)
 class OfficeWriteResult:
     action: str
-    target_id: str
+    target_id: str | None
     target_label: str
     status: str = "queued"
 
@@ -486,6 +494,6 @@ class TurnCheckResult(TurnEvent):
 
 Intent = (GetChatSnapshot | ListTargets | GetOverview | GetAlerts | GetBoard | ListSessions | SelectTarget |
           SelectSession | NewSession | RenameSession | DeleteSession | SetPreference | SubmitPrompt | CancelTurn |
-          SetModel | SetEffort | SetMemory | GetUsage | AddTicket | ControlTarget | CheckTurnStatus | Shutdown)
+          SetModel | SetEffort | SetMemory | GetUsage | AddTicket | ControlTarget | Broadcast | CheckTurnStatus | Shutdown)
 UiEvent = (ChatStateChanged | SessionWarning | OfficeAlert | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
            TurnStopping | TurnProgress | TurnTextDelta | TurnTextReplace | TurnTerminal)

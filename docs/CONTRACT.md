@@ -286,7 +286,8 @@ authorized recipients. With no destination, leave them unassigned.
 5. PoC scope for office: roster/overview, agent select, streaming turn, Stop,
    new thread, one-off routing, boards, alerts and granted office usage.
    Ticket creation, pause and resume require a grant and confirmation.
-   Hire, retire and broadcast remain deferred.
+   Office-wide broadcast requires a separate grant and confirmation.
+   Hire and retire remain deferred.
 
 ## 10. Surface <-> core
 

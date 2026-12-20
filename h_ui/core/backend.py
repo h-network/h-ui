@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import threading
 from typing import Callable, Iterator, Protocol
 
-from .models import AddTicket, BackendSummary, BoardEntry, ControlTarget, OfficeUsage, TargetSummary, UiError
+from .models import AddTicket, BackendSummary, BoardEntry, Broadcast, ControlTarget, OfficeUsage, TargetSummary, UiError
 
 
 class CancelSignal:
@@ -94,6 +94,7 @@ class Alert:
 
 
 class OfficeAdapter(BackendAdapter, Protocol):
+    def broadcast(self, targets: tuple[TargetSummary, ...], intent: Broadcast) -> str: ...
     def write(self, target: TargetSummary, intent: AddTicket | ControlTarget) -> str: ...
     def board(self, targets, *, single=False) -> tuple[BoardEntry, ...]: ...
     def alerts(self, limit) -> tuple[tuple[Alert, ...], str]: ...

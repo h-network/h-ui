@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 import hashlib
+import json
 import re
 import secrets
 import threading
@@ -175,6 +176,22 @@ class MeshV2:
             raise UiError("Office usage unavailable.")
         return _office_usage(self.http.json("GET", "/usage"))
 
+    def broadcast(self, targets, intent):
+        action, grant = confirmed_action(intent)
+        if action != "broadcast" or grant not in self.summary.office_grants:
+            raise UiError("Broadcast unavailable.")
+        office = discover_office(self.http)
+        if grant not in office.summary.office_grants:
+            raise UiError("Broadcast no longer granted.")
+        live = discover_targets(self.http, self.instance_id, office)
+        if not live or {t.id for t in live} != {t.id for t in targets}:
+            raise UiError("Office roster changed. Confirm the broadcast again.")
+        body = {"kind": "Message", "payload": {"text": intent.text}}
+        limit = office.limits.envelope_bytes
+        if not limit or len(json.dumps(body).encode()) > limit:
+            raise UiError("Broadcast exceeds the office envelope limit.")
+        return self._post_write("/agents/all/envelopes", body)
+
     def write(self, target, intent):
         """Revalidate the frozen destination and grant. Return a private delivery reference."""
         action, grant = confirmed_action(intent)
@@ -195,13 +212,16 @@ class MeshV2:
             path = "/agents/host/envelopes"
             kind = {"pause": "PauseAgent", "resume": "ResumeAgent"}[action]
             body = {"kind": kind, "payload": {"agent": target.label}}
+        return self._post_write(path, body, ticket_agent=target.label if action == "add_ticket" else None)
+
+    def _post_write(self, path, body, *, ticket_agent=None):
         try:
             reply = self.http.json("POST", path, body, expected_status=202)
             sid = reply.get("stream_id")
             if (isinstance(sid, str) and _ID.fullmatch(sid)
-                    and (action != "add_ticket" or (
+                    and (ticket_agent is None or (
                         reply.get("status") == "queued" and reply.get("id") == body["id"]
-                        and reply.get("agent") == target.label and reply.get("title") == title))):
+                        and reply.get("agent") == ticket_agent and reply.get("title") == body["title"]))):
                 return sid
         except HTTPError as exc:
             if 400 <= exc.status < 500:

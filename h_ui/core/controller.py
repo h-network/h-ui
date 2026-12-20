@@ -139,7 +139,8 @@ class Controller:
             state = "stopping" if turn.signal.stopped.is_set() else "running" if turn.handle else "submitting"
             active = m.ActiveTurn(turn.turn_id, turn.target.id, state, turn.cancellable)
         summary = self._adapter.summary
-        office = (summary.office_grants & {"overview", "usage", "board_read", "alerts", "board_write", "agents_admin"}
+        office = (summary.office_grants & {"overview", "usage", "board_read", "alerts",
+                                           "board_write", "agents_admin", "broadcast"}
                   if summary.auth_ok else frozenset())
         return m.ChatSnapshot(owner, replace(summary, effective_office_actions=office),
                               self._targets, target.id if target else None,
@@ -159,7 +160,7 @@ class Controller:
                 if not self._index(owner).claim(intent.dedup_key):
                     return None
                 selection = self._selections[owner] = object()
-        if isinstance(intent, (m.AddTicket, m.ControlTarget)):
+        if isinstance(intent, (m.AddTicket, m.ControlTarget, m.Broadcast)):
             return self._office_write(intent)
         if isinstance(intent, m.CheckTurnStatus):
             return self._check(owner, intent.turn_id)
@@ -271,12 +272,20 @@ class Controller:
             if (self._closed or summary.kind != "mesh" or not summary.auth_ok
                     or grant not in summary.office_grants):
                 raise m.UiError("Office action unavailable.")
-            target = self._target(intent.target_id)
-            self._require(target, "select_target")
+            targets = self._targets
+            if isinstance(intent, m.Broadcast):
+                if not targets:
+                    raise m.UiError("Office roster unavailable.")
+            else:
+                target = self._target(intent.target_id)
+                self._require(target, "select_target")
             # Consume the confirmation before network I/O, including ambiguous
             # outcomes. A second tap must never issue a second POST.
             if not self._index(intent.chat_id).claim(intent.dedup_key):
                 return None
+        if isinstance(intent, m.Broadcast):
+            self._adapter.broadcast(targets, intent)
+            return m.OfficeWriteResult(action, None, "All")
         self._adapter.write(target, intent)
         return m.OfficeWriteResult(action, target.id, target.label)
 

@@ -7,13 +7,22 @@ import time
 import unittest
 
 from h_ui.adapters.mesh_v2 import MeshV2
-from h_ui.core import AddTicket, ControlTarget, UiError
+from h_ui.core import AddTicket, Broadcast, ControlTarget, UiError
 from h_ui.core.office import confirmed_action
 from tests.test_live import Live
 from tests.test_mesh_discovery import office_bundle
 
 
 class ConfirmationTests(unittest.TestCase):
+    def test_broadcast_is_distinct_from_target_control(self):
+        message = Broadcast("owner", "hello", "one-use", confirmed=True)
+        self.assertEqual(confirmed_action(message), ("broadcast", "broadcast"))
+        for invalid in (replace(message, confirmed=False), replace(message, dedup_key=None),
+                        replace(message, text="   "), replace(message, text="a\0b"),
+                        ControlTarget("owner", "all", "broadcast", "key", confirmed=True)):
+            with self.assertRaises(UiError):
+                confirmed_action(invalid)
+
     def test_only_supported_and_explicitly_confirmed_actions(self):
         ticket = AddTicket("owner", "target", "Task", dedup_key="menu", confirmed=True)
         pause = ControlTarget("owner", "target", "pause", "menu", confirmed=True)
@@ -26,6 +35,29 @@ class ConfirmationTests(unittest.TestCase):
                         replace(pause, confirmed=1), replace(pause, dedup_key=" ")):
             with self.assertRaises(UiError):
                 confirmed_action(invalid)
+
+
+@unittest.skipUnless(os.getenv("H_UI_TEST_BROADCAST_AFTER"), "requires a retained PoC broadcast")
+class BroadcastReceiptLive(unittest.TestCase):
+    def test_single_live_broadcast_fanout_read_only(self):
+        # A previous authorized single send is the evidence. Never reproduce
+        # the office-wide side effect when this suite is run again.
+        config = office_bundle("H_UI_TEST_MESH_DIR")
+        self.assertEqual(config.url, "https://172.16.1.34:8080")
+        mesh = MeshV2(config)
+        self.assertEqual(mesh.http.json("GET", "/capabilities")["instance_id"], "hui/poc")
+        cursor = os.environ["H_UI_TEST_BROADCAST_AFTER"]
+        copies = []
+        while True:
+            page, after = mesh._page("/messages", cursor)
+            copies.extend(r for r in page if r.get("source") == "api"
+                          and r.get("text") == "h-ui broadcast test, no action needed")
+            if after == cursor:
+                break
+            cursor = after
+        self.assertEqual(len({r["stream_id"] for r in copies}), 1)
+        self.assertCountEqual([r["destination"] for r in copies],
+                              ["hl-claude", "tm-claude", "wt-headless", "wt-tmux", "host"])
 
 
 @unittest.skipUnless(os.getenv("H_UI_TEST_MESH_WRITES") == "wt-tmux", "requires explicit disposable office opt-in")
