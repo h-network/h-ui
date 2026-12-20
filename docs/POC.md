@@ -203,6 +203,33 @@ from that cursor. Shutdown interrupts the held connection. Delivery to
 the surface queue does not guarantee delivery by the messaging service.
 The live replay test requires a retained watchdog event.
 
+## Confirmed office writes
+
+Use `board_write` for `AddTicket` and `agents_admin` for
+`ControlTarget` with `pause` or `resume`. Require a fresh, explicit
+confirmation for each action, including an undo. Bind the exact payload,
+local target ID, owner and original message to a single-use menu. Expire
+stale menus and clear the controls immediately after a tap. Pass
+`confirmed=True` and one stable, nonempty `dedup_key` for that confirmation.
+Never generate a different key for another tap on the same confirmation.
+
+The controller consumes the key in private state before network I/O.
+Duplicates return `None`. The adapter rechecks the grant and roster.
+A successful dispatch returns `OfficeWriteResult` with status `queued`.
+An ambiguous response requires checking the office before trying again.
+The adapter never retries a write. Ticket creation accepts priorities
+`low`, `normal` and `high`, defaulting to `normal`. The REST API requires
+a description, so a skipped description uses the title. Show that fallback
+in the confirmation. Hire, retire and broadcast remain disabled.
+
+The live write test is separately opt-in. Set `H_UI_TEST_MESH_WRITES=wt-tmux`
+only for an approved, initially unpaused disposable `wt-tmux` in the
+dedicated PoC office. Keep exclusive use of that target during the test.
+It verifies host delivery of pause and resume, resumes in a cleanup block,
+checks one ticket reaches the board after resume, and deletes only its
+own uniquely titled test ticket. The office API does not expose a paused
+flag. Request a separate state check if delivery cannot be confirmed.
+
 ## Telegram surface
 
 Run one poller per bot against the private `0600` config file
@@ -218,15 +245,17 @@ receipt after `TurnAccepted`, rolling 12-step HTML Activity + separate
 plain-text answer, non-blocking inline `⏹ Stop`), and capability-driven
 keyboards/pickers to `Controller` (`AgentV1` or `MeshV2`). Persistent
 controls and slash commands (`Model`, `Effort`, `Memory` / `/recall`,
-`Usage`, `Settings`, `Sessions`, `New chat`, `Overview`, `/board [all]`,
-`Alerts`) are shown strictly from `effective_actions` and
-`effective_office_actions`; a fixed local-inference model
-(`tuning.model.mode == "fixed"`) is displayed read-only with no picker,
-and unsupported controls are hidden. In office mode, leading
-`@agent <message>` prompts route one turn without changing the sticky
-target (bypassing the missing-selection picker), and configured
-`TELEGRAM_ALERT_CHAT_IDS` are forwarded as `alert_recipients` so live
-`OfficeAlert` events render per recipient. End-to-end surface checks in
-`tests/test_telegram_surface_live.py` reuse `H_UI_TEST_AGENT_URL` /
-`H_UI_TEST_AGENT_BEARER_FILE` and `H_UI_TEST_MESH_DIR` with a real
-loopback Bot API server.
+`Usage`, `Settings`, `Sessions`, `/rename`, `/delete`, `New chat`,
+`Overview`, `/board [all]`, `Alerts`, `/status`, `/help`) are shown
+strictly from `effective_actions` and `effective_office_actions`; a fixed
+local-inference model (`tuning.model.mode == "fixed"`) is displayed
+read-only with no picker, standalone `/new` and `/delete` require explicit
+inline confirmation (failed deletes preserve the active session; confirmed
+deletes clear it to `No active chat`), and unsupported controls are hidden.
+In office mode, leading `@agent <message>` prompts route one turn without
+changing the sticky target (bypassing the missing-selection picker), and
+configured `TELEGRAM_ALERT_CHAT_IDS` are forwarded as `alert_recipients`
+so live `OfficeAlert` events render per recipient. End-to-end surface
+checks in `tests/test_telegram_surface_live.py` reuse
+`H_UI_TEST_AGENT_URL` / `H_UI_TEST_AGENT_BEARER_FILE` and
+`H_UI_TEST_MESH_DIR` with a real loopback Bot API server.

@@ -12,7 +12,7 @@ from .backend import Accepted, BackendAdapter, CancelSignal, Progress, Rejected,
 from .state import Index
 from .tuning import select_target, selected_tuning, set_option, tuning_actions, turn_options
 from .usage import UsageBook
-from .office import alert_event, route, watch_alerts
+from .office import alert_event, confirmed_action, route, watch_alerts
 
 
 def effective_target(target, backend):
@@ -139,7 +139,7 @@ class Controller:
             state = "stopping" if turn.signal.stopped.is_set() else "running" if turn.handle else "submitting"
             active = m.ActiveTurn(turn.turn_id, turn.target.id, state, turn.cancellable)
         summary = self._adapter.summary
-        office = (summary.office_grants & {"overview", "usage", "board_read", "alerts"}
+        office = (summary.office_grants & {"overview", "usage", "board_read", "alerts", "board_write", "agents_admin"}
                   if summary.auth_ok else frozenset())
         return m.ChatSnapshot(owner, replace(summary, effective_office_actions=office),
                               self._targets, target.id if target else None,
@@ -159,6 +159,8 @@ class Controller:
                 if not self._index(owner).claim(intent.dedup_key):
                     return None
                 selection = self._selections[owner] = object()
+        if isinstance(intent, (m.AddTicket, m.ControlTarget)):
+            return self._office_write(intent)
         if isinstance(intent, m.CheckTurnStatus):
             return self._check(owner, intent.turn_id)
         if isinstance(intent, m.GetUsage) and self._adapter.summary.kind == "mesh":
@@ -261,6 +263,22 @@ class Controller:
             snapshot = self._snapshot(owner, index)
             self._emit(m.ChatStateChanged(owner, snapshot))
             return snapshot
+
+    def _office_write(self, intent):
+        action, grant = confirmed_action(intent)
+        with self._lock:
+            summary = self._adapter.summary
+            if (self._closed or summary.kind != "mesh" or not summary.auth_ok
+                    or grant not in summary.office_grants):
+                raise m.UiError("Office action unavailable.")
+            target = self._target(intent.target_id)
+            self._require(target, "select_target")
+            # Consume the confirmation before network I/O, including ambiguous
+            # outcomes. A second tap must never issue a second POST.
+            if not self._index(intent.chat_id).claim(intent.dedup_key):
+                return None
+        self._adapter.write(target, intent)
+        return m.OfficeWriteResult(action, target.id, target.label)
 
     def _delete_session(self, intent):
         owner = intent.chat_id

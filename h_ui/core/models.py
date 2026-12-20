@@ -189,6 +189,34 @@ class GetBoard:
 
 
 @dataclass(frozen=True)
+class AddTicket:
+    chat_id: str
+    target_id: str
+    title: str
+    description: str | None = None
+    priority: str = "normal"
+    dedup_key: str | None = None
+    confirmed: bool = field(default=False, kw_only=True)
+
+
+@dataclass(frozen=True)
+class ControlTarget:
+    chat_id: str
+    target_id: str
+    action: str
+    dedup_key: str | None = None
+    confirmed: bool = field(default=False, kw_only=True)
+
+
+@dataclass(frozen=True)
+class OfficeWriteResult:
+    action: str
+    target_id: str
+    target_label: str
+    status: str = "queued"
+
+
+@dataclass(frozen=True)
 class BoardEntry:
     target: TargetSummary
     doing: tuple[str, ...]
@@ -458,6 +486,6 @@ class TurnCheckResult(TurnEvent):
 
 Intent = (GetChatSnapshot | ListTargets | GetOverview | GetAlerts | GetBoard | ListSessions | SelectTarget |
           SelectSession | NewSession | RenameSession | DeleteSession | SetPreference | SubmitPrompt | CancelTurn |
-          SetModel | SetEffort | SetMemory | GetUsage | CheckTurnStatus | Shutdown)
+          SetModel | SetEffort | SetMemory | GetUsage | AddTicket | ControlTarget | CheckTurnStatus | Shutdown)
 UiEvent = (ChatStateChanged | SessionWarning | OfficeAlert | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
            TurnStopping | TurnProgress | TurnTextDelta | TurnTextReplace | TurnTerminal)
