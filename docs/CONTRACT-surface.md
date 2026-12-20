@@ -101,6 +101,7 @@ ChatSnapshot {
   chat_id:            str                     # surface chat scope
   backend:            BackendSummary
   targets:            [TargetSummary]         # standalone CLIs or office colleague agents
+  retirable_target_ids: Set[str]             # eligible colleagues excluding the current target
   selected_target_id: str?
   default_target_id:  str?                    # baseline target for implicit-routing detection
   active_session:     SessionSummary?         # None = "No active chat" (after delete on h-agent)
@@ -174,8 +175,9 @@ Office actions are gated by `effective_office_actions` (`OfficeAdapter` support 
 | `GetBoard` | `(chat_id, scope: target \| all, target_id?)` | Office reads | Returns a tuple of `BoardEntry` from `GET /agents/{a}/board` or `GET /board`. |
 | `AddTicket` | `(chat_id, target_id, title, description?, priority="normal", dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `board_write`, a confirmation key and `confirmed=True`. Queues via `POST /agents/{a}/board`. |
 | `ControlTarget` | `(chat_id, target_id, action, dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `agents_admin`, a confirmation key and `confirmed=True`. Only `pause` and `resume` via `POST /agents/host/envelopes`. |
-| `ListProviders` | `(chat_id)` | Post-PoC | `GET /providers` (provider names/models only, never tokens). |
-| `HireTarget` | `(chat_id, name, port_type, cli, profile?, provider?, model?, effort?)` | Post-PoC | `POST /agents` (`202` admitted — never labelled "created"). |
+| `ListProviders` | `(chat_id)` | Office reads | Requires both `agents_admin` and `providers`. Returns a tuple of `ProviderSummary(name, models, clis, port_types)`. |
+| `HireAgent` | `(chat_id, name, cli, port_type="headless", provider?, model?, dedup_key?, *, confirmed=False)` | Confirmed writes | Requires both grants, a listed provider and compatible model, a single-use key and explicit confirmation. `POST /agents` returns admission. |
+| `RetireAgent` | `(chat_id, target_id, confirm_name, dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `agents_admin`, an eligible local target, its exact typed name, a single-use key and separate confirmation. `DELETE /agents/{agent}` returns admission. |
 | `Broadcast` | `(chat_id, text, dedup_key?, *, confirmed=False)` | Confirmed writes | Requires `broadcast`, a stable confirmation key and `confirmed=True`. Queues one office-wide Message through `POST /agents/all/envelopes`. |
 | `GetAlerts` | `(chat_id, limit)` | Office reads | Tail slice of `GET /alerts` (`blocked`, `stalled`, `credential`). |
 

@@ -15,7 +15,7 @@ from ..core.usage import counters, numeric
 from ..core.office import confirmed_action
 from ._http import BeforeSend, HTTPError, Transport, reference, sse
 from ._mesh_discovery import discover_office, discover_targets
-from . import _mesh_reads
+from . import _mesh_membership, _mesh_reads
 
 
 _MAILBOX = "/agents/api/messages"
@@ -175,6 +175,21 @@ class MeshV2:
         if "usage" not in self.summary.office_grants:
             raise UiError("Office usage unavailable.")
         return _office_usage(self.http.json("GET", "/usage"))
+
+    def list_providers(self):
+        if not {"providers", "agents_admin"} <= self.summary.office_grants:
+            raise UiError("Office providers unavailable.")
+        return _mesh_membership.provider_choices(self.http.json("GET", "/providers"))
+
+    def hire(self, intent):
+        if not {"providers", "agents_admin"} <= self.summary.office_grants:
+            raise UiError("Office hire unavailable.")
+        _mesh_membership.hire(self.http, intent)
+
+    def retire(self, target, intent):
+        if "agents_admin" not in self.summary.office_grants:
+            raise UiError("Agent retirement unavailable.")
+        _mesh_membership.retire(self.http, self.instance_id, target, intent)
 
     def broadcast(self, targets, intent):
         action, grant = confirmed_action(intent)

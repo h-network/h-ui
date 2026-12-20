@@ -287,7 +287,8 @@ authorized recipients. With no destination, leave them unassigned.
    new thread, one-off routing, boards, alerts and granted office usage.
    Ticket creation, pause and resume require a grant and confirmation.
    Office-wide broadcast requires a separate grant and confirmation.
-   Hire and retire remain deferred.
+   Hire and retire require office administration rights and separate
+   confirmations. Hire also requires provider discovery.
 
 ## 10. Surface <-> core
 
