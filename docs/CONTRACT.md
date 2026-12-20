@@ -285,7 +285,8 @@ authorized recipients. With no destination, leave them unassigned.
 4. Attachments without chat context and voice (local Bryce): after the PoC.
 5. PoC scope for office: roster/overview, agent select, streaming turn, Stop,
    new thread, one-off routing, boards, alerts and granted office usage.
-   Office writes remain deferred.
+   Ticket creation, pause and resume require a grant and confirmation.
+   Hire, retire and broadcast remain deferred.
 
 ## 10. Surface <-> core
 

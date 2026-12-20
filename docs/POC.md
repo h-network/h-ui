@@ -203,6 +203,33 @@ from that cursor. Shutdown interrupts the held connection. Delivery to
 the surface queue does not guarantee delivery by the messaging service.
 The live replay test requires a retained watchdog event.
 
+## Confirmed office writes
+
+Use `board_write` for `AddTicket` and `agents_admin` for
+`ControlTarget` with `pause` or `resume`. Require a fresh, explicit
+confirmation for each action, including an undo. Bind the exact payload,
+local target ID, owner and original message to a single-use menu. Expire
+stale menus and clear the controls immediately after a tap. Pass
+`confirmed=True` and one stable, nonempty `dedup_key` for that confirmation.
+Never generate a different key for another tap on the same confirmation.
+
+The controller consumes the key in private state before network I/O.
+Duplicates return `None`. The adapter rechecks the grant and roster.
+A successful dispatch returns `OfficeWriteResult` with status `queued`.
+An ambiguous response requires checking the office before trying again.
+The adapter never retries a write. Ticket creation accepts priorities
+`low`, `normal` and `high`, defaulting to `normal`. The REST API requires
+a description, so a skipped description uses the title. Show that fallback
+in the confirmation. Hire, retire and broadcast remain disabled.
+
+The live write test is separately opt-in. Set `H_UI_TEST_MESH_WRITES=wt-tmux`
+only for an approved, initially unpaused disposable `wt-tmux` in the
+dedicated PoC office. Keep exclusive use of that target during the test.
+It verifies host delivery of pause and resume, resumes in a cleanup block,
+checks one ticket reaches the board after resume, and deletes only its
+own uniquely titled test ticket. The office API does not expose a paused
+flag. Request a separate state check if delivery cannot be confirmed.
+
 ## Telegram surface
 
 Run one poller per bot against the private `0600` config file
