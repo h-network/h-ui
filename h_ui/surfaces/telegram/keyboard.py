@@ -31,6 +31,7 @@ BUTTON_LABELS: dict[str, str] = {
     "overview": "📋 Overview",
     "addticket": "🎫 Add ticket",
     "lifecycle": "⏯ Lifecycle",
+    "hire": "➕ Hire",
     "alerts": "🔔 Alerts",
     "broadcast": "📢 Broadcast",
     "agents": "🎯 Agent",
@@ -56,7 +57,9 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "overview": "Show office agents and live presence",
     "board": "Show task board for active agent or all",
     "addticket": "Queue a task ticket for an office agent",
-    "lifecycle": "Pause or resume an office agent",
+    "lifecycle": "Pause, resume or retire an office agent",
+    "hire": "Hire a new office agent",
+    "retire": "Retire an office agent",
     "alerts": "Show recent office watchdog alerts",
     "broadcast": "Send a message to the whole office",
     "agents": "Choose an office agent",
@@ -144,6 +147,7 @@ def _is_model_fixed(target: Any | None) -> bool:
 
 def _control_flags(snapshot: Any) -> dict[str, bool]:
     backend = snapshot.backend
+    kind = getattr(backend, "kind", "agent")
     office_actions = set(getattr(backend, "effective_office_actions", ()) or ())
     target = _selected_target(snapshot)
     target_actions = set(getattr(target, "effective_actions", ()) or ()) if target is not None else set()
@@ -162,13 +166,15 @@ def _control_flags(snapshot: Any) -> dict[str, bool]:
         "show_rename": "rename_session" in target_actions,
         "show_delete": "delete_session" in target_actions,
         "show_new": "new_session" in target_actions or "new" in target_actions,
-        "show_overview": "overview" in office_actions,
-        "show_board": "board_read" in office_actions,
-        "show_addticket": "board_write" in office_actions,
-        "show_lifecycle": "agents_admin" in office_actions,
-        "show_alerts": "alerts" in office_actions,
-        "show_broadcast": "broadcast" in office_actions,
-        "show_agents": "agents_read" in office_actions or "select_target" in office_actions,
+        "show_overview": kind == "mesh" and "overview" in office_actions,
+        "show_board": kind == "mesh" and "board_read" in office_actions,
+        "show_addticket": kind == "mesh" and "board_write" in office_actions,
+        "show_lifecycle": kind == "mesh" and "agents_admin" in office_actions,
+        "show_hire": kind == "mesh" and {"agents_admin", "providers"} <= office_actions,
+        "show_retire": kind == "mesh" and "agents_admin" in office_actions,
+        "show_alerts": kind == "mesh" and "alerts" in office_actions,
+        "show_broadcast": kind == "mesh" and "broadcast" in office_actions,
+        "show_agents": kind == "mesh" and ("agents_read" in office_actions or "select_target" in office_actions),
     }
 
 
@@ -250,15 +256,21 @@ def build_keyboard(snapshot: Any) -> dict[str, Any]:
         if office_primary_row:
             rows.append(office_primary_row)
 
-        office_ops_row: list[dict[str, str]] = []
+        office_lifecycle_row: list[dict[str, str]] = []
         if flags["show_lifecycle"]:
-            office_ops_row.append(_labelled("lifecycle"))
+            office_lifecycle_row.append(_labelled("lifecycle"))
+        if flags["show_hire"]:
+            office_lifecycle_row.append(_labelled("hire"))
+        if office_lifecycle_row:
+            rows.append(office_lifecycle_row)
+
+        office_comms_row: list[dict[str, str]] = []
         if flags["show_alerts"]:
-            office_ops_row.append(_labelled("alerts"))
+            office_comms_row.append(_labelled("alerts"))
         if flags["show_broadcast"]:
-            office_ops_row.append(_labelled("broadcast"))
-        if office_ops_row:
-            rows.append(office_ops_row)
+            office_comms_row.append(_labelled("broadcast"))
+        if office_comms_row:
+            rows.append(office_comms_row)
 
         office_session_row: list[dict[str, str]] = []
         if flags["show_new"]:
@@ -295,6 +307,10 @@ def build_commands(snapshot: Any) -> list[dict[str, str]]:
             names.append("addticket")
         if flags["show_lifecycle"]:
             names.append("lifecycle")
+        if flags["show_hire"]:
+            names.append("hire")
+        if flags["show_retire"]:
+            names.append("retire")
         if flags["show_alerts"]:
             names.append("alerts")
         if flags["show_broadcast"]:
@@ -611,7 +627,11 @@ def format_help(snapshot: Any) -> str:
         if flags["show_addticket"]:
             cmds.append("/addticket to queue a ticket")
         if flags["show_lifecycle"]:
-            cmds.append("/lifecycle to pause or resume an agent")
+            cmds.append("/lifecycle to pause, resume or retire an agent")
+        if flags["show_hire"]:
+            cmds.append("/hire to hire a new agent")
+        if flags["show_retire"]:
+            cmds.append("/retire to retire an eligible agent")
         if flags["show_alerts"]:
             cmds.append("/alerts for watchdog alerts")
         if flags["show_broadcast"]:

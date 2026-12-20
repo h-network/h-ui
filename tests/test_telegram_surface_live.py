@@ -1132,6 +1132,151 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
             timeout=20.0,
         )
 
+    @unittest.skipUnless(
+        os.getenv("H_UI_TEST_HIRE_DIR"),
+        "requires explicit disposable hire opt-in",
+    )
+    def test_live_disposable_wt_hire_and_retire_restore_exact_roster(self) -> None:
+        from h_ui.adapters._http import HTTPError
+        from h_ui.core import ListTargets, RetireAgent
+
+        def _roster():
+            return {
+                r["agent"]: (r["port_type"], r.get("cli"), r.get("provider"), r.get("model"), r.get("paused"))
+                for r in self.mesh.http.json("GET", "/agents")["agent_details"]
+            }
+
+        def _wait(agent_name: str, present: bool) -> None:
+            deadline = time.monotonic() + 45.0
+            while time.monotonic() < deadline:
+                try:
+                    status = self.mesh.http.json("GET", "/agents/" + agent_name)
+                except HTTPError as exc:
+                    if exc.status != 404:
+                        raise
+                    if not present:
+                        return
+                else:
+                    if present and status.get("agent") == agent_name:
+                        return
+                time.sleep(0.25)
+            self.fail(f"Timed out waiting for {agent_name} present={present}.")
+
+        initial = _roster()
+        self.assertEqual(set(initial), {"api", "host", "wt-tmux", "wt-headless", "hl-claude", "tm-claude"})
+        hire_name = f"wt-hire-{secrets.randbelow(10**12)}"
+        self.assertNotIn(hire_name, initial)
+
+        # Select wt-headless so our newly hired throwaway agent is never the active selection when retiring.
+        idx = self.bot_srv.count()
+        self._send("/agents")
+        _, ag_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Choose an active office agent" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(ag_picker, "wt-headless")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Active agent · wt-headless" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+
+        # Hire throwaway wt-hire-<n> via Telegram wizard.
+        idx = self.bot_srv.count()
+        self._send("/hire")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Name for the new agent?" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._send(hire_name)
+        _, prov_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and f"Choose a provider for {hire_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(prov_picker, "local")
+        _, port_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and f"Choose a port type for {hire_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(port_picker, "headless")
+        _, cli_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and f"Choose a CLI for {hire_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(cli_picker, "claude")
+        _, model_picker = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and f"Choose a model for {hire_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        first_model = model_picker["reply_markup"]["inline_keyboard"][0][0]["text"]
+        idx = self.bot_srv.count()
+        self._tap(model_picker, first_model)
+        _, hire_confirm = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Confirm: hire new office agent?" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        idx = self.bot_srv.count()
+        self._tap(hire_confirm, "Confirm hire")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "editMessageText" and f"Hire admitted for {hire_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        _wait(hire_name, True)
+
+        retired = False
+        try:
+            idx = self.bot_srv.count()
+            self._send("/retire")
+            _, ret_picker = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and "Choose an agent to retire" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(ret_picker, hire_name)
+            self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and f"Type the exact agent name ({hire_name})" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._send(hire_name)
+            _, ret_confirm = self.bot_srv.wait_for(
+                lambda item: item[0] == "sendMessage" and f"Final confirmation: retire {hire_name}?" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            idx = self.bot_srv.count()
+            self._tap(ret_confirm, "Confirm retire")
+            self.bot_srv.wait_for(
+                lambda item: item[0] == "editMessageText" and f"Retirement admitted for {hire_name}" in item[1].get("text", ""),
+                since=idx,
+                timeout=20.0,
+            )
+            _wait(hire_name, False)
+            retired = True
+        finally:
+            if not retired and hire_name in _roster():
+                targets = self.controller.dispatch(ListTargets("11")) or ()
+                match = next((t for t in targets if t.label == hire_name), None)
+                if match is not None:
+                    self.controller.dispatch(RetireAgent("11", match.id, hire_name, secrets.token_hex(12), confirmed=True))
+                    _wait(hire_name, False)
+            self.assertEqual(_roster(), initial)
+
 
 if __name__ == "__main__":
     unittest.main()

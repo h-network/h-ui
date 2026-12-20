@@ -38,12 +38,15 @@ from h_ui.core import (
     GetChatSnapshot,
     GetOverview,
     GetUsage,
+    HireAgent,
+    ListProviders,
     ListSessions,
     ListTargets,
     NewSession,
     OfficeAlert,
     OfficeWriteResult,
     RenameSession,
+    RetireAgent,
     SelectSession,
     SelectTarget,
     SessionWarning,
@@ -65,6 +68,8 @@ from h_ui.core import (
     UiError,
     parse_mention,
 )
+
+from h_ui.core.office import colleague_name
 
 from .access import AccessGate, AuthorizedUpdate
 from .api import TelegramApi, TelegramError, chunks, poll
@@ -615,6 +620,14 @@ class TelegramSurface:
             self._open_lifecycle_target_picker(cid, page=0)
             return
 
+        if cmd == "hire":
+            self._start_hire_wizard(cid)
+            return
+
+        if cmd == "retire":
+            self._open_retire_target_picker(cid, page=0)
+            return
+
         if cmd == "broadcast":
             snap = self._fresh_snapshot(cid)
             if snap is None:
@@ -1007,15 +1020,208 @@ class TelegramSurface:
     def _open_lifecycle_action_picker(
         self, cid: int, target_id: str, target_label: str, port_type: str, presence: str
     ) -> None:
+        snap = self._fresh_snapshot(cid)
+        retirable = snap is not None and target_id in snap.retirable_target_ids
+        extra_rows: list[list[tuple[str, dict[str, Any]]]] = [
+            [
+                ("⏸ Pause", {"lifecycle_choose": "pause", "target_id": target_id, "target_label": target_label}),
+                ("▶️ Resume", {"lifecycle_choose": "resume", "target_id": target_id, "target_label": target_label}),
+            ]
+        ]
+        if retirable:
+            extra_rows.append(
+                [("🛑 Retire", {"retire_start": True, "target_id": target_id, "target_label": target_label})]
+            )
         menu = build_picker(
             "lifecycle_action",
             f"Choose a lifecycle action for {target_label} [{port_type}] ({presence}):",
             [],
             None,
+            extra_rows=extra_rows,
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _start_hire_wizard(self, cid: int) -> None:
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        if snap.backend.kind != "mesh" or not ({"agents_admin", "providers"} <= snap.backend.effective_office_actions):
+            self._send_text(cid, "Hiring agents is unavailable.", reply_markup=build_keyboard(snap))
+            return
+        providers = list(self._controller.dispatch(ListProviders(str(cid))) or ())
+        if not providers:
+            self._send_text(cid, "No office providers available.", reply_markup=build_keyboard(snap))
+            return
+        with self._lock:
+            self._menus.pop(cid, None)
+            self._wizards[cid] = {"flow": "hire", "step": "name", "providers": providers}
+        self._send_text(
+            cid,
+            "Name for the new agent? Use lowercase letters, digits, and hyphens (send /cancel to abort).",
+            reply_markup={"force_reply": True, "selective": True},
+        )
+
+    def _open_hire_provider_picker(self, cid: int, name: str, providers: list[Any], *, page: int = 0) -> None:
+        choices = [(p.name, p.name) for p in providers]
+        menu = build_picker("hire_provider", f"Choose a provider for {name}:", choices, None, page=page)
+        menu["hire"] = {"name": name, "providers": providers}
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_hire_port_picker(self, cid: int, name: str, provider: Any) -> None:
+        choices = [(pt, pt) for pt in provider.port_types]
+        menu = build_picker("hire_port", f"Choose a port type for {name} ({provider.name}):", choices, None)
+        menu["hire"] = {"name": name, "provider": provider}
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_hire_cli_picker(self, cid: int, name: str, provider: Any, port_type: str) -> None:
+        choices = [(cli_name, cli_name) for cli_name in provider.clis]
+        menu = build_picker("hire_cli", f"Choose a CLI for {name} ({port_type}, {provider.name}):", choices, None)
+        menu["hire"] = {"name": name, "provider": provider, "port_type": port_type}
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_hire_model_picker(
+        self, cid: int, name: str, provider: Any, port_type: str, cli_name: str, *, page: int = 0
+    ) -> None:
+        if not provider.models:
+            snap = self._fresh_snapshot(cid)
+            self._send_text(
+                cid,
+                "Selected provider has no discovered models for this port type.",
+                reply_markup=build_keyboard(snap) if snap else None,
+            )
+            return
+        choices = [(model, model) for model in provider.models]
+        menu = build_picker("hire_model", f"Choose a model for {name} ({cli_name}, {provider.name}):", choices, None, page=page)
+        menu["hire"] = {"name": name, "provider": provider, "port_type": port_type, "cli": cli_name}
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_hire_confirm(
+        self,
+        cid: int,
+        name: str,
+        cli_name: str,
+        port_type: str,
+        provider_name: str,
+        model: str | None,
+    ) -> None:
+        confirm_key = f"ow:hire:{nonce()}"
+        model_display = model if model is not None else "Provider default"
+        text = (
+            "Confirm: hire new office agent?\n"
+            f"Name: {name}\n"
+            f"CLI: {cli_name}\n"
+            f"Port: {port_type}\n"
+            f"Provider: {provider_name}\n"
+            f"Model: {model_display}"
+        )
+        menu = build_picker(
+            "office_confirm",
+            text,
+            [],
+            None,
             extra_rows=[
                 [
-                    ("⏸ Pause", {"lifecycle_choose": "pause", "target_id": target_id, "target_label": target_label}),
-                    ("▶️ Resume", {"lifecycle_choose": "resume", "target_id": target_id, "target_label": target_label}),
+                    (
+                        "➕ Confirm hire",
+                        {
+                            "office_write": "hire",
+                            "name": name,
+                            "cli": cli_name,
+                            "port_type": port_type,
+                            "provider": provider_name,
+                            "model": model,
+                            "confirm_key": confirm_key,
+                        },
+                    )
+                ]
+            ],
+        )
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _open_retire_target_picker(self, cid: int, *, page: int = 0) -> None:
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        if snap.backend.kind != "mesh" or "agents_admin" not in snap.backend.effective_office_actions:
+            self._send_text(cid, "Agent retirement is unavailable.", reply_markup=build_keyboard(snap))
+            return
+        targets = list(self._controller.dispatch(ListTargets(str(cid))) or ())
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        eligible = [t for t in targets if t.id in snap.retirable_target_ids]
+        if not eligible:
+            self._send_text(
+                cid,
+                "No eligible agents to retire. Switch away from the active agent first if you want to retire it.",
+                reply_markup=build_keyboard(snap),
+            )
+            return
+        choices = [(t.id, f"{t.label} [{t.port_type}] — {t.presence}") for t in eligible]
+        menu = build_picker("retire_target", "Choose an agent to retire:", choices, None, page=page)
+        menu["target_labels"] = {t.id: t.label for t in eligible}
+        sent = self._send_text(cid, menu["text"], reply_markup=menu["markup"])
+        with self._lock:
+            self._wizards.pop(cid, None)
+            self._menus[cid] = dict(menu, message_id=sent.get("message_id"))
+
+    def _start_retire_typing(self, cid: int, target_id: str, target_label: str) -> None:
+        snap = self._fresh_snapshot(cid)
+        if snap is None:
+            return
+        if target_id not in snap.retirable_target_ids:
+            self._send_text(
+                cid,
+                "That agent cannot be retired while it is selected or unavailable.",
+                reply_markup=build_keyboard(snap),
+            )
+            return
+        with self._lock:
+            self._menus.pop(cid, None)
+            self._wizards[cid] = {
+                "flow": "retire",
+                "step": "confirm_name",
+                "target_id": target_id,
+                "target_label": target_label,
+            }
+        self._send_text(
+            cid,
+            f"⚠️ Retire {target_label}?\n"
+            f"Type the exact agent name ({target_label}) to continue, or send /cancel to abort.",
+            reply_markup={"force_reply": True, "selective": True},
+        )
+
+    def _open_retire_confirm(self, cid: int, target_id: str, target_label: str, confirm_name: str) -> None:
+        confirm_key = f"ow:retire:{nonce()}"
+        menu = build_picker(
+            "office_confirm",
+            f"⚠️ Final confirmation: retire {target_label}? This cannot be undone.",
+            [],
+            None,
+            extra_rows=[
+                [
+                    (
+                        "🛑 Confirm retire",
+                        {
+                            "office_write": "retire",
+                            "target_id": target_id,
+                            "target_label": target_label,
+                            "confirm_name": confirm_name,
+                            "confirm_key": confirm_key,
+                        },
+                    )
                 ]
             ],
         )
@@ -1112,6 +1318,36 @@ class TelegramSurface:
                 self._wizards.pop(cid, None)
             self._open_broadcast_confirm(cid, body)
             return
+        if flow == "hire" and step == "name":
+            name = text.strip()
+            if not colleague_name(name):
+                self._send_text(
+                    cid,
+                    "Invalid or reserved agent name. Use lowercase letters, digits, and hyphens (or /cancel to abort).",
+                )
+                return
+            existing = list(self._controller.dispatch(ListTargets(str(cid))) or ())
+            if any(t.label == name for t in existing):
+                self._send_text(cid, "An agent with that name already exists. Choose another name (or /cancel to abort).")
+                return
+            providers = wizard["providers"]
+            with self._lock:
+                self._wizards.pop(cid, None)
+            self._open_hire_provider_picker(cid, name, providers, page=0)
+            return
+        if flow == "retire" and step == "confirm_name":
+            expected = wizard["target_label"]
+            if text != expected:
+                self._send_text(
+                    cid,
+                    f"Name did not match. Type {expected} exactly, or send /cancel to abort.",
+                )
+                return
+            target_id = wizard["target_id"]
+            with self._lock:
+                self._wizards.pop(cid, None)
+            self._open_retire_confirm(cid, target_id, expected, text)
+            return
         with self._lock:
             self._wizards.pop(cid, None)
 
@@ -1182,6 +1418,16 @@ class TelegramSurface:
                 self._open_addticket_target_picker(cid, page=action["page"])
             elif menu["field"] == "lifecycle_target":
                 self._open_lifecycle_target_picker(cid, page=action["page"])
+            elif menu["field"] == "retire_target":
+                self._open_retire_target_picker(cid, page=action["page"])
+            elif menu["field"] == "hire_provider":
+                hire = menu["hire"]
+                self._open_hire_provider_picker(cid, hire["name"], hire["providers"], page=action["page"])
+            elif menu["field"] == "hire_model":
+                hire = menu["hire"]
+                self._open_hire_model_picker(
+                    cid, hire["name"], hire["provider"], hire["port_type"], hire["cli"], page=action["page"]
+                )
             elif menu["field"] in ("model", "effort", "memory"):
                 snap = self._fresh_snapshot(cid)
                 target = next((t for t in snap.targets if t.id == snap.selected_target_id), None) if snap else None
@@ -1208,6 +1454,13 @@ class TelegramSurface:
             self._open_delete_confirm(cid)
             return
 
+        if action.get("retire_start"):
+            if mid is not None:
+                with suppress(TelegramError):
+                    self._api.edit_message_text(cid, mid, closed, retry=False)
+            self._start_retire_typing(cid, action["target_id"], action["target_label"])
+            return
+
         if "lifecycle_choose" in action:
             if mid is not None:
                 with suppress(TelegramError):
@@ -1224,9 +1477,10 @@ class TelegramSurface:
             write_kind = action["office_write"]
             confirm_key = action["confirm_key"]
             # Clear confirmation buttons immediately before network I/O.
+            pending_label = "Admitting…" if write_kind in ("hire", "retire") else "Queuing…"
             if mid is not None:
                 with suppress(TelegramError):
-                    self._api.edit_message_text(cid, mid, "Queuing…", retry=False)
+                    self._api.edit_message_text(cid, mid, pending_label, retry=False)
             try:
                 if write_kind == "add_ticket":
                     result = self._controller.dispatch(
@@ -1259,12 +1513,42 @@ class TelegramSurface:
                             confirmed=True,
                         )
                     )
+                elif write_kind == "hire":
+                    result = self._controller.dispatch(
+                        HireAgent(
+                            str(cid),
+                            action["name"],
+                            action["cli"],
+                            action["port_type"],
+                            action["provider"],
+                            action["model"],
+                            dedup_key=confirm_key,
+                            confirmed=True,
+                        )
+                    )
+                elif write_kind == "retire":
+                    result = self._controller.dispatch(
+                        RetireAgent(
+                            str(cid),
+                            action["target_id"],
+                            action["confirm_name"],
+                            dedup_key=confirm_key,
+                            confirmed=True,
+                        )
+                    )
                 else:
                     raise UiError("Unsupported office action.")
             except UiError as exc:
+                fail_text = (
+                    "Could not admit hire request."
+                    if write_kind == "hire"
+                    else "Could not admit retirement."
+                    if write_kind == "retire"
+                    else "Could not queue office action."
+                )
                 if mid is not None:
                     with suppress(TelegramError):
-                        self._api.edit_message_text(cid, mid, "Could not queue office action.", retry=False)
+                        self._api.edit_message_text(cid, mid, fail_text, retry=False)
                 snap = self._fresh_snapshot(cid)
                 markup = build_keyboard(snap) if snap is not None else None
                 self._send_text(cid, str(exc), reply_markup=markup)
@@ -1274,6 +1558,33 @@ class TelegramSurface:
                 if mid is not None:
                     with suppress(TelegramError):
                         self._api.edit_message_text(cid, mid, "Duplicate request ignored.", retry=False)
+                return
+
+            if write_kind == "hire":
+                done_text = (
+                    f"✅ Hire admitted for {result.target_label} "
+                    f"({action['cli']}, {action['port_type']}, {action['provider']}). "
+                    "The host will enrol it shortly."
+                )
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, done_text, retry=False)
+                with suppress(UiError):
+                    self._controller.dispatch(ListTargets(str(cid)))
+                    self._fresh_snapshot(cid)
+                return
+
+            if write_kind == "retire":
+                done_text = (
+                    f"✅ Retirement admitted for {result.target_label}. "
+                    "The host will remove it shortly."
+                )
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, done_text, retry=False)
+                with suppress(UiError):
+                    self._controller.dispatch(ListTargets(str(cid)))
+                    self._fresh_snapshot(cid)
                 return
 
             if write_kind == "add_ticket":
@@ -1395,6 +1706,50 @@ class TelegramSurface:
                     with suppress(TelegramError):
                         self._api.edit_message_text(cid, mid, f"Lifecycle · {label} ✓", retry=False)
                 self._open_lifecycle_action_picker(cid, value, label, port_type, presence)
+                return
+            elif field == "retire_target":
+                label = menu.get("target_labels", {}).get(value, value)
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"Retire · {label} ✓", retry=False)
+                self._start_retire_typing(cid, value, label)
+                return
+            elif field == "hire_provider":
+                hire = menu["hire"]
+                provider = next((p for p in hire["providers"] if p.name == value), None)
+                if provider is None:
+                    self._send_text(cid, "Selected provider is unavailable.")
+                    return
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"Provider · {provider.name} ✓", retry=False)
+                self._open_hire_port_picker(cid, hire["name"], provider)
+                return
+            elif field == "hire_port":
+                hire = menu["hire"]
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"Port · {value} ✓", retry=False)
+                self._open_hire_cli_picker(cid, hire["name"], hire["provider"], value)
+                return
+            elif field == "hire_cli":
+                hire = menu["hire"]
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"CLI · {value} ✓", retry=False)
+                if hire["port_type"] == "tmux":
+                    self._open_hire_confirm(cid, hire["name"], value, "tmux", hire["provider"].name, None)
+                else:
+                    self._open_hire_model_picker(cid, hire["name"], hire["provider"], hire["port_type"], value, page=0)
+                return
+            elif field == "hire_model":
+                hire = menu["hire"]
+                if mid is not None:
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, mid, f"Model · {value} ✓", retry=False)
+                self._open_hire_confirm(
+                    cid, hire["name"], hire["cli"], hire["port_type"], hire["provider"].name, value
+                )
                 return
 
         if mid is not None:
