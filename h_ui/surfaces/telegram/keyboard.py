@@ -29,6 +29,7 @@ STICKY_AGENT_PREFIX = "🎯 Agent · "
 
 BUTTON_LABELS: dict[str, str] = {
     "overview": "📋 Overview",
+    "alerts": "🔔 Alerts",
     "agents": "🎯 Agent",
     "sessions": "📂 Sessions",
     "new": "✨ New chat",
@@ -50,6 +51,8 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "status": "Show the current target and settings",
     "settings": "Show session, tuning and permission settings",
     "overview": "Show office agents and live presence",
+    "board": "Show task board for active agent or all",
+    "alerts": "Show recent office watchdog alerts",
     "agents": "Choose an office agent",
     "cli": "Switch CLI in this conversation",
     "model": "Show or choose a model",
@@ -154,6 +157,8 @@ def _control_flags(snapshot: Any) -> dict[str, bool]:
         "show_delete": "delete_session" in target_actions,
         "show_new": "new_session" in target_actions or "new" in target_actions,
         "show_overview": "overview" in office_actions,
+        "show_board": "board_read" in office_actions,
+        "show_alerts": "alerts" in office_actions,
         "show_agents": "agents_read" in office_actions or "select_target" in office_actions,
     }
 
@@ -228,15 +233,21 @@ def build_keyboard(snapshot: Any) -> dict[str, Any]:
         if tuning_row:
             rows.append(tuning_row)
 
-        office_row: list[dict[str, str]] = []
+        office_read_row: list[dict[str, str]] = []
         if flags["show_overview"]:
-            office_row.append(_labelled("overview"))
+            office_read_row.append(_labelled("overview"))
+        if flags["show_alerts"]:
+            office_read_row.append(_labelled("alerts"))
+        if office_read_row:
+            rows.append(office_read_row)
+
+        office_session_row: list[dict[str, str]] = []
         if flags["show_new"]:
-            office_row.append(_labelled("new"))
+            office_session_row.append(_labelled("new"))
         if flags["show_usage"]:
-            office_row.append(_labelled("usage"))
-        if office_row:
-            rows.append(office_row)
+            office_session_row.append(_labelled("usage"))
+        if office_session_row:
+            rows.append(office_session_row)
 
     rows.append([_labelled("activity", "On" if activity_on else "Off"), _labelled("settings")])
     rows.append([_labelled("help"), _labelled("hide")])
@@ -259,6 +270,10 @@ def build_commands(snapshot: Any) -> list[dict[str, str]]:
     if kind == "mesh":
         if flags["show_overview"]:
             names.append("overview")
+        if flags["show_board"]:
+            names.append("board")
+        if flags["show_alerts"]:
+            names.append("alerts")
         if flags["show_agents"] or targets:
             names.append("agents")
     elif len(targets) > 1:
@@ -486,9 +501,72 @@ def format_overview(entries: list[Any], selected_target_id: str | None = None) -
         item = getattr(entry, "target", entry)
         mark = "● " if getattr(item, "id", None) == selected_target_id else "  "
         doing = getattr(entry, "doing", None)
-        suffix = f" · doing: {doing}" if doing else ""
+        extras: list[str] = []
+        if doing:
+            extras.append(f"doing: {doing}")
+        if getattr(item, "delivery_unverified", False):
+            extras.append("⚠️ delivery unverified")
+        suffix = " · " + " · ".join(extras) if extras else ""
         lines.append(f"{mark}{item.label} [{item.port_type}] — {item.presence}{suffix}")
     return "\n".join(lines)
+
+
+def format_board(entries: list[Any], selected_target_id: str | None = None) -> str:
+    """Format one or all colleague task boards from `BoardEntry` records."""
+    if not entries:
+        return "No task boards available."
+    blocks: list[str] = []
+    for entry in entries:
+        target = entry.target
+        mark = "● " if getattr(target, "id", None) == selected_target_id else ""
+        header = f"{mark}{target.label} [{target.port_type}] — {target.presence}"
+        lines = [header]
+        doing = tuple(getattr(entry, "doing", ()) or ())
+        todo = tuple(getattr(entry, "todo", ()) or ())
+        hold = tuple(getattr(entry, "hold", ()) or ())
+        done_count = int(getattr(entry, "done_count", 0) or 0)
+        if not (doing or todo or hold or done_count):
+            lines.append("  (empty board)")
+        else:
+            for title in doing:
+                lines.append(f"  doing: {title}")
+            if todo:
+                lines.append(f"  todo ({len(todo)}):")
+                for title in todo:
+                    lines.append(f"    - {title}")
+            if hold:
+                lines.append(f"  hold ({len(hold)}):")
+                for title in hold:
+                    lines.append(f"    - {title}")
+            lines.append(f"  done: {done_count}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+_ALERT_ICONS: dict[str, str] = {
+    "blocked": "🚨",
+    "stalled": "⏰",
+    "credential": "🔑",
+}
+
+
+def format_alert(alert: Any) -> str:
+    """Format a single `OfficeAlert` watchdog notification."""
+    kind = getattr(alert, "kind", "alert") or "alert"
+    icon = _ALERT_ICONS.get(kind, "🔔")
+    target_label = getattr(alert, "target_label", None)
+    header = f"{icon} Alert · {kind}" + (f" · {target_label}" if target_label else "")
+    detail = getattr(alert, "detail", "") or ""
+    ts = getattr(alert, "ts", "") or ""
+    body = detail + (f" ({ts})" if ts else "") if detail else ts
+    return f"{header}\n{body}" if body else header
+
+
+def format_alerts(alerts: list[Any]) -> str:
+    """Format recent office alerts returned by `GetAlerts`."""
+    if not alerts:
+        return "No recent office alerts."
+    return "Recent office alerts:\n\n" + "\n\n".join(format_alert(a) for a in alerts)
 
 
 def format_help(snapshot: Any) -> str:
@@ -503,8 +581,12 @@ def format_help(snapshot: Any) -> str:
         cmds: list[str] = []
         if flags["show_overview"]:
             cmds.append("/overview to see enrolled agents")
+        if flags["show_board"]:
+            cmds.append("/board [all] for task boards")
+        if flags["show_alerts"]:
+            cmds.append("/alerts for watchdog alerts")
         if flags["show_agents"] or getattr(snapshot, "targets", ()):
-            cmds.append("/agents to switch active agent")
+            cmds.append("/agents to switch active agent (or lead with @agent for one message)")
         if flags["show_new"]:
             cmds.append("/new to start a fresh thread")
         if flags["show_usage"]:

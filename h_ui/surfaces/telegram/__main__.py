@@ -57,12 +57,14 @@ def main(argv: list[str] | None = None) -> int:
     events: queue.Queue = queue.Queue()
     api = TelegramApi(config.telegram.bot_token, stop)
     allowed_owners = frozenset(str(cid) for cid in config.telegram.allowed_chat_ids if cid > 0)
+    alert_recipients = tuple(str(cid) for cid in sorted(config.telegram.alert_chat_ids) if cid > 0)
     controller = Controller(
         adapter,
         state_dir=args.state_dir or _state_dir(),
         surface_id=f"telegram:{api.bot_id}",
         allowed_owners=allowed_owners,
         emit=events.put,
+        alert_recipients=alert_recipients,
     )
     surface = TelegramSurface(api, controller, config.telegram.allowed_chat_ids, events, stop)
 

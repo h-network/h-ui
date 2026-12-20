@@ -266,12 +266,16 @@ plain-text answer, non-blocking inline `⏹ Stop`), and capability-driven
 keyboards/pickers to `Controller` (`AgentV1` or `MeshV2`). Persistent
 controls and slash commands (`Model`, `Effort`, `Memory` / `/recall`,
 `Usage`, `Settings`, `Sessions`, `/rename`, `/delete`, `New chat`,
-`Overview`, `/status`, `/help`) are shown strictly from
-`effective_actions` and `effective_office_actions`; a fixed
+`Overview`, `/board [all]`, `Alerts`, `/status`, `/help`) are shown
+strictly from `effective_actions` and `effective_office_actions`; a fixed
 local-inference model (`tuning.model.mode == "fixed"`) is displayed
 read-only with no picker, standalone `/new` and `/delete` require explicit
 inline confirmation (failed deletes preserve the active session; confirmed
 deletes clear it to `No active chat`), and unsupported controls are hidden.
-End-to-end surface checks in `tests/test_telegram_surface_live.py` reuse
+In office mode, leading `@agent <message>` prompts route one turn without
+changing the sticky target (bypassing the missing-selection picker), and
+configured `TELEGRAM_ALERT_CHAT_IDS` are forwarded as `alert_recipients`
+so live `OfficeAlert` events render per recipient. End-to-end surface
+checks in `tests/test_telegram_surface_live.py` reuse
 `H_UI_TEST_AGENT_URL` / `H_UI_TEST_AGENT_BEARER_FILE` and
 `H_UI_TEST_MESH_DIR` with a real loopback Bot API server.
