@@ -147,7 +147,9 @@ Every state-mutating intent accepts an optional `dedup_key: str?` (e.g. Telegram
 |---|---|---|
 | `ListTargets` | `(chat_id)` | Refreshes roster/presence via adapter, reconciles stale `selected_target_id` with CAS (auto-selecting sole available target when unset), returns `[TargetSummary]`. |
 | `SelectTarget` | `(chat_id, target_id, dedup_key?)` | Validates `target_id` against current roster/grants. When `session_scope == "backend"` (`h-agent`), **preserves `active_session` and `history_turns`** while clearing CLI-specific `model`, `effort`, and non-fixed `profile`. When `session_scope == "target"` (`h-mesh`), switches active office agent (CAS). Emits `ChatStateChanged`. |
-| `SetTuning` | `(chat_id, field: model \| effort \| profile \| history_turns, value: str \| int \| None, dedup_key?)` | Validates against `TargetCaps` and `Grants` (respecting `model.mode == fixed`, explicit empty `allowed`, `unrestricted` preference suggestions, `profile_fixed`, and `limits.history_turns.max`). Emits `ChatStateChanged`. |
+| `SetModel` | `(chat_id, model: str \| None, dedup_key?)` | Requires `model`. Fixed models are display-only. Validate allowed names or unrestricted syntax. `None` clears the override. Emits `ChatStateChanged`. |
+| `SetEffort` | `(chat_id, effort: str, dedup_key?)` | Requires `effort` and an advertised effort string, including the explicit native default `""` when available. Emits `ChatStateChanged`. |
+| `SetMemory` | `(chat_id, history_turns: int \| None, dedup_key?)` | Requires `memory`. Accepts zero through `limits.history_turns.max` or `None` for inheritance. Emits `ChatStateChanged`. |
 | `ToggleRecall` | `(chat_id, dedup_key?)` | Compatibility shortcut for `h-agent` `/recall`: changes any positive `history_turns` or inherited default (`None`) to `0` (`Off`), and toggles `0` back to `None` (inheriting profile/service default, not restoring the prior integer). `0` still saves successful exchanges. Emits `ChatStateChanged`. |
 | `SetPreference` | `(chat_id, key: activity, value: bool \| "toggle", dedup_key?)` | Persists per-chat preference (`activity`), independent of text streaming and receipts. Emits `ChatStateChanged`. |
 
@@ -160,7 +162,7 @@ Every state-mutating intent accepts an optional `dedup_key: str?` (e.g. Telegram
 | `SelectSession` | `(chat_id, session_id, dedup_key?)` | Gated on `supports_named_sessions`. Ownership-checked; switches `active_session`. Emits `ChatStateChanged`. |
 | `RenameSession` | `(chat_id, session_id, label, dedup_key?)` | Gated on `supports_named_sessions`. Validates 1–48 printable chars, unique within this chat; rejects when `active_session` is `None`. Emits `ChatStateChanged`. |
 | `DeleteSession` | `(chat_id, session_id, dedup_key?)` | Gated on `supports_named_sessions`. Ownership-checked; calls `adapter.sessions.delete()`; if backend delete fails, preserves local state; on success removes session from private index, clears its usage totals, and sets **`active_session = None` (`"No active chat"`)** — never silently falling back to another session. Monotonic `last_chat_number` is preserved. Emits `ChatStateChanged`. |
-| `GetUsage` | `(chat_id)` | Returns normalized `UsageSnapshot`: `{ last_run?: { label, incomplete: bool, counters: { str: num } }, session_totals?: { target_id: { str: num } }, office_summary?: { total_usd?, by_target: [...] } }`. |
+| `GetUsage` | `(chat_id)` | Returns `UsageSnapshot(last_run, session_totals, office_summary)`. Standalone target action `usage` supplies `RunUsage(label, incomplete, counters)` and per-target token totals. Office action `usage` supplies `OfficeUsage(total_usd, by_target)` with `TargetUsage(label, usd, runs, counters, incomplete)` entries. |
 
 ### 3.4 Optional `OfficeAdapter` Intents (Separate from `BackendAdapter`)
 

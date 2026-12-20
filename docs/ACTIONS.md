@@ -31,10 +31,13 @@ permission and release enablement are all required at dispatch.
 | `activity_stream` | Follow the agent's activity feed independently of a turn. |
 | `terminal_watch` | View this target's terminal when office access also permits. |
 
-The PoC surface uses `overview` and derives `select_target` from
+The PoC surface uses `overview` and read-only `usage` and derives `select_target` from
 `agents_read` in office mode. `submit` and `cancel` require path support.
 `activity` reflects inline progress or permitted activity feeds.
 `new_session` requires memory and `contexts` on mesh. Standalone
 `list_sessions`, `select_session` and `new_session` use the private index.
+Standalone target actions also include `usage` and capability-gated
+`model`, `effort` and `memory`. These are local UI actions. The mesh
+`usage` grant applies only to the whole office.
 The remaining office operations and terminal viewing are disabled in this
 release. Mailbox reply correlation is separate from office-wide monitoring.

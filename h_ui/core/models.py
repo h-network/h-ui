@@ -1,6 +1,6 @@
 """Public PoC types shared by the surfaces and controller."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -182,6 +182,61 @@ class OverviewEntry:
 
 
 @dataclass(frozen=True)
+class RunUsage:
+    label: str
+    incomplete: bool
+    counters: dict[str, int | float]
+
+
+@dataclass(frozen=True)
+class TargetUsage:
+    label: str
+    usd: float | None
+    runs: int
+    counters: dict[str, int | float]
+    incomplete: bool
+
+
+@dataclass(frozen=True)
+class OfficeUsage:
+    total_usd: float | None
+    by_target: tuple[TargetUsage, ...]
+
+
+@dataclass(frozen=True)
+class UsageSnapshot:
+    last_run: RunUsage | None = None
+    session_totals: dict[str, dict[str, int | float]] = field(default_factory=dict)
+    office_summary: OfficeUsage | None = None
+
+
+@dataclass(frozen=True)
+class GetUsage:
+    chat_id: str
+
+
+@dataclass(frozen=True)
+class SetModel:
+    chat_id: str
+    model: str | None
+    dedup_key: str | None = None
+
+
+@dataclass(frozen=True)
+class SetEffort:
+    chat_id: str
+    effort: str
+    dedup_key: str | None = None
+
+
+@dataclass(frozen=True)
+class SetMemory:
+    chat_id: str
+    history_turns: int | None
+    dedup_key: str | None = None
+
+
+@dataclass(frozen=True)
 class GetChatSnapshot:
     chat_id: str
 
@@ -351,6 +406,6 @@ class TurnCheckResult(TurnEvent):
 
 Intent = (GetChatSnapshot | ListTargets | GetOverview | ListSessions | SelectTarget |
           SelectSession | NewSession | SetPreference | SubmitPrompt | CancelTurn |
-          CheckTurnStatus | Shutdown)
+          SetModel | SetEffort | SetMemory | GetUsage | CheckTurnStatus | Shutdown)
 UiEvent = (ChatStateChanged | SessionWarning | TurnBusy | TurnStarted | TurnAccepted | TurnRejected |
            TurnStopping | TurnProgress | TurnTextDelta | TurnTextReplace | TurnTerminal)

@@ -42,6 +42,39 @@ changes. Standalone sessions stay selected across CLI switches. The PoC
 only implements list, new and select for named sessions. Recovery handles
 are process-local. There is no replay of submissions after a restart.
 
+## Tuning and usage
+
+Use the selected target's `effective_actions` to decide which standalone
+controls are editable. Each setter takes an optional final `dedup_key`,
+returns the updated `ChatSnapshot` and emits `ChatStateChanged`. Render
+the resolved labels from `snapshot.tuning`. A submitted turn retains its
+original options even when the owner changes settings during the run.
+
+| Action | Intent | Rules |
+| --- | --- | --- |
+| `model` | `SetModel(chat_id, model)` | A fixed model is display-only. An empty allow-list disables selection. An unrestricted model accepts a valid REST v1 name, including names outside the suggestions. `None` clears an editable override. |
+| `effort` | `SetEffort(chat_id, effort)` | Choose an advertised string. `""` explicitly requests native defaults if offered. The initial inherited setting omits the field. Null is invalid. |
+| `memory` | `SetMemory(chat_id, history_turns)` | Use an integer from zero through the advertised maximum. Zero disables recall while successful exchanges can still be saved. `None` restores the service default. |
+| `usage` | `GetUsage(chat_id)` | Read the active session's last run and per-target totals. |
+
+Tuning is stored in the private owner index. New sessions retain tuning.
+A CLI change preserves the conversation and recall setting, and clears
+model and effort. Settings excluded by refreshed capabilities are omitted.
+
+`GetUsage` returns a `UsageSnapshot`. Standalone usage lasts for the
+controller lifetime. `last_run` keeps the CLI label, incomplete flag and
+numeric terminal counters, including explicit zeros. Nested names use
+dotted paths. `session_totals` maps local target IDs to sums of individual
+token counters. Counters may overlap, so avoid summing different fields
+into one token count. Missing usage leaves earlier session totals intact.
+
+In office mode, check `snapshot.backend.effective_office_actions` for
+`usage`. Only a granted office can fetch the read-only `GET /usage`
+report. The result populates `office_summary` with reported USD totals
+and per-agent counters. Per-agent `runs` counts headless runs. Headless
+native counters carry no inferred price. The legacy fallback grants no
+office usage. Both mesh versions keep live tuning disabled.
+
 ## Verification
 
 Run `python -m tools.run_tests` from the checkout. Live checks are opt-in.
@@ -50,6 +83,16 @@ inference and a disposable workspace. Set `H_UI_TEST_AGENT_URL` to the
 service root and `H_UI_TEST_AGENT_BEARER_FILE` to a private file containing
 the bearer alone. The tests send real prompts in fresh conversations, drop
 a live SSE reader, check the original job, and cancel a separate run.
+Use a fixed local model with native effort enabled and terminal usage
+counters for the tuning check.
+
+The optional hosted-policy test only performs discovery. Set
+`H_UI_TEST_POLICY_URL` to a separate hosted-mode h-agent service root
+with Claude installed. Set `H_UI_TEST_POLICY_DIR` to a private directory
+with three separate bearer files named `allowed`, `empty` and
+`unrestricted`. Configure their respective scopes to allow only
+`sonnet` and `opus`, deny all explicit models and efforts, and leave
+the model list unrestricted. This test never submits a hosted turn.
 
 ## Office mode
 
