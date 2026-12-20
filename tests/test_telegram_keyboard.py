@@ -10,6 +10,10 @@ from h_ui.surfaces.telegram.keyboard import (
     build_keyboard,
     build_picker,
     compact_target_callback,
+    format_alert,
+    format_alerts,
+    format_board,
+    format_help,
     format_overview,
     format_status,
     format_usage,
@@ -208,10 +212,57 @@ class TelegramKeyboardTests(unittest.TestCase):
 
         entries = [
             SimpleNamespace(target=hl_snap.targets[0], doing="Fix login"),
-            SimpleNamespace(target=hl_snap.targets[1], doing=None),
+            SimpleNamespace(target=SimpleNamespace(id="ops-2", label="ops-2", port_type="tmux", presence="working", delivery_unverified=True), doing=None),
         ]
         ov = format_overview(entries, hl_snap.selected_target_id)
         self.assertIn("dev-1 [headless] — idle · doing: Fix login", ov)
+        self.assertIn("⚠️ delivery unverified", ov)
+
+        # Office read grants add Alerts button and /board + /alerts commands.
+        hl_snap.backend.effective_office_actions = {"overview", "agents_read", "board_read", "alerts", "usage"}
+        read_labels = [b["text"] for row in build_keyboard(hl_snap)["keyboard"] for b in row]
+        self.assertIn("🔔 Alerts", read_labels)
+        read_cmds = [c["command"] for c in build_commands(hl_snap)]
+        self.assertIn("board", read_cmds)
+        self.assertIn("alerts", read_cmds)
+        self.assertIn("@agent", format_help(hl_snap))
+
+        board_text = format_board(
+            [
+                SimpleNamespace(
+                    target=hl_snap.targets[0],
+                    doing=("Build surface",),
+                    todo=("Add tests", "Ship docs"),
+                    hold=(),
+                    done_count=4,
+                ),
+                SimpleNamespace(
+                    target=hl_snap.targets[1],
+                    doing=(),
+                    todo=(),
+                    hold=(),
+                    done_count=0,
+                ),
+            ],
+            selected_target_id="dev-1",
+        )
+        self.assertIn("●dev-1 [headless] — idle", board_text)
+        self.assertIn("doing: Build surface", board_text)
+        self.assertIn("todo (2):", board_text)
+        self.assertIn("done: 4", board_text)
+        self.assertIn("(empty board)", board_text)
+
+        alert = SimpleNamespace(
+            chat_id="11",
+            kind="stalled",
+            target_id="dev-1",
+            target_label="dev-1",
+            detail="working for 5m without output",
+            ts="2026-12-20T00:00:00Z",
+        )
+        self.assertIn("⏰ Alert · stalled · dev-1", format_alert(alert))
+        self.assertIn("Recent office alerts:", format_alerts([alert]))
+        self.assertEqual(format_alerts([]), "No recent office alerts.")
 
     def test_memory_choices_and_usage_formatting(self):
         self.assertEqual([v for v, _ in memory_choices(5)], [None, 0, 1, 2, 3, 4, 5])

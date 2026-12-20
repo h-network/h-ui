@@ -29,12 +29,15 @@ from h_ui.core import (
     ChatSnapshot,
     ChatStateChanged,
     CheckTurnStatus,
+    GetAlerts,
+    GetBoard,
     GetChatSnapshot,
     GetOverview,
     GetUsage,
     ListSessions,
     ListTargets,
     NewSession,
+    OfficeAlert,
     SelectSession,
     SelectTarget,
     SessionWarning,
@@ -54,6 +57,7 @@ from h_ui.core import (
     TurnTextDelta,
     TurnTextReplace,
     UiError,
+    parse_mention,
 )
 
 from .access import AccessGate, AuthorizedUpdate
@@ -64,6 +68,9 @@ from .keyboard import (
     build_commands,
     build_keyboard,
     build_picker,
+    format_alert,
+    format_alerts,
+    format_board,
     format_help,
     format_overview,
     format_status,
@@ -326,8 +333,10 @@ class TelegramSurface:
             return
 
         # Ordinary prompt: prime targets on worker if needed, then submit.
+        # On mesh, a leading @agent mention routes directly without requiring a sticky selection.
         snap = self._prime_snapshot(cid)
-        if snap is not None and snap.selected_target_id is None and snap.targets:
+        bypass_picker = snap is not None and snap.backend.kind == "mesh" and parse_mention(text) is not None
+        if snap is not None and snap.selected_target_id is None and snap.targets and not bypass_picker:
             self._open_target_picker(cid, page=0)
             return
         with self._lock:
@@ -501,6 +510,54 @@ class TelegramSurface:
                 format_overview(list(entries), snap.selected_target_id),
                 reply_markup=build_keyboard(snap),
             )
+            return
+
+        if cmd == "board":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            arg_l = arg.lower()
+            if arg_l == "all":
+                entries = self._controller.dispatch(GetBoard(str(cid), "all"))
+            elif not arg_l:
+                if snap.selected_target_id is None and snap.targets:
+                    self._open_target_picker(cid, page=0)
+                    return
+                entries = self._controller.dispatch(GetBoard(str(cid), "target"))
+            else:
+                targets = self._controller.dispatch(ListTargets(str(cid))) or ()
+                match = next((t for t in targets if t.label.lower() == arg_l), None)
+                if match is None:
+                    self._send_text(
+                        cid,
+                        "Unknown agent. Use /board or /board all.",
+                        reply_markup=build_keyboard(snap),
+                    )
+                    return
+                entries = self._controller.dispatch(GetBoard(str(cid), "target", match.id))
+            if entries is None:
+                return
+            self._send_text(
+                cid,
+                format_board(list(entries), snap.selected_target_id),
+                reply_markup=build_keyboard(snap),
+            )
+            return
+
+        if cmd == "alerts":
+            snap = self._fresh_snapshot(cid)
+            if snap is None:
+                return
+            limit = 10
+            if arg:
+                if not re.fullmatch(r"[0-9]{1,4}", arg):
+                    self._send_text(cid, "Use /alerts or /alerts <count>.", reply_markup=build_keyboard(snap))
+                    return
+                limit = int(arg)
+            alerts = self._controller.dispatch(GetAlerts(str(cid), limit))
+            if alerts is None:
+                return
+            self._send_text(cid, format_alerts(list(alerts)), reply_markup=build_keyboard(snap))
             return
 
         if cmd in ("agents", "cli") or cmd.startswith("cli:"):
@@ -787,6 +844,11 @@ class TelegramSurface:
         if isinstance(event, SessionWarning):
             with suppress(TelegramError):
                 self._send_text(cid, "⚠️ " + event.message)
+            return
+
+        if isinstance(event, OfficeAlert):
+            with suppress(TelegramError):
+                self._send_text(cid, format_alert(event))
             return
 
         if isinstance(event, TurnBusy):

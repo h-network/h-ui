@@ -14,7 +14,8 @@ import unittest
 
 from h_ui.adapters.agent_v1 import AgentV1
 from h_ui.config import BackendConfig
-from h_ui.core import Controller
+from h_ui.core import Controller, GetAlerts
+from h_ui.core.state import Index
 from h_ui.surfaces.telegram.api import TelegramApi
 from h_ui.surfaces.telegram.surface import TelegramSurface
 
@@ -439,23 +440,23 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
         )
         self.headless_name = values["H_MESH_HEADLESS_AGENT"]
         self.tmux_name = values["H_MESH_TMUX_AGENT"]
-        adapter = MeshV2(
+        self.mesh = MeshV2(
             BackendConfig("mesh", values["H_MESH_API_URL"], values["H_MESH_API_TOKEN"], root / "ca.pem")
         )
         self.stop_event = threading.Event()
         self.events: queue.Queue = queue.Queue()
         self.api = TelegramApi(FAKE_BOT_TOKEN, self.stop_event, api_base=self.bot_srv.url)
         self.controller = Controller(
-            adapter,
+            self.mesh,
             state_dir=Path(self._state_dir.name),
             surface_id=f"telegram:{self.api.bot_id}",
-            allowed_owners={"11"},
+            allowed_owners={"11", "22"},
             emit=self.events.put,
         )
         self.surface = TelegramSurface(
             self.api,
             self.controller,
-            frozenset({11, -100999}),
+            frozenset({11, 22, -100999}),
             self.events,
             self.stop_event,
             edit_interval=0.2,
@@ -517,7 +518,50 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
         self.assertIn(self.tmux_name, ov_msg["text"])
         labels = [b["text"] for row in ov_msg["reply_markup"]["keyboard"] for b in row]
         self.assertIn("📋 Overview", labels)
+        self.assertIn("🔔 Alerts", labels)
         self.assertNotIn("📂 Sessions", labels)
+
+        # 1b. Leading @agent bypasses missing-selection picker without setting sticky target.
+        unselected_marker = "HUI-MENTION-" + secrets.token_hex(4)
+        idx = self.bot_srv.count()
+        _, mention_mid = self._send(f"@{self.headless_name} Reply with exactly this string: {unselected_marker}")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "setMessageReaction"
+            and item[1]["message_id"] == mention_mid
+            and item[1]["reaction"] == [{"type": "emoji", "emoji": "👀"}],
+            since=idx,
+            timeout=30.0,
+        )
+        self.bot_srv.wait_for(
+            lambda item: item[0] in ("editMessageText", "sendMessage")
+            and unselected_marker in item[1].get("text", "")
+            and not item[1].get("reply_markup", {}).get("inline_keyboard"),
+            since=idx,
+            timeout=90.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("/status")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Active agent · (none selected)" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+
+        # Empty body or unknown @agent mention returns a safe error.
+        idx = self.bot_srv.count()
+        self._send(f"@{self.headless_name}")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Include a message after the agent name." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("@missing-colleague hello")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and "Unknown or unavailable office target." in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
 
         # 2. /agents picker selects hl-claude.
         idx = self.bot_srv.count()
@@ -536,10 +580,56 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
         )
         hl_labels = [b["text"] for row in hl_status["reply_markup"]["keyboard"] for b in row]
         self.assertTrue(any(lbl.startswith("🎛 Model · ") for lbl in hl_labels), hl_labels)
+        self.assertIn("🔔 Alerts", hl_labels)
         self.assertIn("📊 Usage", hl_labels)
         self.assertIn("⚙️ Settings", hl_labels)
         for forbidden in ("⚡ Effort", "🧠 Memory", "📂 Sessions"):
             self.assertFalse(any(lbl.startswith(forbidden) for lbl in hl_labels), hl_labels)
+
+        # /board (active target), /board all, and /alerts read live office state.
+        idx = self.bot_srv.count()
+        self._send("/board")
+        _, b_one = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and self.headless_name in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        self.assertNotIn(self.tmux_name, b_one["text"])
+
+        idx = self.bot_srv.count()
+        self._send("/board all")
+        _, b_all = self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and self.headless_name in item[1].get("text", ""),
+            since=idx,
+            timeout=20.0,
+        )
+        self.assertIn(self.tmux_name, b_all["text"])
+
+        idx = self.bot_srv.count()
+        self._send("/alerts")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage"
+            and ("Recent office alerts:" in item[1].get("text", "") or "No recent office alerts." in item[1].get("text", "")),
+            since=idx,
+            timeout=20.0,
+        )
+
+        # Leading @tm-claude routes one turn to tmux without changing sticky hl-claude.
+        oneoff_marker = "HUI-ONEOFF-" + secrets.token_hex(4)
+        idx = self.bot_srv.count()
+        self._send(f"@{self.tmux_name.upper()} Reply with exactly this string: {oneoff_marker}")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and oneoff_marker in item[1].get("text", ""),
+            since=idx,
+            timeout=90.0,
+        )
+        idx = self.bot_srv.count()
+        self._send("/status")
+        self.bot_srv.wait_for(
+            lambda item: item[0] == "sendMessage" and f"Active agent · {self.headless_name}" in item[1].get("text", ""),
+            since=idx,
+            timeout=15.0,
+        )
 
         # /model on fixed-model mesh agent reports fixed model with no picker.
         idx = self.bot_srv.count()
@@ -663,6 +753,46 @@ class TelegramSurfaceMeshLiveTests(unittest.TestCase):
             since=idx,
             timeout=90.0,
         )
+
+    def test_live_office_alert_stream_delivers_only_to_configured_recipient(self) -> None:
+        alerts = self.controller.dispatch(GetAlerts("11", 1))
+        if not alerts:
+            self.skipTest("requires a retained watchdog event")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            namespace = ((f"telegram:{self.api.bot_id}-alerts", self.mesh.instance_id), "alerts")
+            saved = Index(root, namespace, ("11",))
+            saved.data["cursor"] = "0-0"
+            saved.save()
+
+            stop = threading.Event()
+            events: queue.Queue = queue.Queue()
+            api = TelegramApi(FAKE_BOT_TOKEN, stop, api_base=self.bot_srv.url)
+            since = self.bot_srv.count()
+            ctrl = Controller(
+                self.mesh,
+                state_dir=root,
+                surface_id=f"telegram:{self.api.bot_id}-alerts",
+                allowed_owners={"11", "22"},
+                alert_recipients=("11",),
+                emit=events.put,
+            )
+            surf = TelegramSurface(api, ctrl, frozenset({11, 22}), events, stop)
+            try:
+                self.bot_srv.wait_for(
+                    lambda item: item[0] == "sendMessage"
+                    and item[1]["chat_id"] == 11
+                    and "Alert · " in item[1].get("text", ""),
+                    since=since,
+                    timeout=20.0,
+                )
+                time.sleep(0.2)
+                self.assertEqual(
+                    [c for c in self.bot_srv.calls[since:] if c[0] == "sendMessage" and c[1].get("chat_id") == 22],
+                    [],
+                )
+            finally:
+                surf.stop(timeout_s=5.0)
 
 
 if __name__ == "__main__":
