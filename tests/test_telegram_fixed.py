@@ -1,6 +1,7 @@
 """Tests for the narrow fixed-session standalone Telegram PoC (`h_ui.surfaces.telegram_fixed`)."""
 from __future__ import annotations
 
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -25,8 +26,14 @@ from h_ui.surfaces.telegram_fixed import (
     FixedTelegramSurface,
     load_fixed_config,
 )
-from tools.demo_telegram_fixed import LoopbackBotApiServer, run_demo
+from tools.demo_telegram_fixed import (
+    DEMO_BACKEND_TOKEN,
+    LoopbackBotApiServer,
+    _LoopbackNarrowAgentServer,
+    run_demo,
+)
 
+_API = "/api/v1"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FAKE_BOT_TOKEN = "777888:FIXED_POC_LOOPBACK_TOKEN"
 BACKEND_TOKEN = "fixed-poc-backend-token"
@@ -39,6 +46,9 @@ class _ConfigurableNarrowServer:
         self.caps_status = caps_status
         self.post_runs_count = 0
         self.cancel_calls: list[str] = []
+        self.seen_requests: list[tuple[str, str]] = []
+        self.last_post_body: dict | None = None
+        self.last_cancel_body_len: int | None = None
         self.mode = "ok"  # "ok" | "busy_409" | "start_503" | "drop_post" | "not_found_404" | "gap_410" | "cancel_409"
         self._lock = threading.Lock()
         self._seq = 0
@@ -60,27 +70,34 @@ class _ConfigurableNarrowServer:
                 self.wfile.write(raw)
 
             def do_GET(self):
-                if self.path == "/healthz":
-                    self._reply(200, {"status": "ok"})
+                path, _sep, _query = self.path.partition("?")
+                with outer._lock:
+                    outer.seen_requests.append(("GET", path))
+                if path == "/healthz":
+                    self._reply(200, {"ok": True})
                     return
                 if self.headers.get("Authorization") != f"Bearer {BACKEND_TOKEN}":
                     self._reply(401, {"error": {"code": "unauthorized"}})
                     return
-                if self.path == "/api/v1/capabilities":
+                if path == f"{_API}/capabilities":
                     if outer.caps_status != 200:
                         self._reply(outer.caps_status, {"error": {"code": "unauthorized"}})
                         return
                     self._reply(200, {"session": "ospf", "provider": "claude"})
                     return
-                if self.path.startswith("/runs/") and "/events" in self.path:
-                    run_id = self.path.split("/")[2]
+                runs_prefix = f"{_API}/runs/"
+                if path.startswith(runs_prefix) and path.endswith("/events"):
+                    run_id = path[len(runs_prefix) : -len("/events")]
+                    if "/" in run_id or not run_id:
+                        self._reply(404, {"error": {"code": "not_found"}})
+                        return
                     with outer._lock:
                         run = outer._runs.get(run_id)
                     if run is None or run["mode"] == "not_found_404":
                         self._reply(404, {"error": {"code": "not_found"}})
                         return
                     if run["mode"] == "gap_410":
-                        self._reply(410, {"error": {"code": "replay_gap"}})
+                        self._reply(410, {"error": {"code": "replay_expired"}})
                         return
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -116,8 +133,8 @@ class _ConfigurableNarrowServer:
                     emit(5, res)
                     return
 
-                if self.path.startswith("/runs/"):
-                    run_id = self.path.split("/")[2]
+                if path.startswith(runs_prefix) and "/" not in path[len(runs_prefix) :]:
+                    run_id = path[len(runs_prefix) :]
                     with outer._lock:
                         run = outer._runs.get(run_id)
                     if run is None or run["mode"] == "not_found_404":
@@ -132,15 +149,35 @@ class _ConfigurableNarrowServer:
                 self._reply(404, {"error": {"code": "not_found"}})
 
             def do_POST(self):
+                path, _sep, _query = self.path.partition("?")
+                with outer._lock:
+                    outer.seen_requests.append(("POST", path))
                 if self.headers.get("Authorization") != f"Bearer {BACKEND_TOKEN}":
                     self._reply(401, {"error": {"code": "unauthorized"}})
                     return
                 length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(length) if length else b"{}"
-                body = json.loads(raw.decode("utf-8")) if raw else {}
-                if self.path == "/runs":
+                raw = self.rfile.read(length) if length else b""
+                if path == f"{_API}/runs":
+                    if self.headers.get_content_type() != "application/json":
+                        self._reply(415, {"error": {"code": "expected_json"}})
+                        return
+                    try:
+                        body = json.loads(raw.decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError):
+                        self._reply(400, {"error": {"code": "invalid_prompt"}})
+                        return
+                    if (
+                        not isinstance(body, dict)
+                        or set(body) != {"prompt"}
+                        or not isinstance(body["prompt"], str)
+                        or not body["prompt"].strip()
+                        or "\0" in body["prompt"]
+                    ):
+                        self._reply(400, {"error": {"code": "invalid_prompt"}})
+                        return
                     with outer._lock:
                         outer.post_runs_count += 1
+                        outer.last_post_body = dict(body)
                         mode = outer.mode
                         if mode == "drop_post":
                             self.connection.shutdown(socket.SHUT_RDWR)
@@ -150,11 +187,11 @@ class _ConfigurableNarrowServer:
                             self._reply(409, {"error": {"code": "busy"}})
                             return
                         if mode == "start_503":
-                            self._reply(503, {"error": {"code": "runner_start_timeout"}})
+                            self._reply(503, {"error": {"code": "startup_timeout"}})
                             return
                         outer._seq += 1
                         run_id = f"run-{outer._seq}"
-                        rec = {"mode": mode, "prompt": body.get("prompt", ""), "status": "running"}
+                        rec = {"mode": mode, "prompt": body["prompt"], "status": "running"}
                         if mode == "gap_410":
                             rec["status"] = "failed"
                             rec["result"] = {
@@ -179,23 +216,34 @@ class _ConfigurableNarrowServer:
                                 "response": "Already finished!",
                             }
                         outer._runs[run_id] = rec
-                    self._reply(202, {"run_id": run_id, "status": "queued"})
+                    self._reply(202, {"run_id": run_id, "status": "running"})
                     return
 
-                if self.path.startswith("/runs/") and self.path.endswith("/cancel"):
-                    run_id = self.path.split("/")[2]
+                runs_prefix = f"{_API}/runs/"
+                if path.startswith(runs_prefix) and path.endswith("/cancel"):
+                    if length:
+                        self._reply(400, {"error": {"code": "invalid_body"}})
+                        return
+                    run_id = path[len(runs_prefix) : -len("/cancel")]
+                    if "/" in run_id or not run_id:
+                        self._reply(404, {"error": {"code": "not_found"}})
+                        return
                     with outer._lock:
+                        outer.last_cancel_body_len = length
                         outer.cancel_calls.append(run_id)
                         run = outer._runs.get(run_id)
                         if run is None:
                             self._reply(404, {"error": {"code": "not_found"}})
                             return
                         if run["status"] in ("completed", "failed", "cancelled"):
-                            self._reply(409, {"error": {"code": "already_finished"}})
+                            self._reply(409, {"error": {"code": "finished"}})
                             return
-                    self._reply(202, {"run_id": run_id, "status": "cancelling"})
+                    self._reply(202, {"run_id": run_id, "status": "running"})
                     return
 
+                if length:
+                    self._reply(400, {"error": {"code": "invalid_body"}})
+                    return
                 self._reply(404, {"error": {"code": "not_found"}})
 
         class QuietServer(ThreadingHTTPServer):
@@ -258,6 +306,62 @@ class FixedConfigTests(unittest.TestCase):
 
 
 class FixedAdapterAndSurfaceTests(unittest.TestCase):
+    def test_api_v1_prefix_enforced_and_bare_paths_rejected(self) -> None:
+        # Both fixture servers must reject bare routes (matching real single-serve)
+        # so bare-path regressions always fail tests.
+        def raw_req(url: str, token: str, method: str, path: str, body: dict | None = None) -> int:
+            host_port = url.removeprefix("http://")
+            host, port_s = host_port.split(":")
+            conn = http.client.HTTPConnection(host, int(port_s), timeout=5.0)
+            try:
+                headers = {"Authorization": f"Bearer {token}"}
+                payload = None
+                if body is not None:
+                    payload = json.dumps(body).encode("utf-8")
+                    headers["Content-Type"] = "application/json"
+                conn.request(method, path, payload, headers)
+                resp = conn.getresponse()
+                resp.read()
+                return resp.status
+            finally:
+                conn.close()
+
+        test_srv = _ConfigurableNarrowServer()
+        self.addCleanup(test_srv.close)
+        demo_srv = _LoopbackNarrowAgentServer()
+        self.addCleanup(demo_srv.close)
+
+        for srv_url, tok in ((test_srv.url, BACKEND_TOKEN), (demo_srv.url, DEMO_BACKEND_TOKEN)):
+            self.assertEqual(raw_req(srv_url, tok, "GET", "/capabilities"), 404)
+            self.assertIn(raw_req(srv_url, tok, "POST", "/runs", {"prompt": "hi"}), (400, 404))
+            self.assertEqual(raw_req(srv_url, tok, "GET", "/runs/run-1"), 404)
+            self.assertEqual(raw_req(srv_url, tok, "GET", "/runs/run-1/events?after=0"), 404)
+            self.assertEqual(raw_req(srv_url, tok, "POST", "/runs/run-1/cancel"), 404)
+            # Strict POST /api/v1/runs schema and empty-body cancel check.
+            self.assertEqual(raw_req(srv_url, tok, "POST", f"{_API}/runs", {"prompt": "hi", "extra": 1}), 400)
+            self.assertEqual(raw_req(srv_url, tok, "POST", f"{_API}/runs/run-1/cancel", {"x": 1}), 400)
+
+        # Every route FixedAgentClient constructs (except /healthz) must carry the /api/v1 prefix.
+        test_srv.seen_requests.clear()
+        client = FixedAgentClient(test_srv.url, BACKEND_TOKEN, poll_interval=0.02)
+        self.assertTrue(client.healthz())
+        self.assertEqual(client.capabilities().session, "ospf")
+        sub = client.submit("exact body check", CancelSignal())
+        self.assertEqual(sub.kind, "accepted")
+        self.assertEqual(test_srv.last_post_body, {"prompt": "exact body check"})
+        self.assertIsNotNone(sub.run_id)
+        _ = client.get_run(sub.run_id)
+        items = list(client.stream_events(sub.run_id, threading.Event()))
+        self.assertEqual(items[-1].terminal.status, "completed")
+        self.assertEqual(client.cancel(sub.run_id), "finished")
+        self.assertEqual(test_srv.last_cancel_body_len, 0)
+
+        for method, path in test_srv.seen_requests:
+            if path == "/healthz":
+                self.assertEqual(method, "GET")
+            else:
+                self.assertTrue(path.startswith(f"{_API}/"), f"non-/api/v1 request: {method} {path}")
+
     def test_narrow_api_edge_cases_and_surface_controls(self) -> None:
         bot_srv = LoopbackBotApiServer(FAKE_BOT_TOKEN)
         self.addCleanup(bot_srv.close)
@@ -357,7 +461,7 @@ class FixedAdapterAndSurfaceTests(unittest.TestCase):
         time.sleep(0.15)
         self.assertEqual(agent_srv.post_runs_count, count_after_path)
 
-        # 409 busy on POST /runs -> busy notice, no 👀.
+        # 409 busy on POST /api/v1/runs -> busy notice, no 👀.
         agent_srv.mode = "busy_409"
         idx = bot_srv.count()
         send("prompt while backend busy")

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from .config import _loopback_http_url
 
+_API = "/api/v1"
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _CODE_RE = re.compile(r"^[a-z0-9_.-]{1,64}$")
 _ACTIVE_STATUSES = frozenset({"queued", "running", "cancelling"})
@@ -267,7 +268,7 @@ class FixedAgentClient:
 
     def capabilities(self) -> FixedCapabilities:
         """Fetch `GET /api/v1/capabilities` returning `{session, provider}`."""
-        _status, data = self._json_request("GET", "/api/v1/capabilities", expected=(200,), timeout=10.0)
+        _status, data = self._json_request("GET", f"{_API}/capabilities", expected=(200,), timeout=10.0)
         session = data.get("session")
         provider = data.get("provider")
         if (
@@ -280,13 +281,13 @@ class FixedAgentClient:
         return FixedCapabilities(session=session.strip(), provider=provider.strip())
 
     def submit(self, prompt: str, cancel_signal: CancelSignal) -> SubmitOutcome:
-        """Submit `POST /runs {prompt}`. Never auto-retries on failure or ambiguous errors."""
+        """Submit `POST /api/v1/runs` with exact body `{"prompt": ...}`. Never auto-retries."""
         if cancel_signal.stopped.is_set():
             return SubmitOutcome("cancelled")
         try:
             _status, data = self._json_request(
                 "POST",
-                "/runs",
+                f"{_API}/runs",
                 {"prompt": prompt},
                 expected=(202,),
                 cancel_signal=cancel_signal,
@@ -308,13 +309,13 @@ class FixedAgentClient:
         return SubmitOutcome("accepted", run_id=run_id)
 
     def cancel(self, run_id: str) -> str:
-        """Request `POST /runs/{run_id}/cancel` (`202` running, `409` already finished)."""
+        """Request `POST /api/v1/runs/{run_id}/cancel` (`202` running, `409` already finished)."""
         if not _RUN_ID_RE.fullmatch(run_id):
             raise FixedBackendError("Invalid run_id.")
         try:
             status, _data = self._json_request(
                 "POST",
-                f"/runs/{run_id}/cancel",
+                f"{_API}/runs/{run_id}/cancel",
                 expected=(200, 202),
                 timeout=10.0,
             )
@@ -327,11 +328,11 @@ class FixedAgentClient:
             raise
 
     def get_run(self, run_id: str) -> TerminalOutcome | None:
-        """Poll `GET /runs/{run_id}`. Returns `None` while still active, or `TerminalOutcome`."""
+        """Poll `GET /api/v1/runs/{run_id}`. Returns `None` while still active, or `TerminalOutcome`."""
         if not _RUN_ID_RE.fullmatch(run_id):
             raise FixedBackendError("Invalid run_id.")
         try:
-            _status, data = self._json_request("GET", f"/runs/{run_id}", expected=(200,), timeout=10.0)
+            _status, data = self._json_request("GET", f"{_API}/runs/{run_id}", expected=(200,), timeout=10.0)
         except FixedBackendError as exc:
             if exc.status == 404:
                 return TerminalOutcome("uncertain", error_code="not_found")
@@ -355,7 +356,7 @@ class FixedAgentClient:
         *,
         max_retries: int = 5,
     ) -> Iterator[StreamItem]:
-        """Follow `GET /runs/{run_id}/events?after=N` with sequence resume and 410 GET fallback."""
+        """Follow `GET /api/v1/runs/{run_id}/events?after=N` with sequence resume and 410 GET fallback."""
         after = 0
         segment = 0
         calls: dict[str, str] = {}
@@ -377,7 +378,7 @@ class FixedAgentClient:
                 try:
                     conn, _sock, resp = self._open(
                         "GET",
-                        f"/runs/{run_id}/events?after={after}",
+                        f"{_API}/runs/{run_id}/events?after={after}",
                         stream=True,
                         cancel_signal=reader_signal,
                         timeout=30.0,
@@ -455,7 +456,7 @@ class FixedAgentClient:
             if shutdown_event.is_set():
                 return
 
-            # Check GET /runs/{run_id} (authoritative on 410 replay gap, cancel 409, or drop).
+            # Check GET /api/v1/runs/{run_id} (authoritative on 410 replay gap, cancel 409, or drop).
             try:
                 outcome = self.get_run(run_id)
             except FixedBackendError:

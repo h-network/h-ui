@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
 from h_ui.surfaces.telegram.api import TelegramApi
 from h_ui.surfaces.telegram_fixed import FixedAgentClient, FixedTelegramSurface
 
+_API = "/api/v1"
 DEMO_BOT_TOKEN = "424242:OFFLINE_DEMO_TOKEN_NOT_REAL"
 DEMO_BACKEND_TOKEN = "offline-demo-backend-token"
 DEMO_CHAT_ID = 1001
@@ -175,26 +176,31 @@ class _LoopbackNarrowAgentServer:
 
             def do_GET(self):
                 if self.path == "/healthz":
-                    self._reply_json(200, {"status": "ok"})
+                    self._reply_json(200, {"ok": True})
                     return
                 if not self._authed():
                     return
-                if self.path == "/api/v1/capabilities":
+                path, _sep, _query = self.path.partition("?")
+                if path == f"{_API}/capabilities":
                     self._reply_json(200, {"session": "ospf", "provider": "claude"})
                     return
-                if self.path.startswith("/runs/") and "/events" in self.path:
-                    run_id = self.path.split("/")[2]
+                runs_prefix = f"{_API}/runs/"
+                if path.startswith(runs_prefix) and path.endswith("/events"):
+                    run_id = path[len(runs_prefix) : -len("/events")]
+                    if "/" in run_id or not run_id:
+                        self._reply_json(404, {"error": {"code": "not_found"}})
+                        return
                     with outer._lock:
                         run = outer._runs.get(run_id)
                     if run is None:
                         self._reply_json(404, {"error": {"code": "not_found"}})
                         return
                     if run["scenario"] == "gap_storage":
-                        self._reply_json(410, {"error": {"code": "replay_gap"}})
+                        self._reply_json(410, {"error": {"code": "replay_expired"}})
                         return
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Cache-Control", "no-store")
                     self.end_headers()
 
                     def emit(seq: int, payload: dict[str, Any]) -> None:
@@ -261,8 +267,8 @@ class _LoopbackNarrowAgentServer:
                         emit(3, res)
                     return
 
-                if self.path.startswith("/runs/"):
-                    run_id = self.path.split("/")[2]
+                if path.startswith(runs_prefix) and "/" not in path[len(runs_prefix) :]:
+                    run_id = path[len(runs_prefix) :]
                     with outer._lock:
                         run = outer._runs.get(run_id)
                         if run is None:
@@ -280,10 +286,26 @@ class _LoopbackNarrowAgentServer:
                 if not self._authed():
                     return
                 length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(length) if length else b"{}"
-                body = json.loads(raw.decode("utf-8")) if raw else {}
-                if self.path == "/runs":
-                    prompt = body.get("prompt", "")
+                raw = self.rfile.read(length) if length else b""
+                if self.path == f"{_API}/runs":
+                    if self.headers.get_content_type() != "application/json":
+                        self._reply_json(415, {"error": {"code": "expected_json"}})
+                        return
+                    try:
+                        body = json.loads(raw.decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError):
+                        self._reply_json(400, {"error": {"code": "invalid_prompt"}})
+                        return
+                    if (
+                        not isinstance(body, dict)
+                        or set(body) != {"prompt"}
+                        or not isinstance(body["prompt"], str)
+                        or not body["prompt"].strip()
+                        or "\0" in body["prompt"]
+                    ):
+                        self._reply_json(400, {"error": {"code": "invalid_prompt"}})
+                        return
+                    prompt = body["prompt"]
                     with outer._lock:
                         outer._run_seq += 1
                         run_id = f"run-{outer._run_seq:04d}"
@@ -316,21 +338,28 @@ class _LoopbackNarrowAgentServer:
                                 },
                             }
                         outer._runs[run_id] = rec
-                    self._reply_json(202, {"run_id": run_id, "status": "queued"})
+                    self._reply_json(202, {"run_id": run_id, "status": "running"})
                     return
 
-                if self.path.startswith("/runs/") and self.path.endswith("/cancel"):
-                    run_id = self.path.split("/")[2]
+                runs_prefix = f"{_API}/runs/"
+                if self.path.startswith(runs_prefix) and self.path.endswith("/cancel"):
+                    if length:
+                        self._reply_json(400, {"error": {"code": "invalid_body"}})
+                        return
+                    run_id = self.path[len(runs_prefix) : -len("/cancel")]
+                    if "/" in run_id or not run_id:
+                        self._reply_json(404, {"error": {"code": "not_found"}})
+                        return
                     with outer._lock:
                         run = outer._runs.get(run_id)
                         if run is None:
                             self._reply_json(404, {"error": {"code": "not_found"}})
                             return
                         if run["status"] in ("completed", "failed", "cancelled"):
-                            self._reply_json(409, {"error": {"code": "already_finished"}})
+                            self._reply_json(409, {"error": {"code": "finished"}})
                             return
                         run["cancel_ev"].set()
-                    self._reply_json(202, {"run_id": run_id, "status": "cancelling"})
+                    self._reply_json(202, {"run_id": run_id, "status": "running"})
                     return
 
                 self._reply_json(404, {"error": {"code": "not_found"}})
@@ -489,9 +518,9 @@ def run_demo(*, backend_url: str | None = None, backend_token: str | None = None
                 and "thinking…" not in item[1].get("text", "")
                 and not item[1].get("reply_markup", {}).get("inline_keyboard"),
                 since=s2,
-                timeout=30.0,
+                timeout=60.0,
             )
-        surface.wait_idle(timeout=5.0)
+        surface.wait_idle(timeout=15.0)
         dump_calls(s2)
 
         if backend_url is not None:
@@ -573,8 +602,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--backend-url", default=None, help="Optional loopback http:// single-serve URL")
     parser.add_argument("--backend-token", default=None, help="Bearer token for --backend-url")
+    parser.add_argument(
+        "--backend-token-file",
+        default=None,
+        help="Path to a private file containing the bearer token for --backend-url",
+    )
     args = parser.parse_args(argv)
-    print(run_demo(backend_url=args.backend_url, backend_token=args.backend_token))
+    token = args.backend_token
+    if args.backend_token_file:
+        token = Path(args.backend_token_file).read_text(encoding="utf-8").strip()
+    print(run_demo(backend_url=args.backend_url, backend_token=token))
     return 0
 
 
