@@ -34,11 +34,24 @@ _MESSAGES = {
     "invalid_history": "Memory setting is outside the advertised limits.",
     "storage_failed": "Could not save this exchange.",
     "runner_failed": "The runner stopped unexpectedly.",
+    "auth_required": "The provider requires authentication on the host.",
+    "rate_limited": "The provider rate-limited the request.",
+    "provider_error": "The provider reported a server error.",
+    "missing_vendor": "The CLI executable is unavailable.",
+    "invalid_vendor_output": "The CLI returned an invalid result.",
+    "launch_failed": "The CLI could not start.",
+    "vendor_failed": "The CLI exited unsuccessfully.",
+    "vendor_error": "The CLI could not finish this turn.",
+    "execution_error": "The run failed during execution.",
+    "max_turns": "The run reached its turn limit.",
+    "budget_exceeded": "The run reached its budget limit.",
+    "refused": "The provider declined to answer.",
+    "limit_reached": "The provider reached a usage or turn limit.",
 }
 _CODES = set(_MESSAGES) | {
     "finished", "invalid_request", "invalid_profile", "invalid_account", "not_found",
     "replay_expired", "invalid_provider", "invalid_session", "run_failed", "cancelled",
-    "invalid_response", "invalid_output", "vendor_failed", "launch_failed", "start_failed",
+    "invalid_response", "invalid_output", "runner_unavailable", "stopping", "startup_timeout",
 }
 
 
@@ -100,7 +113,7 @@ class Discovery:
     def validate(self, provider: str, tuning: Tuning):
         cli = self.usable(provider)
         if not cli:
-            raise safe_error(409, {"error": {"code": "provider_unavailable"}})
+            raise ControllerError("provider_unavailable", _MESSAGES["provider_unavailable"], 409)
         model = tuning.model
         if model is not None:
             if cli.model_fixed:
@@ -144,7 +157,7 @@ class Adapter:
         url = urlsplit(backend_url)
         if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost", "::1")
                 or url.username is not None or url.query or url.fragment or url.path not in ("", "/")
-                or not backend_token or not backend_token.isascii() or not backend_token.isprintable()):
+                or not re.fullmatch(r"[!-~]+", backend_token)):
             raise ControllerError("configuration", "Expected a loopback backend and bearer.")
         self._host, self._port, self._token = url.hostname, url.port, backend_token
 
@@ -152,9 +165,8 @@ class Adapter:
     def _open(self, method, path, body=None, *, status=200, stream=False):
         conn = http.client.HTTPConnection(self._host, self._port, timeout=15 if stream or body else 5)
         headers = {"Accept": "text/event-stream" if stream else "application/json"}
-        if path != "/healthz":
-            headers["Authorization"] = "Bearer " + self._token
-            path = "/api/v1" + path
+        headers["Authorization"] = "Bearer " + self._token
+        path = "/api/v1" + path
         if body:
             headers["Content-Type"] = "application/json"
         try:
@@ -186,7 +198,8 @@ class Adapter:
         data = self._json("/capabilities")
         try:
             session = data["session"]
-            if data["mode"] != "standalone" or not _NAME.fullmatch(session) or ".." in session:
+            if (data["mode"] != "standalone" or not _NAME.fullmatch(session) or ".." in session
+                    or not isinstance(data["provider"], str) or not data["provider"]):
                 raise invalid()
             mgmt = data.get("management", {})
 
@@ -209,8 +222,15 @@ class Adapter:
             limits = data["limits"]
             hist = HistoryLimits(*(limits["history"][k][key] for k in ("turns", "budget_bytes", "age_seconds")
                                    for key in ("default", "max")))
-            if any(type(n) is not int or n < 0 for n in (hist.turns_max, hist.budget_bytes_max,
-                       hist.age_seconds_max, limits["prompt_bytes"], limits["body_bytes"])):
+            for name in ("turns", "budget_bytes", "age_seconds"):
+                value, maximum = getattr(hist, name + "_default"), getattr(hist, name + "_max")
+                if type(maximum) is not int or maximum < 0:
+                    raise invalid()
+                if name == "age_seconds" and value is None:
+                    continue
+                if type(value) is not int or not 0 <= value <= maximum:
+                    raise invalid()
+            if any(type(n) is not int or n <= 0 for n in (limits["prompt_bytes"], limits["body_bytes"])):
                 raise invalid()
             return Discovery(session, data["provider"], providers, host, hist,
                              limits["prompt_bytes"], limits["body_bytes"])

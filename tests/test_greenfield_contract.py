@@ -95,3 +95,21 @@ class ScriptedContract(unittest.TestCase):
         self.assertEqual([x.prompt for x in page.exchanges], ["test 2", "test 3"])
         older = client.dispatch(core.GetHistory("17", before=page.next_cursor))
         self.assertEqual([x.prompt for x in older.exchanges], ["test 0", "test 1"])
+
+    def test_busy_and_stop_while_recorder_waits(self):
+        # The unmodified recorder opens this file before replying. A FIFO with
+        # no reader keeps the job active until h-agent handles cancellation.
+        os.mkfifo(self.server.home / "calls", 0o600)
+        caps = self.adapter.discover()
+        body = caps.encode("claude", core.Tuning(effort="", history_turns=0), "hold")
+        ident = self.adapter.submit(body)
+        try:
+            with self.assertRaises(core.ControllerError) as raised:
+                self.adapter.submit(body)
+            self.assertEqual((raised.exception.status, raised.exception.code), (409, "busy"))
+        finally:
+            self.adapter.cancel(ident)
+        frames = list(self.adapter.events(ident, "claude", 0))
+        self.assertEqual(frames[-1]["type"], "run.cancelled")
+        self.assertEqual(self.adapter.lookup(ident, "claude"), frames[-1])
+        self.assertEqual(self.adapter.history(caps.session, 5, None).exchanges, ())

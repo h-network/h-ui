@@ -58,14 +58,14 @@ class Controller:
             self._checks[self.recovery.turn_id] = self.recovery
 
     def _revalidate(self):
-        if not self.caps.usable(self.state.selected):
-            self.state = replace(self.state, selected=None, tuning=replace(self.state.tuning, model=None, effort=None))
-        elif self.state.selected:
-            try:
-                self.caps.validate(self.state.selected, self.state.tuning)
-            except m.ControllerError:
-                # A changed capability must not silently change a future request.
-                self.state = replace(self.state, selected=None, tuning=m.Tuning())
+        try:
+            self.caps.validate(self.state.selected, self.state.tuning)
+        except m.ControllerError as exc:
+            # Never silently turn recall back on if a saved depth is invalid.
+            if exc.code == "invalid_history":
+                raise
+            self.state = replace(self.state, selected=None,
+                                 tuning=replace(self.state.tuning, model=None, effort=None))
 
     def _snapshot(self):
         state, caps = self.state, self.caps
@@ -336,8 +336,10 @@ class Controller:
         self._finish(turn, m.TurnTerminal(self.chat, turn.ref.turn_id, **vars(result)), event)
 
     def _uncertain(self, turn, exc):
+        message = (exc.message if exc.status in (401, 403) else
+                   "Run outcome unknown. Check history or workspace before repeating the request.")
         self._finish(turn, m.TurnTerminal(self.chat, turn.ref.turn_id, "uncertain",
-                                          error_code=exc.code, error_message=exc.message,
+                                          error_code=exc.code, error_message=message,
                                           can_check_status=bool(turn.ref.run_id)))
 
     def _finish(self, turn, terminal, event=None):

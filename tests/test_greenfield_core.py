@@ -120,7 +120,7 @@ class Greenfield(unittest.TestCase):
             (fail(409, "busy"), c.TurnBusy), (fail(409, "model_fixed"), c.TurnRejected),
             (fail(401, "unauthorized"), c.TurnRejected), (fail(403, "unknown"), c.TurnRejected),
             (fail(413, "body_too_large"), c.TurnRejected), (fail(422, "PRIVATE"), c.TurnRejected),
-            (fail(503, "start_failed"), c.TurnTerminal), (None, c.TurnTerminal),
+            (fail(503, "startup_timeout"), c.TurnTerminal), (None, c.TurnTerminal),
             ((202, {"run_id": "bad"}), c.TurnTerminal),
         ]
         self.replies["/runs"] = [r for r, _ in cases]
@@ -132,13 +132,14 @@ class Greenfield(unittest.TestCase):
             if cls is c.TurnTerminal:
                 self.assertEqual(events[-1].outcome, "uncertain")
                 self.assertFalse(events[-1].can_check_status)
+                self.assertIn("outcome unknown", events[-1].error_message)
         self.assertEqual(sum(p == "/runs" for _, p, _ in self.calls), len(cases))
 
     def test_dedup_restart_zero_recall_and_native_effort(self):
         self.send(c.SetMemory("7", 0, "mem"))
         self.send(c.SetActivity("7", False, "act"))
         self.send(c.SetEffort("7", "", "eff"))
-        self.replies["/runs"] = [fail(503, "start_failed")]
+        self.replies["/runs"] = [fail(503, "startup_timeout")]
         self.assertEqual(self.turn()[-1].outcome, "uncertain")
         self.assertEqual(self.calls[-1][2], {"prompt": "hello", "effort": "", "history_turns": 0})
         self.send(c.Shutdown())
@@ -326,3 +327,15 @@ class Greenfield(unittest.TestCase):
         caps = self.api.discover()
         self.assertEqual(caps.usable("claude").accounts, (c.AccountInfo("default", "prepared"),))
         self.assertFalse(any(path == "/profiles" for _, path, _ in self.calls))
+
+    def test_conflict_refresh_keeps_recall_off_and_requires_selection(self):
+        self.send(c.SetMemory("7", 0, "mem"))
+        self.send(c.SetModel("7", "old", "model"))
+        self.caps["providers"]["claude"]["model"] = {"fixed": "new"}
+        self.replies["/runs"] = [fail(409, "model_fixed")]
+        self.assertIsInstance(self.turn()[-1], c.TurnRejected)
+        state = self.send(c.GetSnapshot("7"))
+        self.assertIsNone(state.selected_provider)
+        self.assertNotIn("submit", state.effective_actions)
+        self.assertEqual(self.send(c.SelectProvider("7", "codex", "cli")).tuning.history_turns, 0)
+        self.assertEqual(sum(p == "/runs" for _, p, _ in self.calls), 1)
