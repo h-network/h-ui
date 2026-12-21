@@ -1,6 +1,6 @@
 # Embedded Web UI proof of concept
 
-One operator, one h-agent startup session, one active Web turn across tabs. The browser uses packaged HTML, CSS and JavaScript. Python 3.10+ serves those files and the authenticated gateway. See [DESIGN-web.md](DESIGN-web.md) for the protocol and [the verification plan](DESIGN-web.md#7-verification).
+One operator, one h-agent startup session, one active Web turn across tabs. The browser uses packaged HTML, CSS and JavaScript. Python 3.10+ serves those files and the authenticated gateway. See [DESIGN-web.md](DESIGN-web.md) for the protocol and [the verification plan](DESIGN-web.md#7-offline-verification).
 
 ## Try scripted replies
 
@@ -57,7 +57,7 @@ Wait for the exact stdout line `READY` after discovery, controller initializatio
 ## Using the client
 
 - Select an available CLI, model, effort and memory. Changing CLI keeps the session and recall settings and resets model and effort. Recalled text can reach the new provider. Recall off sends zero history turns and still allows storage. Settings and startup-session History are read-only. Usage reports observed runs since this Web process started.
-- Send with Enter, insert a newline with Shift+Enter. A receipt means upstream admission. Activity shows up to 12 steps with tool names and states. Stop acts only on this client's current turn. Another client's busy response offers no local cancellation.
+- On desktop, Enter sends and Shift+Enter inserts a newline. On touch devices use Send. A receipt means upstream admission. Activity shows up to 12 steps with tool names and states. Stop acts only on this client's current turn. Another client's busy response offers no local cancellation.
 - A lost submission is never retried automatically. Check history or workspace before repeating it. A known uncertain run can offer one status lookup. A storage warning means the answer may be missing from history. Signing out or closing a tab does not cancel the run.
 - Login consumes the fragment once. A host-only HttpOnly SameSite=Strict cookie scoped to `/api` plus in-memory CSRF protects mutations. Expiry is 30 minutes idle or eight hours absolute. Sign-out, expiry or restart requires a fresh launch. Cookies share a host across ports. Trust the OS account, browser profile and other listeners on this host. Do not proxy or expose the product listener.
 
