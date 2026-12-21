@@ -181,7 +181,7 @@ Registered on startup filtered to active capabilities:
 Aligned with `docs/DESIGN-greenfield.md` (single `h-agent` adapter + thin single-session controller/state + Telegram surface, zero session index and zero office/mesh abstractions):
 
 - **Snapshots (`ChatSnapshot`):**
-  - `chat_id: str`, `revision: int`, `session: str` (`capabilities.session`), `default_provider: str`
+  - `chat_id: str`, `revision: int`, `startup_session: str` (`capabilities.session`), `default_provider: str`
   - `providers: tuple[ProviderInfo, ...]` (`name`, `installed`, `available`, `reason`, `streaming`, `efforts: tuple[str, ...]` starting with `""`, `model_fixed`, `model_allowed`, `model_preferences`, `accounts`, `profiles`)
   - `settings: HostSettings` (`skip_permissions`, `mcp_injection`, `capture`, `idle_compaction`, `claude_tools`, `local_endpoint`, `startup_profile`)
   - `history_limits: HistoryLimits` (`turns_default`, `turns_max`, `budget_bytes_default`, `budget_bytes_max`, `age_seconds_default`, `age_seconds_max`)
@@ -190,13 +190,13 @@ Aligned with `docs/DESIGN-greenfield.md` (single `h-agent` adapter + thin single
   - `activity_enabled: bool`, `active_turn_id: str | None`, `effective_actions: frozenset[str]` (`submit`, `cancel`, `activity`, `cli`, `model`, `effort`, `memory`, `usage`, optional `history`)
 - **Intents (synchronous on per-chat FIFO worker except `CancelTurn` which runs immediately on polling thread; mutations carry `dedup_key`):**
   - `GetSnapshot(chat_id)` -> `ChatSnapshot`
-  - `SubmitPrompt(chat_id, text, dedup_key)` -> `turn_id | None` (omits `conversation_id` on wire to use server startup session; `prompt_ref` stays strictly on the Telegram surface keyed by `turn_id`)
+  - `SubmitPrompt(chat_id, text, dedup_key)` -> `turn_id | None` (omits `conversation_id` on wire per `docs/serve.md` to use server startup session; `prompt_ref` stays strictly on the Telegram surface keyed by `turn_id`)
   - `CancelTurn(chat_id, turn_id)` -> `bool`
   - `CheckRunStatus(chat_id, turn_id)` -> `StatusCheckResult` (single `GET /api/v1/runs/{id}`, never emits a second `TurnTerminal`)
   - `SelectProvider(chat_id, provider, dedup_key)` -> `ChatSnapshot` (retains all history overrides; clears CLI-specific `model` & `effort`)
   - `SetModel(chat_id, model, dedup_key)`, `SetEffort(chat_id, effort, dedup_key)`, `SetMemory(chat_id, history_turns, dedup_key)`, `SetHistoryBudget(chat_id, history_budget_bytes, dedup_key)` *(optional advanced)*, `SetHistoryAge(chat_id, history_age, dedup_key)` *(optional advanced)*, `SetActivity(chat_id, enabled, dedup_key)` -> `ChatSnapshot`
-  - `GetHistory(chat_id, *, limit=5, before=None)` -> `HistoryPage(session, exchanges, has_more, next_cursor)` *(optional read-only view of the single served session)*
-  - `GetUsage(chat_id)` -> `UsageSnapshot(last_run, session_totals_by_provider)`
+  - `GetHistory(chat_id, *, limit=5, before=None)` -> `HistoryPage(exchanges, has_more, next_cursor)` *(optional read-only view of `startup_session`; adapter uses `capabilities.session` in the GET path and verifies the returned `conversation_id`)*
+  - `GetUsage(chat_id)` -> `UsageSnapshot(last_run, session_totals_by_provider)` *(this session since client start, grouped by provider)*
   - `Shutdown(timeout_s=3.0)`
 - **UiEvents (emitted non-blockingly into per-chat FIFO event worker):**
   - `TurnStarted(chat_id, turn_id, provider, cancellable)`, `TurnAccepted(chat_id, turn_id, run_id)`, `TurnBusy(chat_id, turn_id)`, `TurnRejected(chat_id, turn_id, reason_code, message)`, `TurnStopping(chat_id, turn_id)`, `TurnProgress(chat_id, turn_id, kind, call_id, name, state, outcome=None)` (`outcome` optional on tool completion, ignored in Telegram Activity rendering), `TurnTextDelta(chat_id, turn_id, segment_id, delta)`, `TurnTextReplace(chat_id, turn_id, segment_id, text)`, `TurnTerminal(chat_id, turn_id, outcome, final_text, error_code, error_message, storage_failed, can_check_status)`, `StateChanged(chat_id, snapshot)`.
