@@ -195,7 +195,7 @@ class _LoopbackNarrowAgentServer:
                     if run is None:
                         self._reply_json(404, {"error": {"code": "not_found"}})
                         return
-                    if run["scenario"] == "gap_storage":
+                    if run["scenario"] in ("gap_storage_realistic", "gap_storage_synthetic"):
                         self._reply_json(410, {"error": {"code": "replay_expired"}})
                         return
                     self.send_response(200)
@@ -313,8 +313,10 @@ class _LoopbackNarrowAgentServer:
                             scenario = "tools"
                         elif "long" in prompt.lower():
                             scenario = "stop"
+                        elif "synthetic" in prompt.lower():
+                            scenario = "gap_storage_synthetic"
                         elif "storage" in prompt.lower():
-                            scenario = "gap_storage"
+                            scenario = "gap_storage_realistic"
                         else:
                             scenario = "plain"
                         rec: dict[str, Any] = {
@@ -322,7 +324,23 @@ class _LoopbackNarrowAgentServer:
                             "status": "running",
                             "cancel_ev": threading.Event(),
                         }
-                        if scenario == "gap_storage":
+                        if scenario == "gap_storage_realistic":
+                            # Realistic narrow single-serve terminal: run.failed carries error only (never response).
+                            rec["status"] = "failed"
+                            rec["result"] = {
+                                "type": "run.failed",
+                                "sequence": 9,
+                                "run_id": run_id,
+                                "provider": "claude",
+                                "duration_ms": 95,
+                                "status": "failed",
+                                "error": {
+                                    "code": "storage_failed",
+                                    "message": "Could not commit turn to disk.",
+                                },
+                            }
+                        elif scenario == "gap_storage_synthetic":
+                            # SYNTHETIC defensive-preservation case: real single-serve never sends response on failed.
                             rec["status"] = "failed"
                             rec["result"] = {
                                 "type": "run.failed",
@@ -362,6 +380,9 @@ class _LoopbackNarrowAgentServer:
                     self._reply_json(202, {"run_id": run_id, "status": "running"})
                     return
 
+                if length:
+                    self._reply_json(400, {"error": {"code": "invalid_body"}})
+                    return
                 self._reply_json(404, {"error": {"code": "not_found"}})
 
         class QuietServer(ThreadingHTTPServer):
@@ -572,20 +593,35 @@ def run_demo(*, backend_url: str | None = None, backend_token: str | None = None
         surface.wait_idle(timeout=5.0)
         dump_calls(s4)
 
-        # 5. 410 replay gap -> GET recovery + storage_failed keeps response with warning
-        lines.append("\n--- 5. 410 replay gap -> GET recovery + storage_failed warning ---")
+        # 5. Realistic 410 replay_expired -> GET recovery -> storage_failed (no response field)
+        lines.append("\n--- 5. 410 replay_expired -> GET recovery + realistic storage_failed (no response) ---")
         s5 = bot_srv.count()
-        pm5 = send_user(DEMO_CHAT_ID, "Trigger storage warning")
-        lines.append(f"[USER chat={DEMO_CHAT_ID} msg={pm5}] Trigger storage warning")
+        pm5 = send_user(DEMO_CHAT_ID, "Trigger storage failure")
+        lines.append(f"[USER chat={DEMO_CHAT_ID} msg={pm5}] Trigger storage failure")
         bot_srv.wait_for(
             lambda item: item[0] in ("editMessageText", "sendMessage")
-            and "Could not save this exchange." in item[1].get("text", "")
-            and "Answer survived even though commit failed." in item[1].get("text", ""),
+            and "Run failed · storage_failed:" in item[1].get("text", "")
+            and "Could not save this exchange." in item[1].get("text", ""),
             since=s5,
             timeout=10.0,
         )
         surface.wait_idle(timeout=5.0)
         dump_calls(s5)
+
+        # 6. SYNTHETIC defensive case: storage_failed carrying a response (real single-serve never sends response on failed)
+        lines.append("\n--- 6. [SYNTHETIC] storage_failed carrying response (defensive preservation) ---")
+        s6 = bot_srv.count()
+        pm6 = send_user(DEMO_CHAT_ID, "Trigger synthetic storage warning")
+        lines.append(f"[USER chat={DEMO_CHAT_ID} msg={pm6}] Trigger synthetic storage warning")
+        bot_srv.wait_for(
+            lambda item: item[0] in ("editMessageText", "sendMessage")
+            and "Could not save this exchange." in item[1].get("text", "")
+            and "Answer survived even though commit failed." in item[1].get("text", ""),
+            since=s6,
+            timeout=10.0,
+        )
+        surface.wait_idle(timeout=5.0)
+        dump_calls(s6)
     finally:
         surface.stop(timeout_s=2.0)
         poll_thread.join(timeout=2.0)

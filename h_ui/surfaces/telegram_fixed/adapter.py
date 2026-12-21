@@ -151,7 +151,7 @@ def _parse_terminal(event: dict[str, Any]) -> TerminalOutcome:
                 "failed",
                 response=resp,
                 error_code="storage_failed",
-                error_message="Could not save this exchange.",
+                error_message=msg,
                 storage_failed=True,
             )
         return TerminalOutcome("failed", error_code=code, error_message=msg)
@@ -457,15 +457,17 @@ class FixedAgentClient:
                 return
 
             # Check GET /api/v1/runs/{run_id} (authoritative on 410 replay gap, cancel 409, or drop).
+            poll_ok = False
             try:
                 outcome = self.get_run(run_id)
+                poll_ok = True
             except FixedBackendError:
                 outcome = None
             if outcome is not None:
                 yield StreamItem("terminal", terminal=outcome)
                 return
 
-            if gap:
+            if gap and poll_ok:
                 retries = 0
                 shutdown_event.wait(self._poll_interval)
                 continue

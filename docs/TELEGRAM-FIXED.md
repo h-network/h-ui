@@ -10,9 +10,10 @@ API `h-agent-core 3dfc7df0` / `b92064e`).
   after backend admission, streaming text + rolling 12-step HTML Activity (`M1`,
   tool names/states only) with separate plain-text answer (`M2`), non-blocking
   inline `⏹ Stop` and `/cancel`, and authoritative final delivery (`completed`,
-  `cancelled` with partial text, `failed` with `storage_failed` response
-  preservation, `503` start failure allowing manual user retry, `uncertain`
-  without automatic resubmission).
+  `cancelled` with partial text, `failed` including `storage_failed` showing
+  the safe failure plus persistence warning without inventing text — keeping a
+  `response` only if a terminal ever carries one, `503` start failure allowing
+  manual user retry, `uncertain` without automatic resubmission).
 - **Omitted by design:** target/CLI/session/model/effort/memory/usage/settings
   switching, persistent reply keyboard, `h_ui.core` dependency, attachments,
   voice, and group chats.
@@ -62,15 +63,26 @@ and requires `Authorization: Bearer <token>`:
 - `GET /api/v1/runs/<id>` -> `{"run_id", "status", "result"?}`
 - `GET /api/v1/runs/<id>/events?after=<N>` -> SSE (`id: <sequence>`, `data: <JSON>`);
   server retains only the last 4 runs and last 512 events (4 MiB) per run:
-  `410` replay gap falls back to polling `GET /api/v1/runs/<id>` for the result;
-  `404` or lost `POST` ends `uncertain` without resubmitting
-- `POST /api/v1/runs/<id>/cancel` (empty body) -> `202` running, `409` already finished (read `GET /api/v1/runs/<id>`)
+  `410` (`replay_expired`) falls back to polling `GET /api/v1/runs/<id>` for
+  the result; `404` (`not_found`) or lost `POST` ends `uncertain` without
+  resubmitting. Terminal `run.failed` in the narrow service carries
+  `error: {code, message}` only (no `response`, including for `storage_failed`);
+  the surface shows the safe failure plus a persistence warning without
+  inventing answer text (and preserves a `response` only defensively if a
+  terminal ever carries one).
+- `POST /api/v1/runs/<id>/cancel` (empty body) -> `202` running, `409`
+  (`finished`) already finished (read `GET /api/v1/runs/<id>`), `404`
+  (`not_found`) unknown/evicted run
 
 ## Offline QA Demo
 
 Run with zero external network or Telegram traffic (the loopback Bot API
 recorder and narrow SSE fixture live strictly under `tools/`, never in the
-shipped `h_ui` package):
+shipped `h_ui` package). Scenario 5 demonstrates the realistic narrow-service
+`410 replay_expired` -> `GET` recovery with `storage_failed` carrying no
+`response`; Scenario 6 is explicitly labelled **`[SYNTHETIC]`** to exercise
+defensive preservation if a `storage_failed` terminal ever carries a
+`response`:
 
 ```sh
 python3 -s tools/demo_telegram_fixed.py
