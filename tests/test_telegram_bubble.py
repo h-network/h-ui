@@ -104,11 +104,11 @@ class TelegramBubbleTests(unittest.TestCase):
         self.assertEqual(final_ans[1]["text"], "All <b>tests</b> pass.")
         self.assertEqual(final_ans[1]["reply_markup"], EMPTY_MARKUP)
 
-    def test_new_segment_id_replaces_agui_reconciled_draft_and_muted_activity_stays_plain(self):
+    def test_new_segment_id_replaces_draft_and_muted_activity_stays_plain(self):
         clock = _Clock()
         api = _RecordingApi()
         bubble = LiveBubble(
-            api, 11, "mesh-dev", "stop:ag", show_activity=False, edit_interval=0.0, typing_interval=0, monotonic=clock
+            api, 11, "claude", "stop:ag", show_activity=False, edit_interval=0.0, typing_interval=0, monotonic=clock
         )
         bubble.start()
         bubble.on_progress("tool", call_id="c1", name="Bash", state="started")

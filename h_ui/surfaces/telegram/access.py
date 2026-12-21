@@ -1,13 +1,12 @@
 """Single-decision Telegram update routing and fail-closed private-chat access check.
 
-Invariants (CONTRACT.md §7):
+Access rules
 - One decision point (`route_update`) selects the update type from
   `ALLOWED_UPDATE_TYPES` and refuses malformed updates carrying >1 routable type.
 - Chat and sender identity are derived strictly from the selected payload.
 - Fail-closed allowlist: empty allowlist denies everything; unauthorized chats
   are ignored silently (no reply, no callback ack, no worker spawned).
-- Group chats stay denied in the PoC: even if negative IDs were parsed in config,
-  only positive private chats (`chat.type == "private"`, `sender.id == chat.id`,
+- Only positive private chats (`chat.type == "private"`, `sender.id == chat.id`,
   and `sender.is_bot` false) are admitted.
 - `edited_message` is routed explicitly so the surface can decline it without
   re-running prompts or commands.
@@ -70,11 +69,9 @@ def _extract_chat_and_sender(kind: str, payload: dict[str, Any]) -> tuple[dict[s
 
 
 class AccessGate:
-    """Fail-closed PoC access gate (private chats only; group chats stay denied)."""
+    """Admit only authorized private chats."""
 
     def __init__(self, allowed_chat_ids: frozenset[int] | set[int] | tuple[int, ...]) -> None:
-        # Keep only positive integer IDs for private chats; negative group IDs
-        # are parsed by config but stay denied in the PoC.
         self._allowed_private_ids: frozenset[int] = frozenset(
             cid for cid in allowed_chat_ids if type(cid) is int and cid > 0
         )

@@ -1,1 +1,1 @@
-"""Shared UI for h-agent and h-mesh."""
+"""Telegram client for a single h-agent conversation."""

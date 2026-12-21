@@ -1,111 +1,84 @@
-# Fixed-Session Standalone Telegram PoC (`h_ui.surfaces.telegram_fixed`)
+# Run the fixed-session Telegram client
 
-Narrow standalone Telegram surface for a single fixed positive private chat ID
-and a single fixed loopback `h-agent` conversation (ticket `64e57e90`, narrow
-API `h-agent-core 3dfc7df0` / `b92064e`).
+Use Python 3.10+ and the single-session h-agent service at `431ae3a`.
+The client has no third-party runtime dependencies. The host can start
+it with `h-agent serve --client telegram SESSION` and owns its shutdown.
+Keep one poller per bot.
 
-## Scope
+## Startup
 
-- **Supported:** text prompts (including Unix paths), `/start`, `/help`,
-  `/status`, persisted per-chat `/activity [on|off]`, best-effort `👀` receipt
-  after backend admission (even with Activity off), streaming text + rolling
-  12-step HTML Activity (`M1`, tool names/states only) with separate plain-text
-  answer (`M2`), non-blocking inline `⏹ Stop` and `/cancel`, restart-persistent
-  `update_id` deduplication (`0600` atomic state under `$XDG_STATE_HOME/h-ui/fixed/`),
-  and authoritative final delivery (`completed`, `cancelled` with partial text,
-  `failed` including `storage_failed` showing the safe failure plus persistence
-  warning without inventing text — keeping a `response` only if a terminal ever
-  carries one, `503` start failure allowing manual user retry, `uncertain`
-  without automatic resubmission).
-- **Omitted by design:** target/CLI/session/model/effort/memory/usage/settings
-  switching, persistent reply keyboard, `h_ui.core` dependency, attachments,
-  voice, and group chats.
+The host loads `h_ui.surfaces.telegram_fixed` with an isolated Python
+interpreter. Install the package in that interpreter's environment or
+use the host's trusted checkout option, `H_AGENT_UI_PATH`. Importing
+the module alone starts no workers and opens no network connections.
 
-## Launch & Launcher Compatibility
+| Environment variable | Required value |
+| --- | --- |
+| `BACKEND_URL` | Loopback HTTP service root without credentials, query or fragment |
+| `BACKEND_TOKEN` | Private bearer supplied by h-agent |
+| `TELEGRAM_BOT_TOKEN` | Private bot token |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | Exactly one positive private chat ID |
+| `TELEGRAM_API_BASE` | Optional loopback HTTP Bot API for tests. The default uses Telegram HTTPS. |
+| `XDG_STATE_HOME` | Optional absolute state root. Defaults to `~/.local/state`. |
 
-h-ui is a module, not a launcher: the host project (h-agent) owns the loopback
-API and starts and reaps this client as a separate Python process. With
-`h-agent serve --client telegram`, h-agent runs `python3 -I -c` with
-`runpy.run_module("h_ui.surfaces.telegram_fixed", run_name="__main__")`. That
-way the module loads from the interpreter's site-packages or from a trusted
-checkout named in `H_AGENT_UI_PATH`. A bare `python3 -I -m` only works when
-the package is already importable in isolated mode.
+Keep secrets out of command arguments and logs. A configuration or
+capabilities failure exits with code 2. Telegram startup or fatal polling
+errors exit with code 1. Normal shutdown exits with code 0.
 
-It runs strictly from environment variables (ignores `sys.argv` completely).
-For a manual run:
+## Chat behavior
 
-```sh
-PYTHONPATH=/path/to/h-ui \
-BACKEND_URL=http://127.0.0.1:8080 \
-BACKEND_TOKEN=<bearer> \
-TELEGRAM_BOT_TOKEN=<bot_id>:<secret> \
-TELEGRAM_ALLOWED_CHAT_IDS=<single_positive_chat_id> \
-python3 -s -m h_ui.surfaces.telegram_fixed
-```
+Send text to submit a prompt. Unix paths such as `/var/log/messages`
+remain text. Use `/start` or `/help` for instructions, `/status` for the
+current session and run, and `/activity [on|off]` to toggle or set Activity.
+The last 512 claimed update IDs and the Activity preference survive
+restarts in an atomic mode-`0600` file under `$XDG_STATE_HOME/h-ui/fixed/`,
+scoped by bot, provider, session and chat.
 
-Optional for offline demos/tests: `TELEGRAM_API_BASE=http://127.0.0.1:<port>`
-(loopback `http://` only; defaults to `https://api.telegram.org` when unset).
-Optional `XDG_STATE_HOME` controls where the private `0600` per-bot state file
-(last 512 claimed `update_id`s and `/activity` preference) is persisted
-(`$XDG_STATE_HOME/h-ui/fixed/`, fallback `~/.local/state/h-ui/fixed/`).
+The eyes receipt follows admission even with Activity off. With tools and
+Activity enabled, a rolling timeline shows up to 12 steps without tool
+arguments or output. A separate plain-text message carries the answer.
+Other turns stay in one bubble. Long final answers split losslessly at
+4,000 UTF-16 units. Stop or `/cancel` preserves partial text as stopped.
 
-### Presence Check, Validation & Exit Codes
+## Narrow service API
 
-- Importing `h_ui.surfaces.telegram_fixed` (e.g. under `python3 -I` in launcher
-  `check` mode) has **zero side effects** — it reads no env vars, opens no
-  sockets, and spawns no threads.
-- `BACKEND_URL` and optional `TELEGRAM_API_BASE` must be loopback `http://`
-  (`127.0.0.1`, `localhost`, `::1`) without credentials, query, or fragment.
-- `TELEGRAM_ALLOWED_CHAT_IDS` must contain **exactly one** positive integer ID.
-- Exit codes:
-  - `0`: normal shutdown (`SIGINT` / `SIGTERM`, stops promptly well within 5 s)
-  - `2`: invalid configuration or backend startup/capabilities failure
-  - `1`: Telegram startup or fatal polling error (exits promptly; never hangs)
+The client checks capabilities at startup. The adapter also exposes a
+liveness check. All routes under `/api/v1` require bearer authentication.
 
-## Narrow Backend API (`h-agent-core 3dfc7df0` / `b92064e`)
+| Request | Purpose |
+| --- | --- |
+| `GET /healthz` | Check for `{"ok": true}` |
+| `GET /api/v1/capabilities` | Read the fixed session and provider |
+| `POST /api/v1/runs` | Send only `{"prompt": "..."}`. A 202 admits the run. A 409 means busy. A 503 permits a manual retry. |
+| `GET /api/v1/runs/{id}/events?after=N` | Resume SSE after the last sequence. On 410, recover via run lookup. |
+| `GET /api/v1/runs/{id}` | Read the current status and terminal result when available |
+| `POST /api/v1/runs/{id}/cancel` | Request cancellation with an empty body. A 409 means the run already finished. |
 
-Only `GET /healthz` is unprefixed; every other route uses the `/api/v1` prefix
-and requires `Authorization: Bearer <token>`:
+The server retains four runs and up to 512 events or 4 MiB per run.
+Lost submission responses and unavailable run IDs can leave an uncertain
+outcome. The client never resends these prompts automatically.
+A storage failure produces a warning and retains any response actually
+provided by the service.
 
-- `GET /healthz` -> `200 {"ok": true}`
-- `GET /api/v1/capabilities` -> `{"session": "<name>", "provider": "<name>"}`
-- `POST /api/v1/runs` with exact JSON body `{"prompt": "..."}` (`Content-Type: application/json`) -> `202 {"run_id", "status"}` (`409` busy;
-  `503` runner failed to start within 10 s -> rejected submit with safe message
-  allowing manual user retry, never auto-retried)
-- `GET /api/v1/runs/<id>` -> `{"run_id", "status", "result"?}`
-- `GET /api/v1/runs/<id>/events?after=<N>` -> SSE (`id: <sequence>`, `data: <JSON>`);
-  server retains only the last 4 runs and last 512 events (4 MiB) per run:
-  `410` (`replay_expired`) falls back to polling `GET /api/v1/runs/<id>` for
-  the result; `404` (`not_found`) or lost `POST` ends `uncertain` without
-  resubmitting. Terminal `run.failed` in the narrow service carries
-  `error: {code, message}` only (no `response`, including for `storage_failed`);
-  the surface shows the safe failure plus a persistence warning without
-  inventing answer text (and preserves a `response` only defensively if a
-  terminal ever carries one).
-- `POST /api/v1/runs/<id>/cancel` (empty body) -> `202` running, `409`
-  (`finished`) already finished (read `GET /api/v1/runs/<id>`), `404`
-  (`not_found`) unknown/evicted run
+## Verification
 
-## Offline QA Demo
-
-Run with zero external network or Telegram traffic (the loopback Bot API
-recorder and narrow SSE fixture live strictly under `tools/`, never in the
-shipped `h_ui` package). Scenario 5 demonstrates the realistic narrow-service
-`410 replay_expired` -> `GET` recovery with `storage_failed` carrying no
-`response`; Scenario 6 is explicitly labelled **`[SYNTHETIC]`** to exercise
-defensive preservation if a `storage_failed` terminal ever carries a
-`response`:
+Run the suite and demo from the checkout. The demo uses local HTTP
+servers for both the Bot API and the narrow service.
 
 ```sh
+python -m tools.run_tests
 python3 -s tools/demo_telegram_fixed.py
 ```
 
-Optional live loopback check against a running `h-agent-core/single-serve`:
+For the opt-in live test, supply `H_UI_TEST_SINGLE_SERVE_URL` and
+`H_UI_TEST_SINGLE_SERVE_TOKEN` through a private environment and rerun
+the suite. It sends a prompt to the specified disposable h-agent session
+using a loopback Bot API. No real Telegram account is needed.
+
+For an offline archive check, use a venv with setuptools and wheel-building
+support installed. Run outside the checkout.
 
 ```sh
-python3 -s tools/demo_telegram_fixed.py \
-  --backend-url http://127.0.0.1:<port> \
-  --backend-token-file /path/to/h-agent-serve.token
+python3 -m pip install --no-index --no-build-isolation /path/to/h-ui.tar.gz
+python3 -I -c "import h_ui.surfaces.telegram_fixed"
 ```
-
-(`--backend-token <bearer>` is also accepted.)
