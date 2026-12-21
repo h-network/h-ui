@@ -16,7 +16,8 @@ Build one small, clean, capability-driven Telegram UI specifically for standalon
 - **Reuses proven lean primitives verbatim:** `h_ui/surfaces/telegram/api.py` (stdlib transport, split `429` retry policy, `abort_poll`, lossless 4,000 UTF-16 splitter, lone-surrogate sanitization, secret redaction), `access.py` (single-decision routing, fail-closed private-chat `AccessGate`), and `bubble.py` (`LiveBubble`, `👀` receipt, 12-step HTML Activity `M1` + separate plain answer `M2`, non-blocking `Stop`, bounded O(1) `_BoundedText`).
 - **Strictly capability-driven:** Every control reflects `GET /api/v1/capabilities` on `6507f4a`. Unsupported or fixed controls are hidden or shown read-only; unavailable CLIs cannot be selected.
 - **Scripted vendor tests only:** All automated tests run against `h-agent-dev`'s scripted vendor fixture on loopback + loopback Bot API (zero real inference, zero real Telegram traffic).
-- **Explicitly out of scope:** Local Piper voice (post-PoC), attachments (post-PoC; `6507f4a` accepts UTF-8 text prompts only), group chats (private positive chat IDs only), Mini App Dashboard, and `--manage` host-consent / probe / MCP write UI.
+- **Read-only discovery in scope; privileged `--manage` controls deferred:** `GET /accounts` and `GET /profiles` read-only discovery and capability-gated per-turn selection are **in scope**. Privileged `--manage` operations (`accounts` prepare/status, `probe`, `mcp`, `log`, and local-consent `host` jobs) are **deferred (operator decision)** — zero privileged controls in the initial build.
+- **Explicitly out of scope:** Local Piper voice (post-PoC), attachments (post-PoC; `6507f4a` accepts UTF-8 text prompts only), group chats (private positive chat IDs only), and Mini App Dashboard.
 
 ---
 
@@ -51,8 +52,8 @@ Registered on startup filtered to active capabilities:
 | `/effort [level]` | Open effort picker (`Service default` -> omit, `CLI default` -> `""`, plus provider's nonempty levels) or set directly | Active provider has non-empty `efforts[]` |
 | `/memory [turns\|off\|default]` | Open memory depth picker (`Service default`, `Off (0)`, presets up to `limits.history.turns.max`) | `limits.history.turns.max > 0` |
 | `/recall [on\|off]` | Legacy compatibility toggle: any positive/inherited depth -> `0` (`Off`); toggling back -> `None` (inherits service default, does not restore old integer; `Off` still saves exchanges) | `limits.history.turns.max > 0` |
-| `/profile [name]` | Optional picker over active provider's `profiles[]` (note: `agy` excludes `local` profiles on server) | Shown in `/settings`; registered when `len(profiles) > 1` |
-| `/account [name]` | Optional picker over active provider's `accounts[]` | Shown in `/settings`; registered when `len(accounts) > 1` |
+| `/profile [name]` | Read-only discovery (`GET /profiles` / `providers[].profiles`) + capability-gated picker (note: `agy` excludes `local` profiles on server) | In scope; shown in `/settings`, registered when `len(profiles) > 1` |
+| `/account [name]` | Read-only discovery (`GET /accounts` / `providers[].accounts`) + capability-gated picker | In scope; shown in `/settings`, registered when `len(accounts) > 1` |
 | `/usage` | Show last run's raw numeric vendor counters (`Last run (partial)` if `usage_is_incomplete`) + per-CLI session sums of `*tokens` counters since startup | Always (client-aggregated) |
 | `/sessions` | Open paginated private session picker (resume, view history, rename hint, fork, delete, or start fresh) | Always |
 | `/new` | Open explicit confirmation (`✨ Start fresh` / `Cancel`) to create a new conversation | Always |
@@ -73,7 +74,7 @@ Registered on startup filtered to active capabilities:
 ### 3.1 Inline Picker Invariants (All Menus)
 
 - **Compact opaque `callback_data`:** `<nonce>:<index>` (`<= 64` UTF-8 bytes; 12-char `secrets.token_urlsafe(9)` nonce + integer index). No raw session IDs, model names, or cursors ever appear in `callback_data`.
-- **Single-use & message-bound:** Each menu entry is bound to `(chat_id, message_id, nonce)`. Opening a new menu expires the previous pending menu; tapping an action consumes it atomically (double-tap -> `"Expired."`, zero duplicate side effects); wrong message or wrong sender -> rejected silently/safely.
+- **Single-use, owner-, session-, & revision-bound:** Each menu entry is bound to `(chat_id, message_id, active_session_id, snapshot.revision, nonce)`. Opening a new menu or advancing `snapshot.revision` expires stale pending menus; tapping an action consumes it atomically (double-tap -> `"Expired."`, zero duplicate side effects); wrong message or wrong sender -> rejected silently/safely. All mutating intents carry a `dedup_key`.
 - **Pagination:** `PAGE_SIZE = 7` items per page with `‹ Back` / `More ›` and `Cancel` (editing the menu in place).
 
 ### 3.2 Picker Details
@@ -85,7 +86,7 @@ Registered on startup filtered to active capabilities:
      - `local_endpoint_incomplete` -> `local endpoint missing model`
      - `local_endpoint_unsupported` -> `local inference unsupported`
      - `local_endpoint_token` -> `local endpoint requires token-free provider`
-   - **CLI switch semantics (confirmed keep):** Keeps the active conversation (`conversation_id`) and `history_turns` (`Memory`), and resets CLI-specific overrides (`model`, `effort`, `account`, and incompatible `profile`, e.g. switching to `agy` when a `local` profile is selected).
+   - **CLI switch semantics (confirmed keep):** Keeps the active conversation (`conversation_id`) and **all** history overrides (`history_turns`, `history_budget_bytes`, `history_age`), and resets CLI-specific overrides (`model`, `effort`, `account`, and incompatible `profile`, e.g. switching to `agy` when a `local` profile is selected).
 2. **Model Picker (`/model`):**
    - `model.fixed` present -> **no picker**; replies `"Model is fixed by the backend: <fixed>."` and omits `model` on `POST /api/v1/runs` (sending another model would trigger `409 model_fixed`).
    - `model.allowed == []` -> replies `"Model selection is disabled by the backend."`
@@ -99,21 +100,25 @@ Registered on startup filtered to active capabilities:
    - Marks the active choice with `●` (distinguishing `None` vs `""`).
 4. **Memory Picker (`/memory`):**
    - Built from `limits.history.turns` (`default: 3`, `max: 64`): `Service default (<default> turns)` -> `None`, `Off (0 — still saves)` -> `0`, plus clean presets (`1`, `3`, `5`, `10`, `20`, `40`, `64`, filtered to `<= max`), plus direct `/memory <N>` validation (`0 <= N <= max`).
-5. **Profile & Account Pickers (via `/settings`, `/profile`, `/account`):**
-   - Shown only when `len(profiles) > 1` or `len(accounts) > 1` for the active provider. `Service default` (`None`) + discovered names only (no free-text arbitrary paths).
+5. **Profile & Account Pickers (in scope — read-only discovery via `/settings`, `/profile`, `/account`):**
+   - Backed by `GET /api/v1/profiles`, `GET /api/v1/accounts`, and `providers[cli].profiles/accounts` (read-only discovery only; no `--manage accounts` prepare/status).
+   - Shown in `/settings` and as pickers when `len(profiles) > 1` or `len(accounts) > 1` for the active provider. `Service default` (`None`) + discovered names only (no free-text arbitrary paths).
 
 ### 3.3 Session Management (`/sessions`, `/new`, `/rename`, `/fork`, `/delete`)
 
-- **Owner-bound private session index (security invariant):** `h-ui` maintains its own per-owner session index (`conversation_id` -> `label`, monotonic `last_chat_number`, `active_session_id`) in its `0600` atomic state file. It **never** populates a chat's `/sessions` picker from scope-wide `GET /api/v1/sessions` (preventing cross-chat disclosure if multiple chats ever share a service).
-- **`/sessions` picker:** Lists this chat's sessions (newest-active first, `●` on active, paginated at 7), plus compact action buttons at the bottom: `✨ Start fresh`, `📜 History`, `🧬 Fork` (when active session exists), and `🗑 Delete` (when active session exists).
-- **`/new` (explicit confirmation):** Opens inline confirm (`✨ Start fresh` / `Cancel`). On confirm: allocates a fresh opaque `hui-<nonce>` with monotonic label `Chat N` and makes it active. Does **not** call the backend until the first prompt commits (per `docs/serve.md`, first successful commit creates the transcript).
-- **`/rename <Name>`:** Validates 1–48 printable non-empty unique chars (spaces/Unicode allowed). Updates the **display label in the owner-bound session index** without moving the server's ASCII `conversation_id` filename via `POST /api/v1/sessions/{id}/rename` (which only accepts `[A-Za-z0-9_.-]` and returns `404` before the first committed turn). Works identically on both new and committed chats.
-- **`/fork`:** Calls `POST /api/v1/sessions/{active_id}/fork` with `{"conversation_id": "hui-<nonce>"}`. On `200`, records the forked session (`<label> (fork)` or `Chat N`) in the owner's index and switches to it. On `404` (no committed exchanges yet), informs the user `"Nothing to fork yet — send a message first."` On `409 session_exists` or error, preserves current state safely.
+- **Owner-bound private session index (security invariant — approved by `h-ui-dev`):** `h-ui` maintains its own per-owner session index (`conversation_id` -> `label`, `committed: bool`, `missing: bool`, monotonic `last_chat_number`, `active_session_id`) in its `0600` atomic state file. On first prompt with an empty index, `h-ui` allocates a **fresh local `Chat 1` with a random `hui-<nonce>` ID** and **never auto-imports `capabilities.session`** (the host CLI's startup transcript) or raw scope-wide `GET /api/v1/sessions` (preventing cross-client or cross-chat disclosure).
+- **`/sessions` picker:** Lists this chat's sessions (newest-active first, `●` on active, marking any flagged-missing committed session, paginated at 7), plus compact action buttons at the bottom: `✨ Start fresh`, `📜 History`, `🧬 Fork` (when active session is committed), and `🗑 Delete` (when active session exists).
+- **`/new` (explicit confirmation):** Opens inline confirm (`✨ Start fresh` / `Cancel`) bound to `(owner, session_id, revision)`. On confirm: allocates a fresh opaque `hui-<nonce>` with monotonic label `Chat N` (`committed=False`) and makes it active. Does **not** call the backend until the first prompt commits (per `docs/serve.md`, first successful commit creates the transcript).
+- **`/rename <Name>`:** Validates 1–48 printable non-empty unique chars (spaces/Unicode allowed). Updates **only** the owner-private Unicode display label in the session index, preserving the opaque `hui-<nonce>` `conversation_id`. Works identically on both uncommitted and committed chats. (See §3.5 for `POST /sessions/{id}/rename`.)
+- **`/fork`:** Calls `POST /api/v1/sessions/{active_id}/fork` with `{"conversation_id": "hui-<nonce>"}`. On `200`, records the forked session (`<label> (fork)` or `Chat N`, `committed=True`) in the owner's index and switches to it. On `404` (no committed exchanges yet), informs the user `"Nothing to fork yet — send a message first."` On `409 session_exists` or error, preserves current state safely.
 - **`/delete` (explicit confirmation, failure-safe):**
-  - Never one-tap. Opens inline confirmation bound to `(chat_id, message_id, active_session.id, nonce)`: `"Delete '<label>'? This removes its saved history."` with `[🗑 Confirm delete, Cancel]`.
-  - Dispatches `DeleteSession(chat_id, session_id, confirmed=True)` -> `DELETE /api/v1/sessions/{id}`.
-  - On `200` (forgotten) **or** `404` (session had zero committed exchanges on disk): removes the session from the owner's index and sets `active_session = None` (`No active chat` — does **not** silently jump back to an older chat; the next prompt creates a fresh `Chat N` unless the user resumes one via `/sessions`).
-  - On any error (`409` busy, `500`, `503`, network error, or stale `session_id` no longer active): **preserves** the session in the index and replies with a safe error.
+  - Never one-tap. Opens inline confirmation bound to `(chat_id, message_id, active_session.id, snapshot.revision, nonce)`: `"Delete '<label>'? This removes its saved history."` with `[🗑 Confirm delete, Cancel]`.
+  - Dispatches `DeleteSession(chat_id, session_id, dedup_key, confirmed=True)`:
+    - **Uncommitted session (`committed == False`) with no outstanding uncertain turn:** deleted locally cleanly (no server transcript exists) -> removed from index, `active_session = None` (`No active chat`).
+    - **Known committed session (`committed == True`):** calls `DELETE /api/v1/sessions/{id}`:
+      - `200` (`forgotten`): removes from owner index and sets `active_session = None` (`No active chat` — does **not** silently jump back to an older chat; the next prompt creates a fresh `Chat N` unless the user resumes one via `/sessions`).
+      - **`404` for a known committed ID:** **preserves** the session in the owner's index, marks it `missing=True`, and warns the user that the server transcript is missing (e.g. removed or moved externally) instead of silently dropping it.
+      - Any other failure (`409` busy, `500`, `503`, network error, or stale `session_id`/`revision`): **preserves** the session in the index and replies with a safe error.
 
 ### 3.4 History View (`/history`)
 
@@ -129,6 +134,17 @@ Backed by `GET /api/v1/sessions/{id}/history?limit=5&before=<cursor>` (`6507f4a`
   - `404` (uncommitted session) or empty `exchanges` -> `"No saved exchanges yet in this chat."`
   - `503 history_unavailable` -> `"History is currently unavailable."`
   - `400 invalid_cursor` -> `"History cursor expired. Run /history again."`
+
+### 3.5 Open: `POST /sessions/{id}/rename` Coverage
+
+`h-ui-dev` approved label-only `/rename` for the initial build and is taking the server-side rename alternative to the operator:
+
+- **Current approved design:** `/rename <Name>` updates only the owner-private Unicode display label while keeping the opaque `hui-<nonce>` `conversation_id` unchanged (works before first commit, allows spaces/Unicode, zero server-side key churn).
+- **Alternative (calling `POST /api/v1/sessions/{id}/rename` to move a committed transcript to a fresh `conversation_id` key):** Carrying server-side transcript key moves adds material complexity for no Telegram UX gain:
+  1. **Atomic index remap:** `h-ui` must atomically remap `old_id -> new_id` across active selection, pending menus, and persisted state.
+  2. **Uncertain move reconciliation:** If the HTTP response to `POST /sessions/{id}/rename` is lost, neither old nor new key is confirmed without probing both and reconciling state.
+  3. **Stale handles:** Any cached `run_id` / `CheckRunStatus` / pending confirmation referencing the old `conversation_id` becomes stale.
+  4. **Other clients:** Moving a transcript key on disk breaks any external CLI or companion client referencing the previous `conversation_id` (`docs/serve.md`: *"Coordinate renames with other clients"*).
 
 ---
 
@@ -179,33 +195,43 @@ Backed by `GET /api/v1/sessions/{id}/history?limit=5&before=<cursor>` (`6507f4a`
 | Per-turn `model` (`fixed`, `allowed`, `preferences`) | **Supported & capability-gated** | Fixed = read-only; `allowed=[]` = hidden; `allowed=null` = suggestions + `/model <name>`. |
 | Per-turn `effort` (`efforts[]` starting with `""`) | **Supported & capability-gated** | Driven by `capabilities.providers[cli].efforts`; `None` omits, `""` = CLI default. |
 | Per-turn `history_turns` (`0..64`) + `/recall` toggle | **Supported & capability-gated** | Bounded by `capabilities.limits.history.turns` (`default: 3`, `max: 64`). |
-| Per-turn `profile` & `account` discovery (`providers[].profiles/accounts`, `GET /profiles`, `GET /accounts`) | **Supported & capability-gated** | Shown in `/settings`; optional picker when >1 option for active provider. |
+| Per-turn `profile` & `account` discovery (`providers[].profiles/accounts`, `GET /profiles`, `GET /accounts`) | **Supported & capability-gated (in scope)** | Read-only discovery in scope (confirmed by `h-ui-dev`); shown in `/settings` and as pickers when `> 1` option exists for the active provider. |
 | Host settings display (`skip_permissions`, `mcp_injection`, `capture`, `idle_compaction`, `claude_tools`, `local_endpoint`, `startup_profile`) | **Supported (always on)** | Read-only display in `/settings` from `capabilities.settings`. |
-| Multi-session `conversation_id`, `DELETE /sessions/ID`, `POST /sessions/ID/fork`, `GET /sessions/ID/history?limit=&before=` | **Supported (always on)** | Wired to `/sessions`, `/new`, `/delete`, `/fork`, `/history`. |
+| Multi-session `conversation_id`, `DELETE /sessions/ID`, `POST /sessions/ID/fork`, `GET /sessions/ID/history?limit=&before=` | **Supported (always on)** | Wired to `/sessions`, `/new`, `/delete`, `/fork`, `/history` (`POST /sessions/ID/rename` deferred — see §3.5). |
 | Terminal `usage` & `usage_is_incomplete` | **Supported (per-run field)** | **Client-owned aggregation** for cumulative per-CLI `/usage` session totals. |
-| Owner-bound private session index & friendly display labels (`/rename <Name>`, `Chat N`) | **Not in server contract** | **Client-owned** in `0600` state file (never lists scope-wide `GET /sessions` to another chat; avoids ASCII-only server `POST /sessions/ID/rename`). |
+| Owner-bound private session index & friendly display labels (`/rename <Name>`, `Chat N`) | **Not in server contract** | **Client-owned** in `0600` state file (fresh `Chat 1` with random `hui-<nonce>`; never auto-imports `capabilities.session` or lists scope-wide `GET /sessions`). |
 | Per-chat authorization (`AccessGate`), persisted `update_id` dedup, `/activity` toggle, keyboard hide/show | **Not in server contract** | **Client-owned** (`docs/serve.md`: no per-chat auth, no submission dedup, no client prefs). |
-| Per-turn `history_budget_bytes` & `history_age` UI pickers | **Supported by API** | Defaults shown in `/settings`; omitted from keyboard to keep UI compact (can add `/memory` flags later if operator asks). |
-| Management groups (`--manage read,log,accounts,probe,mcp,host`) | **Capability-gated (`403` when disabled)** | Out of Telegram chat GUI scope for now (read-only group list in `/settings`; never trigger host consent or destructive MCP/probe ops from Telegram without explicit operator design). |
+| Per-turn `history_budget_bytes` & `history_age` | **Supported by API** | Defaults & active values shown in `/settings` (`SetHistoryBudget` / `SetHistoryAge` supported in controller); kept off main keyboard to stay compact. |
+| Management groups (`--manage`: `accounts` prepare/status, `probe`, `mcp`, `log`, local-consent `host` jobs) | **Capability-gated (`403` when disabled)** | **Deferred, operator decision** (confirmed by `h-ui-dev`): zero privileged controls in the initial build (read-only group summary in `/settings` only). |
 | Host-only ops (`account.login`, `tui`, `native.fork`, `native.resume`, `install`, `serve` flags, raw vendor flags) | **Not covered by HTTP API** | Local host terminal only (per `capabilities.management.host_only`). |
 | Concurrent runs across chats / queuing | **Not covered (1 job/server)** | Server runs one job at a time; second request gets `409 busy`. |
 | Voice (Piper Bryce), attachments, group chats, off-loopback TLS, office/`h-mesh` | **Not covered / out of scope** | Loopback HTTP text-only standalone `h-agent` client. |
 
 ---
 
-## 6. Surface <-> Controller Boundary (Coordinated with `h-ui-core`)
+## 6. Surface <-> Controller Boundary (Aligned with `h-ui-core`)
 
-Aligned with `docs/DESIGN-greenfield.md` (single `h-agent` adapter + thin controller/state + Telegram surface, zero office/mesh abstractions):
+Aligned verbatim with `docs/DESIGN-greenfield.md` (single `h-agent` adapter + thin controller/state + Telegram surface, zero office/mesh abstractions):
 
-- **Snapshots (`ChatSnapshot`):** `chat_id`, `startup_session`, `default_provider`, `providers` (with `installed`, `available`, `reason`, `streaming`, `efforts`, `model_fixed`, `model_allowed`, `model_preferences`, `accounts`, `profiles`), `settings` (`HostSettings`), `history_limits` (`HistoryLimits`), `selected_provider`, `active_session` (`SessionRef(id, label, committed)`), `sessions_count`, `tuning` (`model`, `effort`, `history_turns`, `account`, `profile`), `activity_enabled`, `active_turn_id`, `effective_actions`.
-- **Intents (synchronous on per-chat FIFO worker except `CancelTurn` which runs immediately on polling thread):**
-  - `GetSnapshot`, `SubmitPrompt(chat_id, text, dedup_key)` -> `turn_id | None`, `CancelTurn(chat_id, turn_id)` -> `bool`, `CheckRunStatus(chat_id, turn_id)` -> `StatusCheckResult`
-  - `SelectProvider`, `SetModel`, `SetEffort`, `SetMemory`, `SetProfile`, `SetAccount`, `SetActivity` -> `ChatSnapshot`
-  - `ListSessions`, `NewSession`, `SelectSession`, `RenameSession`, `ForkSession`, `DeleteSession(..., confirmed=True)` -> `ChatSnapshot` / `tuple[SessionRef, ...]`
-  - `GetHistory(chat_id, session_id, limit=5, before=None)` -> `HistoryPage`
+- **Snapshots (`ChatSnapshot`):**
+  - `chat_id: str`, `revision: int`, `startup_session: str`, `default_provider: str`
+  - `providers: tuple[ProviderInfo, ...]` (`name`, `installed`, `available`, `reason`, `streaming`, `efforts: tuple[str, ...]` starting with `""`, `model_fixed`, `model_allowed`, `model_preferences`, `accounts`, `profiles`)
+  - `settings: HostSettings` (`skip_permissions`, `mcp_injection`, `capture`, `idle_compaction`, `claude_tools`, `local_endpoint`, `startup_profile`)
+  - `history_limits: HistoryLimits` (`turns_default`, `turns_max`, `budget_bytes_default`, `budget_bytes_max`, `age_seconds_default`, `age_seconds_max`)
+  - `selected_provider: str | None`, `active_session: SessionRef | None` (`id`, `label`, `committed`, `missing`), `sessions_count: int`
+  - `tuning`: `model: str | None`, `effort: str | None` (`""` = CLI default, `None` = omit), `history_turns: int | None` (`0` = recall off, `None` = inherit), `history_budget_bytes: int | None`, `history_age: str | None`, `account: str | None`, `profile: str | None`
+  - `activity_enabled: bool`, `active_turn_id: str | None`, `effective_actions: frozenset[str]`
+- **Intents (synchronous on per-chat FIFO worker except `CancelTurn` which runs immediately on polling thread; all mutations carry `dedup_key` and confirmed menu actions bind `(owner, session_id, revision)`):**
+  - `GetSnapshot(chat_id)` -> `ChatSnapshot`
+  - `SubmitPrompt(chat_id, text, dedup_key)` -> `turn_id | None` (`prompt_ref` stays strictly on the Telegram surface keyed by `turn_id`, never on wire or in core)
+  - `CancelTurn(chat_id, turn_id)` -> `bool`, `CheckRunStatus(chat_id, turn_id)` -> `StatusCheckResult` (never emits a second `TurnTerminal`)
+  - `SelectProvider(chat_id, provider, dedup_key)` -> `ChatSnapshot` (retains all history overrides; clears CLI-specific tuning)
+  - `SetModel`, `SetEffort`, `SetMemory(chat_id, history_turns, dedup_key)`, `SetHistoryBudget(chat_id, history_budget_bytes, dedup_key)`, `SetHistoryAge(chat_id, history_age, dedup_key)`, `SetProfile`, `SetAccount`, `SetActivity` -> `ChatSnapshot`
+  - `ListSessions(chat_id)` -> `tuple[SessionRef, ...]`, `NewSession(chat_id, dedup_key)` -> `ChatSnapshot`, `SelectSession(chat_id, session_id, dedup_key)` -> `ChatSnapshot`, `RenameSession(chat_id, session_id, label, dedup_key)` -> `ChatSnapshot`, `ForkSession(chat_id, session_id, dedup_key)` -> `ChatSnapshot`, `DeleteSession(chat_id, session_id, dedup_key, *, confirmed=False, expected_revision=None)` -> `ChatSnapshot`
+  - `GetHistory(chat_id, session_id, *, limit=5, before=None)` -> `HistoryPage`
   - `GetUsage(chat_id)` -> `UsageSnapshot`, `Shutdown(timeout_s=3.0)`
 - **UiEvents (emitted non-blockingly into per-chat FIFO event worker):**
-  - `TurnStarted`, `TurnAccepted`, `TurnBusy`, `TurnRejected`, `TurnStopping`, `TurnProgress`, `TurnTextDelta`, `TurnTextReplace`, `TurnTerminal`, `StateChanged`.
+  - `TurnStarted(chat_id, turn_id, provider, cancellable)`, `TurnAccepted(chat_id, turn_id, run_id)`, `TurnBusy(chat_id, turn_id)`, `TurnRejected(chat_id, turn_id, reason_code, message)`, `TurnStopping(chat_id, turn_id)`, `TurnProgress(chat_id, turn_id, kind, call_id, name, state, outcome=None)` (`outcome` optional on tool completion, ignored in Telegram Activity rendering), `TurnTextDelta(chat_id, turn_id, segment_id, delta)`, `TurnTextReplace(chat_id, turn_id, segment_id, text)`, `TurnTerminal(chat_id, turn_id, outcome, final_text, error_code, error_message, storage_failed, can_check_status)`, `StateChanged(chat_id, snapshot)`.
 - **Worker isolation:** Polling thread handles only `AccessGate`, `edited_message` decline, and immediate `CancelTurn` / `bubble.mark_stopping()`. All other commands and events run on per-chat FIFO workers so slow Telegram HTTP never stalls Stop or SSE reads.
 
 ---
@@ -221,10 +247,10 @@ Aligned with `docs/DESIGN-greenfield.md` (single `h-agent` adapter + thin contro
 
 ---
 
-## 8. Open Decisions for `h-ui-dev` Before Coding
+## 8. Open Decisions for `h-ui-dev` / Operator Before Coding
 
 1. **Module entrypoint & `h-agent serve --client telegram` handoff:** `h_agent_serve_cli.py` in `6507f4a` launches `h_ui.surfaces.telegram_fixed` with env-only config (`BACKEND_URL`, `BACKEND_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_IDS` = 1 positive ID, `XDG_STATE_HOME`, optional `TELEGRAM_API_BASE`). Should the greenfield full client:
    - **(A)** replace the implementation behind `h_ui.surfaces.telegram_fixed` (so `h-agent serve --client telegram SESSION` immediately gets the full GUI with zero `h-agent` launcher change, still degrading gracefully if pointed at a narrow backend), OR
    - **(B)** live under a new module (e.g. `h_ui.surfaces.telegram`) while `h-agent` updates `CLIENT_MODULE`?
-2. **Startup `session` from `GET /api/v1/capabilities`:** On first boot with an empty local state store, should the client adopt `capabilities.session` (e.g. `"research"`) as the initial active session in the owner's index (so Telegram shares the CLI's default `SESSION` transcript seamlessly), and allocate `hui-<nonce>` only on `/new` and `/fork`? *(Recommended: yes — matches `docs/serve.md`.)*
-3. **Profile & Account controls:** Keep `/profile` and `/account` as `/settings`-linked commands (registered only when `> 1` choice exists for the active provider), or omit them from the first implementation pass until requested?
+2. **`POST /sessions/{id}/rename` coverage (§3.5):** Label-only `/rename` is approved for the initial build; operator decision pending on whether server-side transcript key move is ever wanted given the remap/reconciliation/stale-handle cost.
+3. **Privileged `--manage` groups:** Confirmed deferred (`accounts` prepare/status, `probe`, `mcp`, `log`, local-consent `host` jobs) pending operator decision; zero privileged controls in the initial build.
