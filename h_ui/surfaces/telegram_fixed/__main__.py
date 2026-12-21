@@ -1,0 +1,75 @@
+"""Entry point: `PYTHONPATH=<h-ui> python3 -s -m h_ui.surfaces.telegram_fixed`.
+
+Exit codes:
+- 0: normal shutdown (SIGINT / SIGTERM)
+- 2: invalid environment configuration or backend startup failure
+- 1: Telegram API startup or fatal polling failure
+"""
+from __future__ import annotations
+
+import signal
+import sys
+import threading
+
+from h_ui.surfaces.telegram.api import TelegramApi, TelegramError
+
+from .adapter import FixedAgentClient, FixedBackendError
+from .config import FixedConfigError, load_fixed_config
+from .surface import FixedTelegramSurface
+
+
+def main() -> int:
+    try:
+        config = load_fixed_config()
+    except FixedConfigError as exc:
+        print(f"h-ui telegram_fixed: {exc}", file=sys.stderr)
+        return 2
+
+    client = FixedAgentClient(config.backend_url, config.backend_token)
+    try:
+        caps = client.capabilities()
+    except FixedBackendError as exc:
+        print(f"h-ui telegram_fixed: backend unavailable ({exc})", file=sys.stderr)
+        return 2
+
+    stop = threading.Event()
+    try:
+        api = TelegramApi(
+            config.telegram_bot_token,
+            stop,
+            api_base=config.telegram_api_base,
+        )
+    except TelegramError as exc:
+        print(f"h-ui telegram_fixed: {exc}", file=sys.stderr)
+        return 1
+
+    surface = FixedTelegramSurface(api, client, caps, config.allowed_chat_id, stop)
+
+    def _on_signal(_signum, _frame) -> None:
+        stop.set()
+        api.abort_poll()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):
+            pass
+
+    print(
+        f"h-ui telegram_fixed · {caps.provider} ({caps.session}) · Ctrl+C to stop",
+        flush=True,
+    )
+    try:
+        surface.run_polling()
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    except TelegramError as exc:
+        print(f"h-ui telegram_fixed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        surface.stop(timeout_s=2.0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

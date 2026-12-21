@@ -1,0 +1,82 @@
+# Fixed-Session Standalone Telegram PoC (`h_ui.surfaces.telegram_fixed`)
+
+Narrow standalone Telegram surface for a single fixed positive private chat ID
+and a single fixed loopback `h-agent` conversation (ticket `64e57e90`, narrow
+API `h-agent-core 3dfc7df0` / `b92064e`).
+
+## Scope
+
+- **Supported:** text prompts (including Unix paths), best-effort `👀` receipt
+  after backend admission, streaming text + rolling 12-step HTML Activity (`M1`,
+  tool names/states only) with separate plain-text answer (`M2`), non-blocking
+  inline `⏹ Stop` and `/cancel`, and authoritative final delivery (`completed`,
+  `cancelled` with partial text, `failed` with `storage_failed` response
+  preservation, `503` start failure allowing manual user retry, `uncertain`
+  without automatic resubmission).
+- **Omitted by design:** target/CLI/session/model/effort/memory/usage/settings
+  switching, persistent reply keyboard, `h_ui.core` dependency, attachments,
+  voice, and group chats.
+
+## Launch & Launcher Compatibility
+
+Runs strictly from environment variables (ignores `sys.argv` completely) via
+either `python3 -s -m h_ui.surfaces.telegram_fixed` or
+`runpy.run_module("h_ui.surfaces.telegram_fixed", run_name="__main__")` under
+`python3 -I`:
+
+```sh
+PYTHONPATH=/path/to/h-ui \
+BACKEND_URL=http://127.0.0.1:8080 \
+BACKEND_TOKEN=<bearer> \
+TELEGRAM_BOT_TOKEN=<bot_id>:<secret> \
+TELEGRAM_ALLOWED_CHAT_IDS=<single_positive_chat_id> \
+python3 -s -m h_ui.surfaces.telegram_fixed
+```
+
+Optional for offline demos/tests: `TELEGRAM_API_BASE=http://127.0.0.1:<port>`
+(loopback `http://` only; defaults to `https://api.telegram.org` when unset).
+
+### Presence Check, Validation & Exit Codes
+
+- Importing `h_ui.surfaces.telegram_fixed` (e.g. under `python3 -I` in launcher
+  `check` mode) has **zero side effects** — it reads no env vars, opens no
+  sockets, and spawns no threads.
+- `BACKEND_URL` and optional `TELEGRAM_API_BASE` must be loopback `http://`
+  (`127.0.0.1`, `localhost`, `::1`) without credentials, query, or fragment.
+- `TELEGRAM_ALLOWED_CHAT_IDS` must contain **exactly one** positive integer ID.
+- Exit codes:
+  - `0`: normal shutdown (`SIGINT` / `SIGTERM`, stops promptly well within 5 s)
+  - `2`: invalid configuration or backend startup/capabilities failure
+  - `1`: Telegram startup or fatal polling error (exits promptly; never hangs)
+
+## Narrow Backend API (`h-agent-core 3dfc7df0` / `b92064e`)
+
+- `GET /healthz`
+- `GET /api/v1/capabilities` -> `{"session": "<name>", "provider": "<name>"}`
+- `POST /runs` `{"prompt": "..."}` -> `202 {"run_id", "status"}` (`409` busy;
+  `503` runner failed to start within 10 s -> rejected submit with safe message
+  allowing manual user retry, never auto-retried)
+- `GET /runs/<id>` -> `{"run_id", "status", "result"?}`
+- `GET /runs/<id>/events?after=<N>` -> SSE (`id: <sequence>`, `data: <JSON>`);
+  server retains only the last 4 runs and last 512 events (4 MiB) per run:
+  `410` replay gap falls back to polling `GET /runs/<id>` for the result;
+  `404` or lost `POST` ends `uncertain` without resubmitting
+- `POST /runs/<id>/cancel` -> `202` running, `409` already finished (read `GET /runs/<id>`)
+
+## Offline QA Demo
+
+Run with zero external network or Telegram traffic (the loopback Bot API
+recorder and narrow SSE fixture live strictly under `tools/`, never in the
+shipped `h_ui` package):
+
+```sh
+python3 -s tools/demo_telegram_fixed.py
+```
+
+Optional live loopback check against a running `h-agent-core/single-serve`:
+
+```sh
+python3 -s tools/demo_telegram_fixed.py \
+  --backend-url http://127.0.0.1:<port> \
+  --backend-token <bearer>
+```
