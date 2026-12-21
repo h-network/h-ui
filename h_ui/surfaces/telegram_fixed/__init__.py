@@ -13,6 +13,7 @@ from .adapter import (
     TerminalOutcome,
 )
 from .config import FixedConfig, FixedConfigError, load_fixed_config
+from .state import FixedStateStore, state_file_path
 from .surface import (
     BUSY_TEXT,
     FIXED_COMMANDS,
@@ -31,6 +32,7 @@ __all__ = [
     "FixedCapabilities",
     "FixedConfig",
     "FixedConfigError",
+    "FixedStateStore",
     "FixedTelegramSurface",
     "START_FAILED_TEXT",
     "StreamItem",
@@ -39,4 +41,5 @@ __all__ = [
     "UNCERTAIN_TEXT",
     "UNSUPPORTED_CMD_TEXT",
     "load_fixed_config",
+    "state_file_path",
 ]

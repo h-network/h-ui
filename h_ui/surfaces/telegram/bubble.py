@@ -1,13 +1,12 @@
 """Live-updating Telegram reply bubble, 👀 receipt, and rolling 12-step Activity.
 
-Invariants (CONTRACT.md §§4-5, CONTRACT-surface.md §5):
+Rendering rules
 - No-tool runs and runs with Activity muted stay in a single plain-text bubble.
 - Tool runs with Activity enabled maintain an HTML-escaped rolling 12-step
   Activity timeline in M1 (tool names and states only — never commands/args/output)
   and stream/deliver the plain-text answer separately in M2 below it.
 - Parallel tools match strictly by non-empty `call_id`.
-- Switching `segment_id` (after tools or on a reconciled AG-UI `messageId`)
-  replaces the draft buffer cleanly instead of concatenating.
+- Switching `segment_id` starts a new draft after a tool call.
 - `mark_stopping()` is non-blocking on the polling thread and clears `Stop` off-thread.
 - Live edits use `retry=False` with ticker backoff on 429; final delivery uses
   `retry=True` and never duplicates on ambiguous network errors.
@@ -453,7 +452,7 @@ class LiveBubble:
             self._flush_live()
 
     def on_text_replace(self, segment_id: str, text: str) -> None:
-        """Replace the live draft with a whole message (Codex or reconciled AG-UI message)."""
+        """Replace the live draft with a whole message."""
         if not isinstance(text, str) or not text:
             return
         flush_now = False

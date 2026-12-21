@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 import secrets
 import sys
 import threading
@@ -23,15 +24,20 @@ from h_ui.surfaces.telegram.bubble import LiveBubble
 from h_ui.surfaces.telegram.keyboard import nonce, parse_command
 
 from .adapter import CancelSignal, FixedAgentClient, FixedBackendError, FixedCapabilities, TerminalOutcome
+from .state import FixedStateStore, MAX_RECENT_UPDATES
 
 BUSY_TEXT = "Still working. Use Stop or /cancel before starting another run."
 START_FAILED_TEXT = "Service could not start the run. Please try again."
 UNCERTAIN_TEXT = "Run outcome unknown. Check history or workspace before repeating the request."
-UNSUPPORTED_CMD_TEXT = "Only prompts and /cancel are supported in this fixed session."
+UNSUPPORTED_CMD_TEXT = "This fixed session supports prompts and /start, /status, /activity, /cancel, /help only."
 FIXED_COMMANDS: list[dict[str, str]] = [
+    {"command": "start", "description": "Show fixed session info and commands"},
+    {"command": "status", "description": "Show fixed session and run status"},
+    {"command": "activity", "description": "Toggle tool activity timeline (on|off)"},
     {"command": "cancel", "description": "Stop the active run"},
+    {"command": "help", "description": "Show available commands"},
 ]
-_MAX_RECENT_UPDATES = 512
+_MAX_RECENT_UPDATES = MAX_RECENT_UPDATES
 
 
 @dataclass
@@ -58,6 +64,7 @@ class FixedTelegramSurface:
         *,
         edit_interval: float = 1.0,
         typing_interval: float = 4.5,
+        state_path: Path | None = None,
     ) -> None:
         if type(allowed_chat_id) is not int or allowed_chat_id <= 0:
             raise ValueError("allowed_chat_id must be a single positive integer.")
@@ -69,16 +76,55 @@ class FixedTelegramSurface:
         self._stop = stop_event if stop_event is not None else threading.Event()
         self._edit_interval = edit_interval
         self._typing_interval = typing_interval
+        self._state = FixedStateStore(state_path) if state_path is not None else None
 
         self._lock = threading.RLock()
         self._active: _ActiveTurn | None = None
-        self._recent_order: deque[int] = deque()
-        self._recent_set: set[int] = set()
+        if self._state is not None:
+            loaded_recent, loaded_activity = self._state.load()
+            self._recent_order: deque[int] = loaded_recent
+            self._recent_set: set[int] = set(loaded_recent)
+            self._activity: bool = loaded_activity
+        else:
+            self._recent_order = deque()
+            self._recent_set = set()
+            self._activity = True
         self._workers: set[threading.Thread] = set()
 
     @property
     def label(self) -> str:
         return self._caps.provider
+
+    @property
+    def activity_enabled(self) -> bool:
+        with self._lock:
+            return self._activity
+
+    def _persist_state_locked(self) -> None:
+        if self._state is not None:
+            self._state.save(self._recent_order, self._activity)
+
+    def _format_help(self) -> str:
+        return (
+            f"Fixed session · {self._caps.provider} ({self._caps.session})\n\n"
+            "Send any message to continue this conversation.\n\n"
+            "Commands:\n"
+            "/status — show session, run, and activity state\n"
+            "/activity [on|off] — show or hide tool activity\n"
+            "/cancel — stop the active run\n"
+            "/help — show this message"
+        )
+
+    def _format_status(self) -> str:
+        with self._lock:
+            run_state = "Working" if self._active is not None else "Idle"
+            act_state = "On" if self._activity else "Off"
+        return (
+            f"Provider: {self._caps.provider}\n"
+            f"Session: {self._caps.session}\n"
+            f"Run: {run_state}\n"
+            f"Activity: {act_state}"
+        )
 
     def _spawn(self, target, *args) -> None:
         def _run() -> None:
@@ -110,7 +156,7 @@ class FixedTelegramSurface:
 
         self._spawn(_work)
 
-    def _claim_update(self, update_id: int) -> bool:
+    def _claim_update(self, update_id: int, *, persist: bool = False) -> bool:
         with self._lock:
             if update_id in self._recent_set:
                 return False
@@ -119,6 +165,8 @@ class FixedTelegramSurface:
             while len(self._recent_order) > _MAX_RECENT_UPDATES:
                 evicted = self._recent_order.popleft()
                 self._recent_set.discard(evicted)
+            if persist:
+                self._persist_state_locked()
             return True
 
     def _request_cancel(self, turn: _ActiveTurn) -> None:
@@ -175,7 +223,7 @@ class FixedTelegramSurface:
             self._spawn(self._send_text, "Send a text message.")
             return
 
-        cmd, _arg = parse_command(text)
+        cmd, arg = parse_command(text)
         if cmd == "cancel":
             with self._lock:
                 turn = self._active
@@ -185,11 +233,46 @@ class FixedTelegramSurface:
                 self._spawn(self._send_text, "No active run.")
             return
 
-        if not self._claim_update(auth.update_id):
+        if cmd in ("start", "help"):
+            if not self._claim_update(auth.update_id):
+                return
+            self._spawn(self._send_text, self._format_help())
+            return
+
+        if cmd == "status":
+            if not self._claim_update(auth.update_id):
+                return
+            self._spawn(self._send_text, self._format_status())
+            return
+
+        if cmd == "activity":
+            norm = arg.strip().lower()
+            if norm not in ("", "on", "off"):
+                if not self._claim_update(auth.update_id):
+                    return
+                self._spawn(self._send_text, "Usage: /activity [on|off]")
+                return
+            with self._lock:
+                if not self._claim_update(auth.update_id):
+                    return
+                if norm == "on":
+                    self._activity = True
+                elif norm == "off":
+                    self._activity = False
+                else:
+                    self._activity = not self._activity
+                state_label = "On" if self._activity else "Off"
+                self._persist_state_locked()
+            self._spawn(self._send_text, f"Activity: {state_label}.")
             return
 
         if cmd is not None:
+            if not self._claim_update(auth.update_id):
+                return
             self._spawn(self._send_text, UNSUPPORTED_CMD_TEXT)
+            return
+
+        if not self._claim_update(auth.update_id, persist=True):
             return
 
         mid = auth.payload.get("message_id")
@@ -205,7 +288,7 @@ class FixedTelegramSurface:
                 self._chat_id,
                 self.label,
                 stop_data,
-                show_activity=True,
+                show_activity=self._activity,
                 edit_interval=self._edit_interval,
                 typing_interval=self._typing_interval,
             )
