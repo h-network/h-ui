@@ -51,17 +51,20 @@ Optional for offline demos/tests: `TELEGRAM_API_BASE=http://127.0.0.1:<port>`
 
 ## Narrow Backend API (`h-agent-core 3dfc7df0` / `b92064e`)
 
-- `GET /healthz`
+Only `GET /healthz` is unprefixed; every other route uses the `/api/v1` prefix
+and requires `Authorization: Bearer <token>`:
+
+- `GET /healthz` -> `200 {"ok": true}`
 - `GET /api/v1/capabilities` -> `{"session": "<name>", "provider": "<name>"}`
-- `POST /runs` `{"prompt": "..."}` -> `202 {"run_id", "status"}` (`409` busy;
+- `POST /api/v1/runs` with exact JSON body `{"prompt": "..."}` (`Content-Type: application/json`) -> `202 {"run_id", "status"}` (`409` busy;
   `503` runner failed to start within 10 s -> rejected submit with safe message
   allowing manual user retry, never auto-retried)
-- `GET /runs/<id>` -> `{"run_id", "status", "result"?}`
-- `GET /runs/<id>/events?after=<N>` -> SSE (`id: <sequence>`, `data: <JSON>`);
+- `GET /api/v1/runs/<id>` -> `{"run_id", "status", "result"?}`
+- `GET /api/v1/runs/<id>/events?after=<N>` -> SSE (`id: <sequence>`, `data: <JSON>`);
   server retains only the last 4 runs and last 512 events (4 MiB) per run:
-  `410` replay gap falls back to polling `GET /runs/<id>` for the result;
+  `410` replay gap falls back to polling `GET /api/v1/runs/<id>` for the result;
   `404` or lost `POST` ends `uncertain` without resubmitting
-- `POST /runs/<id>/cancel` -> `202` running, `409` already finished (read `GET /runs/<id>`)
+- `POST /api/v1/runs/<id>/cancel` (empty body) -> `202` running, `409` already finished (read `GET /api/v1/runs/<id>`)
 
 ## Offline QA Demo
 
@@ -78,5 +81,7 @@ Optional live loopback check against a running `h-agent-core/single-serve`:
 ```sh
 python3 -s tools/demo_telegram_fixed.py \
   --backend-url http://127.0.0.1:<port> \
-  --backend-token <bearer>
+  --backend-token-file /path/to/h-agent-serve.token
 ```
+
+(`--backend-token <bearer>` is also accepted.)
