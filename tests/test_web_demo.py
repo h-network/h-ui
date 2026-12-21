@@ -1,0 +1,126 @@
+"""Offline demo checks. Never bind a LAN address during the suite."""
+from contextlib import closing
+import http.client
+import json
+import os
+import select
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from h_ui.surfaces.web.policy import Config
+from tests.test_web_gateway import ROOT, SESSION, bind, environment
+from tools.demo_web import launch_web_demo
+from tools.web_demo_server import DemoServer, demo_address
+
+LAN_BIND = "172.16.1.79:8787"
+
+
+class DemoPolicy(unittest.TestCase):
+    def test_literal_scope_and_product_isolation(self):
+        for bad in ("0.0.0.0:8000", "[::]:8000", "localhost:8000", "example.org:8080",
+                    "172.16.1.79", "172.16.1.79:7999", "172.16.1.79:9000", "172.16.1.79:08888",
+                    "172.16.2.1:8080", "172.16.1.255:8080", "172.16.0.0:8000",
+                    "0:8080", "127.0.0.1:0", "[::1%lo]:8080", "127.0.0.1:80/"):
+            with self.assertRaises(ValueError):
+                with launch_web_demo(demo_bind=bad):
+                    self.fail("unsafe bind")
+        self.assertEqual(demo_address(LAN_BIND), ("172.16.1.79", 8787))
+        self.assertEqual(demo_address("[::1]:8000"), ("::1", 8000))
+        env = environment("/tmp", "http://127.0.0.1:8765", "test-token")
+        env["H_UI_WEB_BIND"] = LAN_BIND
+        with self.assertRaises(ValueError):
+            Config.load(env)
+        with self.assertRaises(ValueError):
+            with launch_web_demo(bind=LAN_BIND):
+                self.fail("loopback bind enabled LAN")
+        result = subprocess.run([sys.executable, "-m", "h_ui.surfaces.web"], cwd=ROOT, env=env,
+                                capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b"", b""))
+
+    def test_no_missing_or_blank_child_credentials(self):
+        with tempfile.TemporaryDirectory() as work:
+            for name in ("BACKEND_TOKEN", "H_UI_WEB_LAUNCH_TOKEN"):
+                for bad in (None, ""):
+                    env = environment(work, "http://127.0.0.1:8765", "test-token")
+                    if bad is None:
+                        del env[name]
+                    else:
+                        env[name] = bad
+                    with self.assertRaises((ValueError, KeyError)):
+                        Config.for_listener(env, demo_address(LAN_BIND))
+
+    def test_demo_peer_and_exact_plain_http_read_policy(self):
+        # Exercise the LAN policy without opening any remote socket.
+        server = object.__new__(DemoServer)
+        server.lan, server.tls = True, None
+        server.origin = "http://" + LAN_BIND
+        self.assertTrue(server.allowed_peer("172.16.0.2"))
+        self.assertFalse(server.allowed_peer("172.16.2.1"))
+        self.assertFalse(server.allowed_peer("::1"))
+        class Read:
+            def _one(self, header):
+                return self.referrer if header == "Referer" else None
+        req = Read()
+        for req.referrer in (None, "http://localhost/", server.origin + "/extra", server.origin + ".invalid/"):
+            self.assertFalse(server.same_origin_read(None, req))
+        req.referrer = server.origin + "/"
+        self.assertTrue(server.same_origin_read(None, req))
+        server.tls = True
+        self.assertFalse(server.same_origin_read(None, req))
+
+
+@unittest.skipUnless(os.environ.get("H_UI_AGENT_SOURCE"), "requires scripted single-serve")
+class ScriptedDemo(unittest.TestCase):
+    def test_https_cookie_host_origin_and_launch(self):
+        target = bind()
+        with launch_web_demo(demo_bind=target, tls=True) as demo:
+            self.assertEqual(demo.origin, "https://" + target)
+            # Trust only the just-created, disposable loopback certificate.
+            cert = ssl.get_server_certificate(("127.0.0.1", int(target.split(":")[1])), timeout=3)
+            ctx = ssl.create_default_context(cadata=cert)
+            def post(payload, **overrides):
+                headers = {"Host": target, "Content-Type": "application/json", "Origin": demo.origin, **overrides}
+                with closing(http.client.HTTPSConnection(target, context=ctx, timeout=4)) as c:
+                    c.request("POST", SESSION, json.dumps(payload), headers)
+                    with c.getresponse() as r:
+                        r.read()
+                        return r.status, r.getheader("Set-Cookie", "")
+            self.assertEqual(post({})[0], 400)
+            self.assertEqual(post({"launch_token": ""})[0], 401)
+            valid = {"launch_token": demo.launch_token}
+            self.assertEqual(post(valid, Origin="http://" + target)[0], 403)
+            self.assertEqual(post(valid, Host="localhost")[0], 403)
+            status, cookie = post(valid)
+            self.assertEqual(status, 200)
+            self.assertTrue(all(k in cookie for k in ("Secure", "SameSite=Strict", "HttpOnly")))
+            self.assertEqual(post(valid)[0], 401)
+
+    def test_cli_prints_once_timeout_and_sigterm(self):
+        for expiry in (True, False):
+            target = bind()
+            cmd = [sys.executable, "-s", "tools/demo_web.py", "--demo-bind", target]
+            if expiry:
+                cmd.extend(["--max-minutes", ".005"])
+            with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                try:
+                    self.assertTrue(select.select([proc.stdout], [], [], 20)[0])
+                    first = proc.stdout.readline()
+                    self.assertTrue(b"plain HTTP" in first and b"scripted" in first)
+                    launch = proc.stdout.readline()
+                    self.assertTrue(b"http://" + target.encode() + b"/#launch=" in launch)
+                    if not expiry:
+                        proc.terminate()
+                    out, err = proc.communicate(timeout=10)
+                    self.assertEqual(proc.returncode, 0)
+                    self.assertFalse(err)
+                    self.assertEqual((first + launch + out).count(b"#launch="), 1)
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=10)
+            with socket.socket() as sock:
+                self.assertNotEqual(sock.connect_ex(("127.0.0.1", int(target.split(":")[1]))), 0)

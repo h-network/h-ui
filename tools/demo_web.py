@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
-"""Offline interactive Web UI PoC demo against the scripted `h-agent` `6507f4a` fixture.
-
-Usage:
-    H_UI_AGENT_SOURCE=/path/to/h-agent-6507f4a python3 -s tools/demo_web.py [--bind 127.0.0.1:8787]
-
-Starts the scripted single-serve backend (no real vendors), launches `h_ui.surfaces.web`
-in isolated mode (`python3 -I`) with a fresh 32-byte base64url `H_UI_WEB_LAUNCH_TOKEN`,
-waits for `READY` on stdout, prints the local launch URL once, and runs until Ctrl-C.
-"""
+"""Run a temporary scripted Web demo on loopback or the approved demo LAN."""
 from __future__ import annotations
 
 import argparse
-import base64
+import math
+import select
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
@@ -29,6 +22,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.web_fixture import scripted_agent
+from tools.web_demo_server import demo_address
+from h_ui.surfaces.web.policy import address
 
 
 @dataclass(frozen=True)
@@ -54,48 +49,45 @@ def _pick_loopback_port() -> int:
 
 def _new_launch_token(backend_token: str) -> str:
     while True:
-        tok = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
+        tok = secrets.token_urlsafe(32)
         if tok != backend_token:
             return tok
 
 
 def _wait_ready(proc: subprocess.Popen[str], timeout_s: float) -> None:
-    deadline = time.monotonic() + max(0.5, float(timeout_s))
     assert proc.stdout is not None
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            err = proc.stderr.read() if proc.stderr is not None else ""
-            raise RuntimeError(f"h_ui.surfaces.web exited early ({proc.returncode}): {err.strip()}")
-        line = proc.stdout.readline()
-        if not line:
-            continue
-        if line.strip() == "READY":
-            return
-    raise TimeoutError("Timed out waiting for READY from h_ui.surfaces.web.")
+    if not select.select([proc.stdout], [], [], timeout_s)[0] or proc.stdout.readline() != "READY\n":
+        raise RuntimeError("Demo listener failed to start.")
 
 
 @contextmanager
-def launch_web_demo(*, bind: str | None = None, ready_timeout_s: float = 10.0):
-    """Start scripted single-serve + `h_ui.surfaces.web` and yield `DemoSession` after `READY`."""
-    chosen_bind = bind if bind else f"127.0.0.1:{_pick_loopback_port()}"
+def launch_web_demo(*, bind=None, demo_bind=None, tls=False, ready_timeout_s=20.0):
+    """Keep the one-time launch link private until the scripted child is ready."""
+    if bind is not None:
+        address(bind)
+        if demo_bind is not None:
+            raise ValueError("Choose one bind")
+    if demo_bind is not None:
+        demo_address(demo_bind)
+    chosen_bind = demo_bind or bind or f"127.0.0.1:{_pick_loopback_port()}"
     with scripted_agent() as backend, tempfile.TemporaryDirectory() as state_root:
         launch_token = _new_launch_token(backend.token)
         boot = (
-            "import runpy, sys\n"
+            "import sys\n"
             f"sys.path.insert(0, {str(ROOT)!r})\n"
-            "runpy.run_module('h_ui.surfaces.web', run_name='__main__')\n"
+            "from tools.web_demo_server import serve\n"
+            "sys.exit(serve(sys.argv[1], sys.argv[2] == 'tls'))\n"
         )
         env = {
             "PATH": os.environ.get("PATH", ""),
             "LANG": os.environ.get("LANG", "C.UTF-8"),
             "XDG_STATE_HOME": state_root,
-            "H_UI_WEB_BIND": chosen_bind,
             "BACKEND_URL": backend.url,
             "BACKEND_TOKEN": backend.token,
             "H_UI_WEB_LAUNCH_TOKEN": launch_token,
         }
         proc = subprocess.Popen(
-            [sys.executable, "-I", "-c", boot],
+            [sys.executable, "-I", "-c", boot, chosen_bind, "tls" if tls else "http"],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -103,7 +95,7 @@ def launch_web_demo(*, bind: str | None = None, ready_timeout_s: float = 10.0):
         )
         try:
             _wait_ready(proc, ready_timeout_s)
-            origin = f"http://{chosen_bind}"
+            origin = ("https://" if tls else "http://") + chosen_bind
             yield DemoSession(
                 bind=chosen_bind,
                 origin=origin,
@@ -131,9 +123,15 @@ def launch_web_demo(*, bind: str | None = None, ready_timeout_s: float = 10.0):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the offline embedded Web UI PoC against scripted single-serve.")
-    parser.add_argument("--bind", default=None, help="Explicit loopback bind (e.g. 127.0.0.1:8787).")
+    addresses = parser.add_mutually_exclusive_group()
+    addresses.add_argument("--bind", help="Explicit loopback bind.")
+    addresses.add_argument("--demo-bind", help="Literal demo LAN address and port, or loopback for local checks.")
+    parser.add_argument("--tls", action="store_true", help="Generate an ephemeral self-signed certificate with openssl.")
+    parser.add_argument("--max-minutes", type=float, default=120, help="Lifetime in minutes (default 120).")
     args = parser.parse_args(argv)
 
+    if not math.isfinite(args.max_minutes * 60) or args.max_minutes <= 0:
+        parser.error("--max-minutes must be positive and finite")
     stop = False
 
     def _handle_sig(_signum, _frame) -> None:
@@ -144,16 +142,22 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(sig, _handle_sig)
 
     try:
-        with launch_web_demo(bind=args.bind) as session:
-            print("h-ui Web UI PoC ready (scripted backend; no real inference).", flush=True)
-            print(f"Open locally within 120s: {session.launch_url}", flush=True)
-            print("Press Ctrl-C to stop.", flush=True)
-            while not stop and session.process.poll() is None:
-                time.sleep(0.2)
+        with launch_web_demo(bind=args.bind, demo_bind=args.demo_bind, tls=args.tls) as session:
+            if stop:
+                return 0
+            deadline = time.monotonic() + 60 * args.max_minutes
+            mode = "HTTPS (self-signed certificate)" if args.tls else "plain HTTP (unencrypted)"
+            print(f"DEMO / {mode} / scripted replies only / no inference or tools.", flush=True)
+            print(f"Open privately within 120s: {session.launch_url}", flush=True)
+            print(f"Stops in {args.max_minutes:g} minutes or on Ctrl-C.", flush=True)
+            while not stop and time.monotonic() < deadline:
+                if session.process.poll() is not None:
+                    return 1
+                time.sleep(.2)
     except KeyboardInterrupt:
         return 0
-    except Exception as exc:
-        print(f"demo_web: {exc}", file=sys.stderr, flush=True)
+    except Exception:
+        print("Demo startup failed. Check bind, fixture, port and TLS prerequisites.", file=sys.stderr)
         return 2
     return 0
 

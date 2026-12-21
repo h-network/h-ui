@@ -203,6 +203,10 @@ class WebUiStaticAssetsTests(unittest.TestCase):
                 self.assertTrue(hdrs.get("Content-Type", "").startswith(mime_prefix))
                 self.assertIn("default-src 'self'", hdrs.get("Content-Security-Policy", ""))
                 self.assertEqual(hdrs.get("Cache-Control"), "no-store")
+                if fname == "index.html":
+                    self.assertIn(b"Scripted replies only.", data)
+                    data = re.sub(rb'<div class="demo-banner" role="note">.*?</div>',
+                                  b"<!--demo-banner-->", data, count=1)
                 self.assertEqual(data, (STATIC_DIR / fname).read_bytes())
 
             # 2. One-time launch token exchange -> HttpOnly SameSite=Strict cookie + CSRF.
