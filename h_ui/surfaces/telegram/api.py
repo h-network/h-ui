@@ -176,6 +176,9 @@ class TelegramError(Exception):
         self.retry_after = retry_after
 
 
+DEFAULT_API_BASE = "https://api.telegram.org"
+
+
 class TelegramApi:
     """Stdlib HTTP/HTTPS client for the Telegram Bot API."""
 
@@ -184,12 +187,15 @@ class TelegramApi:
         bot_token: str,
         stop: threading.Event,
         *,
-        api_base: str = "https://api.telegram.org",
+        api_base: str | None = DEFAULT_API_BASE,
         ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         if not isinstance(bot_token, str) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", bot_token):
             raise ValueError("Invalid Telegram bot token.")
-        parts = urlsplit(api_base.rstrip("/"))
+        resolved_base = DEFAULT_API_BASE if api_base is None else api_base
+        if not isinstance(resolved_base, str):
+            raise ValueError("Invalid Telegram API base URL.")
+        parts = urlsplit(resolved_base.rstrip("/"))
         host = parts.hostname or ""
         if (
             parts.scheme not in ("http", "https")
@@ -217,6 +223,13 @@ class TelegramApi:
     @property
     def bot_id(self) -> str:
         return self._token.partition(":")[0]
+
+    @property
+    def api_base(self) -> str:
+        default_port = 443 if self._scheme == "https" else 80
+        host = f"[{self._host}]" if ":" in self._host else self._host
+        netloc = host if self._port == default_port else f"{host}:{self._port}"
+        return f"{self._scheme}://{netloc}{self._base_path}"
 
     def _open_conn(self, timeout: float) -> http.client.HTTPConnection:
         if self._scheme == "https":

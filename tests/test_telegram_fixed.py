@@ -914,6 +914,39 @@ class FixedSubprocessAndDemoTests(unittest.TestCase):
                         proc4.kill()
                         proc4.communicate(timeout=2.0)
 
+    def test_entrypoint_without_telegram_api_base_defaults_to_https_telegram(self) -> None:
+        from unittest import mock
+        from h_ui.surfaces.telegram_fixed import __main__ as fixed_main
+
+        ok_backend = _ConfigurableNarrowServer()
+        self.addCleanup(ok_backend.close)
+        captured: list[TelegramApi] = []
+
+        def fake_run_polling(surface_self, *, poll_timeout: int = 25) -> None:
+            captured.append(surface_self._api)
+
+        def fail_network(*_args, **_kwargs):
+            raise AssertionError("Telegram network call must not occur in default api_base test")
+
+        with tempfile.TemporaryDirectory() as tmp_state:
+            env = {
+                "BACKEND_URL": ok_backend.url,
+                "BACKEND_TOKEN": BACKEND_TOKEN,
+                "TELEGRAM_BOT_TOKEN": FAKE_BOT_TOKEN,
+                "TELEGRAM_ALLOWED_CHAT_IDS": "42",
+                "XDG_STATE_HOME": tmp_state,
+            }
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(FixedTelegramSurface, "run_polling", fake_run_polling),
+                mock.patch.object(TelegramApi, "_open_conn", fail_network),
+            ):
+                rc = fixed_main.main()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].api_base, "https://api.telegram.org")
+        self.assertEqual((captured[0]._scheme, captured[0]._host, captured[0]._port), ("https", "api.telegram.org", 443))
+
     def test_offline_demo_script_runs_and_prints_real_transcript(self) -> None:
         transcript = run_demo()
         for expected in (

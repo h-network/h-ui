@@ -905,6 +905,39 @@ class GreenfieldTelegramSurfaceTests(unittest.TestCase):
         for expected in ("kb_rows=4", "<b>Activity</b>", "Checked via claude.", "Switched CLI to codex", "Run outcome unknown.", "Could not save this exchange."):
             self.assertIn(expected, transcript)
 
+    def test_entrypoint_without_telegram_api_base_defaults_to_https_telegram(self) -> None:
+        from unittest import mock
+        from h_ui.surfaces.telegram import __main__ as tg_main
+
+        ok_srv = _ConfigurableExpandedServer()
+        self.addCleanup(ok_srv.close)
+        captured: list[TelegramApi] = []
+
+        def fake_run_polling(surface_self, *, poll_timeout: int = 25) -> None:
+            captured.append(surface_self._api)
+
+        def fail_network(*_args, **_kwargs):
+            raise AssertionError("Telegram network call must not occur in default api_base test")
+
+        with tempfile.TemporaryDirectory() as tmp_state:
+            env = {
+                "BACKEND_URL": ok_srv.url,
+                "BACKEND_TOKEN": BACKEND_TOKEN,
+                "TELEGRAM_BOT_TOKEN": FAKE_BOT_TOKEN,
+                "TELEGRAM_ALLOWED_CHAT_IDS": "42",
+                "XDG_STATE_HOME": tmp_state,
+            }
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(TelegramSurface, "run_polling", fake_run_polling),
+                mock.patch.object(TelegramApi, "_open_conn", fail_network),
+            ):
+                rc = tg_main.main()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].api_base, "https://api.telegram.org")
+        self.assertEqual((captured[0]._scheme, captured[0]._host, captured[0]._port), ("https", "api.telegram.org", 443))
+
     def test_pre_dispatch_stop_suppresses_post_and_startup_recovery_check(self) -> None:
         srv = _ConfigurableExpandedServer()
         self.addCleanup(srv.close)

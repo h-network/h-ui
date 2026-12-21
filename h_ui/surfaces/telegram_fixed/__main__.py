@@ -35,12 +35,9 @@ def main() -> int:
 
     stop = threading.Event()
     try:
-        api = TelegramApi(
-            config.telegram_bot_token,
-            stop,
-            api_base=config.telegram_api_base,
-        )
-    except TelegramError as exc:
+        api_kwargs = {"api_base": config.telegram_api_base} if config.telegram_api_base else {}
+        api = TelegramApi(config.telegram_bot_token, stop, **api_kwargs)
+    except (TelegramError, ValueError) as exc:
         print(f"h-ui telegram_fixed: {exc}", file=sys.stderr)
         return 1
 

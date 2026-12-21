@@ -95,6 +95,10 @@ class TelegramApiTests(unittest.TestCase):
         scrubbed = scrub_bot_token(f"https://api.telegram.org/bot{FAKE_TOKEN}/sendMessage {FAKE_TOKEN}", FAKE_TOKEN)
         self.assertNotIn(FAKE_TOKEN, scrubbed)
         self.assertIn("/bot<redacted>", scrubbed)
+        # api_base=None falls back defensively to the Telegram HTTPS default without network I/O.
+        default_api = TelegramApi(FAKE_TOKEN, stop, api_base=None)
+        self.assertEqual(default_api.api_base, "https://api.telegram.org")
+        self.assertEqual((default_api._scheme, default_api._host, default_api._port), ("https", "api.telegram.org", 443))
 
     def test_429_split_retry_policy_and_not_modified_and_no_ambiguous_retry(self):
         attempts = {"send": 0, "edit_live": 0, "drop": 0}
