@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
+from pathlib import Path
 import re
 from typing import Mapping
 from urllib.parse import urlsplit
@@ -23,6 +24,7 @@ class FixedConfig:
     telegram_bot_token: str = field(repr=False)
     allowed_chat_id: int
     telegram_api_base: str | None = None
+    state_dir: Path | None = None
 
 
 def _loopback_http_url(raw: str, name: str) -> str:
@@ -85,10 +87,32 @@ def load_fixed_config(environ: Mapping[str, str] | None = None) -> FixedConfig:
     if isinstance(raw_api_base, str) and raw_api_base.strip():
         telegram_api_base = _loopback_http_url(raw_api_base, "TELEGRAM_API_BASE")
 
+    state_dir = _resolve_state_dir(env)
+
     return FixedConfig(
         backend_url=backend_url,
         backend_token=backend_token,
         telegram_bot_token=bot_token,
         allowed_chat_id=allowed_chat_id,
         telegram_api_base=telegram_api_base,
+        state_dir=state_dir,
     )
+
+
+def _resolve_state_dir(env: Mapping[str, str]) -> Path | None:
+    raw_xdg = env.get("XDG_STATE_HOME")
+    if isinstance(raw_xdg, str) and raw_xdg:
+        if "\n" in raw_xdg or "\r" in raw_xdg or "\x00" in raw_xdg or not raw_xdg.isprintable():
+            raise FixedConfigError("Invalid XDG_STATE_HOME.")
+        base = Path(raw_xdg)
+        if base.is_absolute():
+            return base / "h-ui" / "fixed"
+    raw_home = env.get("HOME")
+    if isinstance(raw_home, str) and raw_home:
+        home_path = Path(raw_home)
+        if home_path.is_absolute():
+            return home_path / ".local" / "state" / "h-ui" / "fixed"
+    try:
+        return Path.home() / ".local" / "state" / "h-ui" / "fixed"
+    except RuntimeError:
+        return None

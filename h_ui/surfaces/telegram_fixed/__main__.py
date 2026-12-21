@@ -15,6 +15,7 @@ from h_ui.surfaces.telegram.api import TelegramApi, TelegramError
 
 from .adapter import FixedAgentClient, FixedBackendError
 from .config import FixedConfigError, load_fixed_config
+from .state import state_file_path
 from .surface import FixedTelegramSurface
 
 
@@ -43,7 +44,25 @@ def main() -> int:
         print(f"h-ui telegram_fixed: {exc}", file=sys.stderr)
         return 1
 
-    surface = FixedTelegramSurface(api, client, caps, config.allowed_chat_id, stop)
+    state_path = (
+        state_file_path(
+            config.state_dir,
+            bot_id=api.bot_id,
+            provider=caps.provider,
+            session=caps.session,
+            chat_id=config.allowed_chat_id,
+        )
+        if config.state_dir is not None
+        else None
+    )
+    surface = FixedTelegramSurface(
+        api,
+        client,
+        caps,
+        config.allowed_chat_id,
+        stop,
+        state_path=state_path,
+    )
 
     def _on_signal(_signum, _frame) -> None:
         stop.set()

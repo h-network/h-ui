@@ -6,14 +6,17 @@ API `h-agent-core 3dfc7df0` / `b92064e`).
 
 ## Scope
 
-- **Supported:** text prompts (including Unix paths), best-effort `👀` receipt
-  after backend admission, streaming text + rolling 12-step HTML Activity (`M1`,
-  tool names/states only) with separate plain-text answer (`M2`), non-blocking
-  inline `⏹ Stop` and `/cancel`, and authoritative final delivery (`completed`,
-  `cancelled` with partial text, `failed` including `storage_failed` showing
-  the safe failure plus persistence warning without inventing text — keeping a
-  `response` only if a terminal ever carries one, `503` start failure allowing
-  manual user retry, `uncertain` without automatic resubmission).
+- **Supported:** text prompts (including Unix paths), `/start`, `/help`,
+  `/status`, persisted per-chat `/activity [on|off]`, best-effort `👀` receipt
+  after backend admission (even with Activity off), streaming text + rolling
+  12-step HTML Activity (`M1`, tool names/states only) with separate plain-text
+  answer (`M2`), non-blocking inline `⏹ Stop` and `/cancel`, restart-persistent
+  `update_id` deduplication (`0600` atomic state under `$XDG_STATE_HOME/h-ui/fixed/`),
+  and authoritative final delivery (`completed`, `cancelled` with partial text,
+  `failed` including `storage_failed` showing the safe failure plus persistence
+  warning without inventing text — keeping a `response` only if a terminal ever
+  carries one, `503` start failure allowing manual user retry, `uncertain`
+  without automatic resubmission).
 - **Omitted by design:** target/CLI/session/model/effort/memory/usage/settings
   switching, persistent reply keyboard, `h_ui.core` dependency, attachments,
   voice, and group chats.
@@ -42,6 +45,9 @@ python3 -s -m h_ui.surfaces.telegram_fixed
 
 Optional for offline demos/tests: `TELEGRAM_API_BASE=http://127.0.0.1:<port>`
 (loopback `http://` only; defaults to `https://api.telegram.org` when unset).
+Optional `XDG_STATE_HOME` controls where the private `0600` per-bot state file
+(last 512 claimed `update_id`s and `/activity` preference) is persisted
+(`$XDG_STATE_HOME/h-ui/fixed/`, fallback `~/.local/state/h-ui/fixed/`).
 
 ### Presence Check, Validation & Exit Codes
 
