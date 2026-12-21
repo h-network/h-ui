@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import secrets
@@ -35,9 +35,15 @@ from tools.web_fixture import scripted_agent
 class DemoSession:
     bind: str
     origin: str
-    launch_token: str
-    launch_url: str
-    process: subprocess.Popen[str]
+    launch_token: str = field(repr=False)
+    launch_url: str = field(repr=False)
+    process: subprocess.Popen[str] = field(repr=False)
+
+    def __repr__(self) -> str:
+        return f"DemoSession(bind={self.bind!r}, origin={self.origin!r})"
+
+    def __str__(self) -> str:
+        return self.__repr__()
 
 
 def _pick_loopback_port() -> int:
@@ -106,13 +112,21 @@ def launch_web_demo(*, bind: str | None = None, ready_timeout_s: float = 10.0):
                 process=proc,
             )
         finally:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
-                try:
-                    proc.wait(timeout=5.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=2.0)
+            try:
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+            finally:
+                for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
 
 
 def main(argv: list[str] | None = None) -> int:

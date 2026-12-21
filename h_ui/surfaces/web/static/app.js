@@ -309,8 +309,9 @@
   async function apiFetch(path, options) {
     const opts = Object.assign({ credentials: "same-origin" }, options || {});
     const headers = Object.assign({}, opts.headers || {});
-    if (opts.method && opts.method !== "GET" && opts.method !== "HEAD") {
-      if (csrfToken && path !== "/api/session") {
+    const method = (opts.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      if (csrfToken && !(path === "/api/session" && method === "POST")) {
         headers["X-H-UI-CSRF"] = csrfToken;
       }
       if (opts.body !== undefined && !headers["Content-Type"]) {
@@ -765,6 +766,10 @@
     }
 
     const turn = payload.turn || null;
+    if (!turn && !payload.snapshot.active_turn_id) {
+      activeTurnId = null;
+      updateComposerState();
+    }
     if (turn && turn.turn_id) {
       const card = getOrCreateTurnCard(turn.turn_id, turn.provider);
       if (Array.isArray(turn.activity)) {
@@ -781,7 +786,27 @@
         settleTurn(card, turn.terminal);
       } else if (turn.phase === "uncertain") {
         settleTurn(card, { outcome: "uncertain", can_check_status: false });
-      } else {
+      } else if (turn.phase === "busy") {
+        card.settled = true;
+        card.cardStop.hidden = true;
+        if (activeTurnId === card.turnId) activeTurnId = null;
+        card.title.textContent = card.provider + " · busy";
+        clearChildren(card.footer);
+        card.footer.appendChild(makeEl("div", "turn-warning", BUSY_EXTERNAL_TEXT));
+        renderActivity(card, "busy");
+        card.activityDetails.open = false;
+        updateComposerState();
+      } else if (turn.phase === "rejected") {
+        card.settled = true;
+        card.cardStop.hidden = true;
+        if (activeTurnId === card.turnId) activeTurnId = null;
+        card.title.textContent = card.provider + " · rejected";
+        clearChildren(card.footer);
+        card.footer.appendChild(makeEl("div", "turn-error", "Request rejected."));
+        renderActivity(card, "rejected");
+        card.activityDetails.open = false;
+        updateComposerState();
+      } else if (turn.phase === "thinking" || turn.phase === "accepted" || turn.phase === "stopping") {
         activeTurnId = turn.turn_id;
         card.cardStop.hidden = false;
         if (turn.phase === "stopping") {
@@ -790,6 +815,11 @@
           el.stopBtn.disabled = true;
           el.stopBtn.textContent = "Stopping…";
         }
+        updateComposerState();
+      } else {
+        card.settled = true;
+        card.cardStop.hidden = true;
+        if (activeTurnId === card.turnId) activeTurnId = null;
         updateComposerState();
       }
     }
@@ -1061,6 +1091,8 @@
         return;
       }
       if (res.status >= 400 && res.status < 500) {
+        userBubble.remove();
+        el.promptInput.value = text;
         pendingDraftKey = null;
         appendNotice((err && err.message) || "Request rejected.");
         return;
