@@ -44,3 +44,14 @@ preference in a private file. It stores no prompt or response history.
 
 See [launch and verification](TELEGRAM-FIXED.md) and
 [the feature boundary](fixed-gui-gap.md).
+
+## Embedded Web listener
+
+The [Web UI design](DESIGN-web.md) proposes one narrow exception to the
+client-only process model. After installer opt-in, h-agent starts
+`h_ui.surfaces.web` as a separate child and supplies the exact loopback
+bind, backend credentials and an independent one-time browser launch token.
+One listener serves both static assets and an authenticated, fixed-action
+gateway. The host retains control of the address, port and process lifetime.
+The Web surface reuses the existing single-session core. Telegram adds no
+listener. Independent hosting and remote backends require a later decision.
