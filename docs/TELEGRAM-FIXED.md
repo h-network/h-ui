@@ -20,10 +20,16 @@ API `h-agent-core 3dfc7df0` / `b92064e`).
 
 ## Launch & Launcher Compatibility
 
-Runs strictly from environment variables (ignores `sys.argv` completely) via
-either `python3 -s -m h_ui.surfaces.telegram_fixed` or
-`runpy.run_module("h_ui.surfaces.telegram_fixed", run_name="__main__")` under
-`python3 -I`:
+h-ui is a module, not a launcher: the host project (h-agent) owns the loopback
+API and starts and reaps this client as a separate Python process. With
+`h-agent serve --client telegram`, h-agent runs `python3 -I -c` with
+`runpy.run_module("h_ui.surfaces.telegram_fixed", run_name="__main__")`. That
+way the module loads from the interpreter's site-packages or from a trusted
+checkout named in `H_AGENT_UI_PATH`. A bare `python3 -I -m` only works when
+the package is already importable in isolated mode.
+
+It runs strictly from environment variables (ignores `sys.argv` completely).
+For a manual run:
 
 ```sh
 PYTHONPATH=/path/to/h-ui \
