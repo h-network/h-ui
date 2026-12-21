@@ -70,7 +70,7 @@ and empty rows are hidden automatically):
 ## Turn Guarantees & Error Handling
 
 - **Receipt & streaming:** `⏳ <cli> · thinking…` + `⏹ Stop` before submit; single best-effort `👀` receipt off-thread strictly after `202` admission (even with Activity off); lossless 4,000 UTF-16 final splitting; split `429` retry policy; restart-persistent `update_id` deduplication (`0600` atomic state).
-- **Errors & recovery:** `409 busy` declined with no `👀`; `503` on submit (8 s startup timeout) treated as **uncertain** (no `👀`, no auto-retry, no one-tap retry); `410` replay gap polls `GET /api/v1/runs/{id}`; `404` / lost stream with known `run_id` offers single-use `🔍 Check status`; `409 finished` on cancel reads `GET`; `403` reports capability disabled; `401` reports auth failure without leaking tokens; `413` reports message size limit; `storage_failed` shows safe failure + persistence warning without inventing text.
+- **Errors & recovery:** Telegram's own active turn declines overlapping prompts with Stop/`/cancel` guidance (no `👀`, no retry); backend `409 busy` from another client tells the user to wait or stop the run in the client that started it (no `👀`, no retry); `503` on submit (8 s startup timeout) treated as **uncertain** (no `👀`, no auto-retry, no one-tap retry); `410` replay gap polls `GET /api/v1/runs/{id}`; `404` / lost stream with known `run_id` offers single-use `🔍 Check status`; `409 finished` on cancel reads `GET`; `403` reports capability disabled; `401` reports auth failure without leaking tokens; `413` reports message size limit; `storage_failed` shows safe failure + persistence warning without inventing text.
 
 ## Verification & Offline Demo
 

@@ -21,6 +21,7 @@ from h_ui.core import Adapter, Controller
 from h_ui.surfaces.telegram.api import TELEGRAM_MAX_UTF16, TelegramApi, utf16_len
 from h_ui.surfaces.telegram.surface import (
     BUSY_TEXT,
+    EXTERNAL_BUSY_TEXT,
     SESSION_MGMT_REFUSAL,
     UNCERTAIN_TEXT,
     TelegramSurface,
@@ -647,13 +648,21 @@ class GreenfieldTelegramSurfaceTests(unittest.TestCase):
                     },
                 })
 
-            # 409 busy -> BUSY_TEXT, no 👀.
+            # 409 busy from another client (Telegram has no active turn) -> EXTERNAL_BUSY_TEXT, no /cancel advice, no 👀, no retry.
             srv.mode = "busy_409"
+            posts_409 = len(srv.recorded_posts)
             s = bot.count()
             send("busy prompt")
-            bot.wait_for(lambda item: item[0] in ("sendMessage", "editMessageText") and BUSY_TEXT in item[1].get("text", ""), since=s, timeout=5.0)
+            _, m409 = bot.wait_for(
+                lambda item: item[0] in ("sendMessage", "editMessageText") and EXTERNAL_BUSY_TEXT in item[1].get("text", ""),
+                since=s,
+                timeout=5.0,
+            )
             self.assertTrue(surf.wait_idle(timeout=5.0))
+            self.assertEqual(len(srv.recorded_posts), posts_409 + 1)
             self.assertEqual([c for c in bot.calls[s:] if c[0] == "setMessageReaction"], [])
+            self.assertFalse(m409.get("reply_markup", {}).get("inline_keyboard"))
+            self.assertNotIn("/cancel", m409["text"])
 
             # 503 startup timeout -> UNCERTAIN_TEXT, no 👀, no Check status, no auto-retry.
             srv.mode = "timeout_503"
@@ -721,7 +730,7 @@ class GreenfieldTelegramSurfaceTests(unittest.TestCase):
             bot.wait_for(lambda item: item[0] == "sendMessage" and "Recovered via Check status!" in item[1].get("text", ""), since=s2, timeout=5.0)
             self.assertTrue(surf.wait_idle(timeout=5.0))
 
-            # Stop preserving partial output.
+            # Stop preserving partial output (+ own active turn busy keeps BUSY_TEXT with Stop / /cancel).
             srv.mode = "stop_hold"
             s = bot.count()
             send("hold to stop")
@@ -732,6 +741,17 @@ class GreenfieldTelegramSurfaceTests(unittest.TestCase):
                 since=s,
                 timeout=5.0,
             )
+            # Second prompt while Telegram's own turn is active -> BUSY_TEXT (Stop or /cancel), no extra POST, no 👀.
+            posts_active = len(srv.recorded_posts)
+            s_own_busy = bot.count()
+            send("second prompt while own turn active")
+            bot.wait_for(
+                lambda item: item[0] == "sendMessage" and BUSY_TEXT in item[1].get("text", ""),
+                since=s_own_busy,
+                timeout=5.0,
+            )
+            self.assertEqual(len(srv.recorded_posts), posts_active)
+            self.assertEqual([c for c in bot.calls[s_own_busy:] if c[0] == "setMessageReaction"], [])
             tap_btn(partial)
             bot.wait_for(
                 lambda item: item[0] in ("sendMessage", "editMessageText")

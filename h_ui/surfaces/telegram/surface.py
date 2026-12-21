@@ -72,6 +72,10 @@ from .keyboard import (
 )
 
 BUSY_TEXT = "Still working. Use Stop or /cancel before starting another run."
+EXTERNAL_BUSY_TEXT = (
+    "The agent is busy with a run started from another client. "
+    "Wait for it to finish, or stop it in the client that started it."
+)
 UNCERTAIN_TEXT = "Run outcome unknown. Check history or workspace before repeating the request."
 SESSION_MGMT_REFUSAL = "Session management is handled on the CLI, not in Telegram."
 _SESSION_MGMT_CMDS = frozenset({"sessions", "new", "rename", "fork", "delete"})
@@ -923,9 +927,11 @@ class TelegramSurface:
         if isinstance(event, TurnBusy):
             view = self._pop_turn(event.turn_id)
             if view is not None:
+                # Telegram had no active turn of its own; backend returned 409 busy from another client.
                 with suppress(TelegramError):
-                    view.bubble.finish(BUSY_TEXT, outcome="failed", has_output=False)
+                    view.bubble.finish(EXTERNAL_BUSY_TEXT, outcome="failed", has_output=False)
             else:
+                # Telegram already has an active turn of its own; Stop or /cancel applies.
                 self._send_text(BUSY_TEXT)
             return
 
