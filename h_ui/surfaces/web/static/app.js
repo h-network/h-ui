@@ -66,8 +66,12 @@
   let snapshot = null;
   let streamCursor = null;
   let eventSource = null;
+  let reconnectTimer = null;
+  let reconnectAttempt = 0;
   let sessionExpired = false;
   let streamConnected = false;
+  const RECONNECT_BASE_MS = 1000;
+  const RECONNECT_MAX_MS = 30000;
   let pendingDraftKey = null;
   let pendingUserPromptEl = null;
   let activeTurnId = null;
@@ -345,6 +349,8 @@
 
   async function apiFetch(path, options) {
     const opts = Object.assign({ credentials: "same-origin" }, options || {});
+    const suppressExpired = Boolean(opts.suppressExpired);
+    delete opts.suppressExpired;
     const headers = Object.assign({}, opts.headers || {});
     const method = (opts.method || "GET").toUpperCase();
     if (method !== "GET" && method !== "HEAD") {
@@ -368,7 +374,7 @@
         }
       }
     }
-    if (resp.status === 401) {
+    if (resp.status === 401 && !suppressExpired) {
       handleSessionExpired();
     }
     return { ok: resp.ok, status: resp.status, data: data };
@@ -890,12 +896,35 @@
 
   // ---- SSE stream ----
 
+  function clearReconnectTimer() {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
   function closeEventSource() {
+    clearReconnectTimer();
     if (eventSource) {
       eventSource.close();
       eventSource = null;
     }
     streamConnected = false;
+  }
+
+  function scheduleStreamReconnect() {
+    if (sessionExpired || !activeConnId || reconnectTimer !== null) return;
+    const exp = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * Math.pow(2, Math.min(reconnectAttempt, 6)));
+    reconnectAttempt += 1;
+    // Bounded exponential backoff + jitter; read-only GET resync only, never POST retry.
+    const delayMs = Math.round(exp * (0.5 + Math.random() * 0.5));
+    setStatusPill("Reconnecting…", "status-reconnecting");
+    updateComposerState();
+    reconnectTimer = window.setTimeout(function () {
+      reconnectTimer = null;
+      if (sessionExpired || !activeConnId) return;
+      loadSnapshotAndStream();
+    }, delayMs);
   }
 
   function openEventSource() {
@@ -906,12 +935,16 @@
     eventSource = es;
 
     es.onopen = function () {
+      if (eventSource !== es) return;
+      reconnectAttempt = 0;
+      clearReconnectTimer();
       streamConnected = true;
       setStatusPill("Connected", "status-ready");
       updateComposerState();
     };
 
     es.onerror = async function () {
+      if (eventSource !== es) return;
       streamConnected = false;
       if (sessionExpired) return;
       setStatusPill("Reconnecting…", "status-reconnecting");
@@ -922,7 +955,12 @@
           csrfToken = probe.data.csrf;
         }
       } catch (_e) {
-        // Transient network disconnect; EventSource will retry.
+        // Transient network disconnect; reopen below if EventSource closed permanently.
+      }
+      if (sessionExpired || eventSource !== es) return;
+      if (es.readyState === EventSource.CLOSED) {
+        closeEventSource();
+        scheduleStreamReconnect();
       }
     };
 
@@ -1379,11 +1417,23 @@
   }
 
   async function loadSnapshotAndStream() {
-    const res = await apiFetch(connBase() + "/snapshot", { method: "GET" });
+    let res;
+    try {
+      res = await apiFetch(connBase() + "/snapshot", { method: "GET" });
+    } catch (_e) {
+      if (!sessionExpired) {
+        scheduleStreamReconnect();
+      }
+      return;
+    }
     if (!res.ok || !res.data) {
       if (!sessionExpired) {
-        setStatusPill("Unavailable", "status-expired");
-        showBanner("error", "Could not load snapshot from gateway.");
+        if (res.status >= 500 || res.status === 429) {
+          scheduleStreamReconnect();
+        } else {
+          setStatusPill("Unavailable", "status-expired");
+          showBanner("error", "Could not load snapshot from gateway.");
+        }
       }
       return;
     }
@@ -1392,28 +1442,43 @@
   }
 
   async function bootstrap() {
-    // Strip #launch=<token> from URL BEFORE exchanging it with POST /api/session.
+    // Strip #launch=<token> from URL BEFORE decoding or exchanging it with POST /api/session.
     let launchToken = null;
     const hash = window.location.hash || "";
     if (hash.startsWith("#launch=")) {
-      launchToken = decodeURIComponent(hash.slice("#launch=".length));
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      try {
+        launchToken = decodeURIComponent(hash.slice("#launch=".length));
+      } catch (_e) {
+        launchToken = null;
+      }
     }
 
-    let authRes;
-    try {
-      if (launchToken) {
+    let authRes = null;
+    if (launchToken) {
+      try {
         authRes = await apiFetch("/api/session", {
           method: "POST",
           body: JSON.stringify({ launch_token: launchToken }),
+          suppressExpired: true,
         });
-      } else {
-        authRes = await apiFetch("/api/session", { method: "GET" });
+      } catch (_e) {
+        // Exchange response may have been lost after cookie issuance; recover via GET below, never retry POST.
+        authRes = null;
       }
-    } catch (_e) {
-      setStatusPill("Offline", "status-expired");
-      showBanner("error", "Could not reach local Web UI gateway.");
-      return;
+    }
+
+    if (!authRes || !authRes.ok || !authRes.data || !authRes.data.csrf) {
+      try {
+        authRes = await apiFetch("/api/session", {
+          method: "GET",
+          suppressExpired: true,
+        });
+      } catch (_e) {
+        setStatusPill("Offline", "status-expired");
+        showBanner("error", "Could not reach local Web UI gateway.");
+        return;
+      }
     }
 
     if (!authRes.ok || !authRes.data || !authRes.data.csrf) {
