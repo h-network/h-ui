@@ -96,7 +96,7 @@ class _ConfigurableNarrowServer:
                     if run is None or run["mode"] == "not_found_404":
                         self._reply(404, {"error": {"code": "not_found"}})
                         return
-                    if run["mode"] == "gap_410":
+                    if run["mode"] in ("gap_410_realistic", "gap_410_synthetic", "gap_410_poll_complete"):
                         self._reply(410, {"error": {"code": "replay_expired"}})
                         return
                     self.send_response(200)
@@ -137,12 +137,25 @@ class _ConfigurableNarrowServer:
                     run_id = path[len(runs_prefix) :]
                     with outer._lock:
                         run = outer._runs.get(run_id)
-                    if run is None or run["mode"] == "not_found_404":
-                        self._reply(404, {"error": {"code": "not_found"}})
-                        return
-                    payload = {"run_id": run_id, "status": run["status"]}
-                    if "result" in run:
-                        payload["result"] = run["result"]
+                        if run is None or run["mode"] == "not_found_404":
+                            self._reply(404, {"error": {"code": "not_found"}})
+                            return
+                        if run["mode"] == "gap_410_poll_complete":
+                            run["polls"] = run.get("polls", 0) + 1
+                            if run["polls"] >= 2 and "result" not in run:
+                                run["status"] = "completed"
+                                run["result"] = {
+                                    "type": "run.completed",
+                                    "sequence": 6,
+                                    "run_id": run_id,
+                                    "provider": "claude",
+                                    "duration_ms": 40,
+                                    "status": "completed",
+                                    "response": "Recovered via GET after 410.",
+                                }
+                        payload = {"run_id": run_id, "status": run["status"]}
+                        if "result" in run:
+                            payload["result"] = run["result"]
                     self._reply(200, payload)
                     return
 
@@ -192,7 +205,20 @@ class _ConfigurableNarrowServer:
                         outer._seq += 1
                         run_id = f"run-{outer._seq}"
                         rec = {"mode": mode, "prompt": body["prompt"], "status": "running"}
-                        if mode == "gap_410":
+                        if mode == "gap_410_realistic":
+                            # Realistic single-serve run.failed: error only, never carries response.
+                            rec["status"] = "failed"
+                            rec["result"] = {
+                                "type": "run.failed",
+                                "sequence": 8,
+                                "run_id": run_id,
+                                "provider": "claude",
+                                "duration_ms": 50,
+                                "status": "failed",
+                                "error": {"code": "storage_failed", "message": "commit failed"},
+                            }
+                        elif mode == "gap_410_synthetic":
+                            # SYNTHETIC defensive case: keeps response only if a terminal ever carries one.
                             rec["status"] = "failed"
                             rec["result"] = {
                                 "type": "run.failed",
@@ -513,10 +539,37 @@ class FixedAdapterAndSurfaceTests(unittest.TestCase):
         self.assertTrue(surface.wait_idle(timeout=5.0))
         self.assertEqual(agent_srv.post_runs_count, before_404 + 1)
 
-        # 410 replay gap -> GET recovery + storage_failed preserves response with persistence warning.
-        agent_srv.mode = "gap_410"
+        # Realistic 410 replay_expired -> GET polls while running then recovers completed response.
+        agent_srv.mode = "gap_410_poll_complete"
         idx = bot_srv.count()
-        send("storage failed run")
+        send("410 poll then complete")
+        bot_srv.wait_for(
+            lambda item: item[0] in ("sendMessage", "editMessageText")
+            and "Recovered via GET after 410." in item[1].get("text", ""),
+            since=idx,
+            timeout=5.0,
+        )
+        self.assertTrue(surface.wait_idle(timeout=5.0))
+
+        # Realistic 410 replay_expired -> GET recovery with storage_failed and NO response field:
+        # shows safe failure + persistence warning without inventing text.
+        agent_srv.mode = "gap_410_realistic"
+        idx = bot_srv.count()
+        send("realistic storage failed run")
+        _, realistic_msg = bot_srv.wait_for(
+            lambda item: item[0] in ("sendMessage", "editMessageText")
+            and "Run failed · storage_failed: commit failed" in item[1].get("text", "")
+            and "Could not save this exchange." in item[1].get("text", ""),
+            since=idx,
+            timeout=5.0,
+        )
+        self.assertNotIn("Completed without text", realistic_msg.get("text", ""))
+        self.assertTrue(surface.wait_idle(timeout=5.0))
+
+        # SYNTHETIC defensive case: if a storage_failed terminal ever carries a response, keep it with warning.
+        agent_srv.mode = "gap_410_synthetic"
+        idx = bot_srv.count()
+        send("synthetic storage failed run")
         bot_srv.wait_for(
             lambda item: item[0] in ("sendMessage", "editMessageText")
             and "Could not save this exchange." in item[1].get("text", "")
@@ -657,7 +710,9 @@ class FixedSubprocessAndDemoTests(unittest.TestCase):
             "Checked both files; config is clean.",
             "Still working.",
             "⏹ Stopped.",
+            "Run failed · storage_failed: Could not commit turn to disk.",
             "Could not save this exchange.",
+            "[SYNTHETIC] storage_failed carrying response",
             "Answer survived even though commit failed.",
         ):
             self.assertIn(expected, transcript)

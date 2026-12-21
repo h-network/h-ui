@@ -300,8 +300,17 @@ class FixedTelegramSurface:
         if outcome.status == "cancelled":
             return bubble.cancelled_text(), False
         if outcome.status == "failed":
-            if outcome.storage_failed and isinstance(outcome.response, str) and outcome.response.strip():
-                return "Could not save this exchange.\n\n" + outcome.response, True
+            if outcome.storage_failed:
+                if isinstance(outcome.response, str) and outcome.response.strip():
+                    return "Could not save this exchange.\n\n" + outcome.response, True
+                detail = (
+                    outcome.error_message.strip()
+                    if outcome.error_message and outcome.error_message.strip()
+                    else ""
+                )
+                if detail and detail != "Could not save this exchange.":
+                    return f"Run failed · storage_failed: {detail}\n\nCould not save this exchange.", False
+                return "Run failed · storage_failed\n\nCould not save this exchange.", False
             code = outcome.error_code or "run_failed"
             if outcome.error_message and outcome.error_message.strip():
                 return f"Run failed · {code}: {outcome.error_message.strip()}", False
