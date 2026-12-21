@@ -24,6 +24,8 @@ def identifier(value):
 def translate(exc):
     if exc.status in (401, 403):
         return Problem(502, "backend_access", "Backend access denied.")
+    if exc.code == "invalid_response":
+        return Problem(503, "unavailable", "Backend response unavailable.")
     if exc.code in ("state_failed", "closed"):
         return Problem(503, "state_failed", "Private state is unavailable.")
     if exc.status in (400, 409, 413, 422) or exc.code.startswith("invalid_") or exc.code in ("stale", "busy"):

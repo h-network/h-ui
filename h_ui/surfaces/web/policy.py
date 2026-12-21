@@ -42,7 +42,12 @@ class Config:
 
     @classmethod
     def load(cls, env):
-        bind = address(env["H_UI_WEB_BIND"])
+        return cls.for_listener(env, address(env["H_UI_WEB_BIND"]))
+
+    @classmethod
+    def for_listener(cls, env, bind):
+        """Validate backend, credentials and state after listener policy."""
+
         url = env["BACKEND_URL"].removesuffix("/")
         if not url.startswith("http://") or address(url[7:]) == bind:
             raise ValueError

@@ -5,7 +5,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.resources import files
 import json
 import re
+import select
 import socket
+import time
 import socketserver
 import threading
 from urllib.parse import parse_qsl
@@ -104,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
     def _headers(self, status, content_type, size=None, cookie=None):
         self.sent = True
         self.send_response_only(status)
-        for k, v in SECURITY.items():
+        for k, v in self.server.security.items():
             self.send_header(k, v)
         if content_type:
             self.send_header("Content-Type", content_type)
@@ -130,12 +132,12 @@ class Handler(BaseHTTPRequestHandler):
     def _origin(self, protected):
         host = self._one("Host")
         origin, site = self._one("Origin"), self._one("Sec-Fetch-Site")
-        if (self.client_address[0] != self.server.server_address[0] or host != self.server.authority
+        if (not self.server.allowed_peer(self.client_address[0]) or host != self.server.authority
                 or any(k.lower() in ("forwarded", "x-real-ip") or k.lower().startswith("x-forwarded-")
                        for k in self.headers)
-                or origin is not None and origin != "http://" + host
+                or origin is not None and origin != self.server.origin
                 or protected and (site not in (None, "same-origin")
-                                  or not origin and (self.command != "GET" or site != "same-origin"))):
+                                  or not origin and (self.command != "GET" or not self.server.same_origin_read(site, self)))):
             raise Problem(403, "origin", "Request denied.")
 
     def _body(self, send):
@@ -191,14 +193,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session" and self.command == "POST":
             require(data.keys() == {"launch_token"})
             sid, csrf = session.login(data["launch_token"])
-            return self._json(200, {"csrf": csrf}, COOKIE.format(sid))
+            return self._json(200, {"csrf": csrf}, self.server.cookie.format(sid))
         sid = self._cookie()
         csrf = session.authorize(sid, self._one("X-H-UI-CSRF"), write=self.command != "GET",
                                  urgent=action == "stop" or self.command == "DELETE", stream=action == "events")
         if path == "/api/session":
             if self.command == "DELETE":
                 self.server.revoke()
-                return self._json(204, None, COOKIE.format("") + "; Max-Age=0")
+                return self._json(204, None, self.server.cookie.format("") + "; Max-Age=0")
             return self._json(200, {"csrf": csrf})
         if path == "/api/connections":
             return self._json(200, {"connections": [PUBLIC]})
@@ -226,11 +228,19 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._headers(200, "text/event-stream; charset=utf-8")
             valid = lambda: self.server.session.valid(sid)
+            heartbeat = time.monotonic() + 15
             while valid():
-                frame = feed.next_frame(position, valid)
+                frame = feed.next_frame(position, valid, timeout=.5)
                 if frame is None or not valid():
                     break
+                if frame.startswith(b":"):
+                    # No more requests are permitted on a stream socket.
+                    if select.select([self.request], [], [], 0)[0]:
+                        break
+                    if time.monotonic() < heartbeat:
+                        continue
                 self.wfile.write(frame)
+                heartbeat = time.monotonic() + 15
                 if frame.startswith(b"event: reset"):
                     break
                 if frame.startswith(b"id:"):
@@ -244,6 +254,16 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
     allow_reuse_address = False
     request_queue_size = 16
 
+    scheme = "http"
+    cookie = COOKIE
+    security = SECURITY
+
+    def allowed_peer(self, address):
+        return address == self.server_address[0]
+
+    def same_origin_read(self, site, handler):
+        return site == "same-origin"
+
     def __init__(self, config):
         self.session = Session(config.launch)
         self.assets = assets()
@@ -251,8 +271,11 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
         self.streams = threading.BoundedSemaphore(4)
         self.actions = threading.BoundedSemaphore(10)
         host, port = config.bind
+        self.workers = set()
+        self.worker_lock = threading.Lock()
         self.address_family = socket.AF_INET6 if host == "::1" else socket.AF_INET
-        self.authority = ("[::1]" if host == "::1" else host) + (f":{port}" if port != 80 else "")
+        self.authority = ("[::1]" if host == "::1" else host) + (f":{port}" if port != (443 if self.scheme == "https" else 80) else "")
+        self.origin = self.scheme + "://" + self.authority
         self.connection = Connection(config)
         try:
             super().__init__(config.bind, Handler)
@@ -282,9 +305,14 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
             raise
 
     def process_request_thread(self, request, client_address):
+        worker = (threading.current_thread(), request)
+        with self.worker_lock:
+            self.workers.add(worker)
         try:
             super().process_request_thread(request, client_address)
         finally:
+            with self.worker_lock:
+                self.workers.discard(worker)
             self.handlers.release()
 
     def handle_error(self, request, client_address):
@@ -299,4 +327,14 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
     def close(self):
         self.server_close()
         self.revoke()
+        with self.worker_lock:
+            pending = list(self.workers)
+        for _, request in pending:
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
         self.connection.close()
+        deadline = time.monotonic() + .5
+        for worker, _ in pending:
+            worker.join(max(0, deadline - time.monotonic()))

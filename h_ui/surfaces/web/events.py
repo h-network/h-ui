@@ -22,6 +22,10 @@ def project(value):
     data.pop("run_id", None)
     if isinstance(value, core.ChatSnapshot):
         data["effective_actions"] = sorted(value.effective_actions)
+        for provider in data["providers"]:
+            reason = provider["reason"]
+            if reason is not None and (not isinstance(reason, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", reason)):
+                provider["reason"] = "unavailable"
     return data
 
 
@@ -62,9 +66,15 @@ class Feed:
     def _consume(self):
         try:
             while (event := self.incoming.get()) is not None:
+                if isinstance(event, threading.Event):
+                    event.set()
+                    continue
                 with self.condition:
                     self._reduce(event)
                     self.condition.notify_all()
+        except Exception:
+            # A broken reducer is fatal. Close the feed without logging payloads.
+            return
         finally:
             with self.condition:
                 self.closed = True
@@ -144,6 +154,12 @@ class Feed:
         return f"{self.epoch}:{self.sequence}"
 
     def view(self):
+        # Wait for events already enqueued by a completed action. The core
+        # producer never waits for the reducer or for any browser socket.
+        fence = threading.Event()
+        self.incoming.put(fence)
+        if not fence.wait(2):
+            raise Problem(503, "unavailable", "Snapshot unavailable.")
         with self.condition:
             return {"snapshot": self.snapshot, "turn": deepcopy(self.turn),
                     "checks": self.checks.copy(), "cursor": self.cursor}
