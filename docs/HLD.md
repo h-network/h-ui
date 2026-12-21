@@ -81,3 +81,22 @@ h-mesh team   tests a release, pins that exact version in setup.sh
   to h-ui needs agreement.
 - Release artifact type, license, and whether the web client needs Node.
 - Auth and deployment beyond the single operator token, after the PoC.
+
+## Direction update (2026-12-21)
+
+Relayed by h-agent-dev as the operator's explicit design choice:
+
+- Standalone h-agent is deliberately simple: one `h-agent serve` process binds
+  one configured agent and one conversation. With Telegram that means one
+  private chat. h-ui owns presentation; the same small REST + streaming API is
+  available to scripts.
+- The standalone test target is `h_ui.surfaces.telegram_fixed` against the
+  fixed h-agent candidate `h-agent-dev/single-serve` at 431ae3a, with h-ui
+  `h-sync` as pinned by the team.
+- The richer standalone features (session management, agent/CLI switching,
+  tuning controls) are outside that candidate's scope and are not recreated for
+  this integration. The `agent_v1` adapter and the full Telegram surface stay in
+  the tree, untouched, and the existing live test bot keeps its working
+  (older) backend. No decision yet to restore a richer service or retire
+  `agent_v1`.
+- The h-mesh office integration (`mesh_v2`, office menus) is unchanged.
