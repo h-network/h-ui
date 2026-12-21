@@ -8,3 +8,4 @@ from .models import (
     TurnEvent, TurnProgress, TurnRejected, TurnStarted, TurnStopping, TurnTerminal,
     TurnTextDelta, TurnTextReplace, UiEvent, UsageSnapshot,
 )
+from .adapter import Adapter
