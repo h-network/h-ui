@@ -56,3 +56,42 @@ class ScriptedContract(unittest.TestCase):
         self.assertEqual(frames[1:], list(self.adapter.events(ident, "claude", 1)))
         self.adapter.cancel(ident)  # 409 finished
         self.assertEqual(self.adapter.history(caps.session, 5, None).exchanges[0].prompt, "hello")
+
+    def test_controller_four_clis_one_transcript(self):
+        events = queue.Queue()
+        client = core.Controller(self.adapter, chat_id="17", bot_id="9", state_dir=self.server.home / "state",
+                                 emit=events.put)
+        self.addCleanup(client.dispatch, core.Shutdown())
+        for i, provider in enumerate(("claude", "codex", "grok", "agy")):
+            snapshot = client.dispatch(core.SelectProvider("17", provider, f"cli{i}"))
+            self.assertIsNone(snapshot.tuning.model)
+            self.assertIsNone(snapshot.tuning.effort)
+            self.assertEqual(snapshot.tuning.history_turns, 1 if i else None)
+            client.dispatch(core.SetModel("17", "qa-model", f"model{i}"))
+            client.dispatch(core.SetEffort("17", "low", f"effort{i}"))
+            client.dispatch(core.SetMemory("17", 1, f"memory{i}"))
+            tid = client.dispatch(core.SubmitPrompt("17", f"test {i}", f"prompt{i}"))
+            accepted = []
+            while True:
+                event = events.get(timeout=15)
+                if isinstance(event, core.TurnAccepted):
+                    accepted.append(event.turn_id)
+                if isinstance(event, (core.TurnTerminal, core.TurnRejected, core.TurnBusy)):
+                    break
+            self.assertEqual(accepted, [tid])
+            self.assertEqual(event, core.TurnTerminal("17", tid, "completed", "answer-" + provider))
+            usage = client.dispatch(core.GetUsage("17"))
+            self.assertEqual(usage.last_run.history_turns_included, min(i, 1))
+        self.assertEqual(usage.session_totals_by_provider["codex"]["input_tokens"], 11)
+        calls = [json.loads(row) for row in (self.server.home / "calls").read_text().splitlines()]
+        self.assertEqual(len(calls), 4)
+        for i, (cli, argv, prompt) in enumerate(calls):
+            self.assertIn("qa-model", argv)
+            self.assertIn("low", " ".join(argv))
+            self.assertIn(f"test {i}", prompt)
+            if i:
+                self.assertIn(f"test {i-1}", prompt)
+        page = client.dispatch(core.GetHistory("17", limit=2))
+        self.assertEqual([x.prompt for x in page.exchanges], ["test 2", "test 3"])
+        older = client.dispatch(core.GetHistory("17", before=page.next_cursor))
+        self.assertEqual([x.prompt for x in older.exchanges], ["test 0", "test 1"])
