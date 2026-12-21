@@ -15,6 +15,7 @@ from .usage import Usage
 @dataclass
 class _Turn:
     ref: Pending
+    sending: bool = False
     stop: bool = False
     done: threading.Event = field(default_factory=threading.Event)
     sequence: int = 0
@@ -36,10 +37,11 @@ def _result(event):
 class Controller:
     """Call dispatch from the command worker. CancelTurn only signals work."""
 
-    def __init__(self, adapter: Adapter, *, chat_id: str, bot_id: str, state_dir, emit):
+    def __init__(self, adapter: Adapter, *, chat_id: str, bot_id: str, state_dir, emit, before_submit=None):
         self.api = adapter
         self.chat = chat_id
         self.emit = emit
+        self._before_submit = before_submit
         self._lock = threading.RLock()
         self._closed = False
         self._workers = set()
@@ -98,6 +100,11 @@ class Controller:
         snapshot = self._snapshot()
         self.emit(m.StateChanged(self.chat, snapshot))
         return snapshot
+
+    def is_duplicate(self, dedup_key: str) -> bool:
+        """Read-only preflight for the surface. Dispatch still claims atomically."""
+        with self._lock:
+            return dedup_key in self.state.recent
 
     def dispatch(self, intent):
         if isinstance(intent, m.Shutdown):
@@ -196,10 +203,16 @@ class Controller:
     def _run(self, turn, body):
         tid = turn.ref.turn_id
         try:
+            if self._before_submit:
+                try:
+                    self._before_submit(tid)
+                except Exception:
+                    self._finish(turn, m.TurnRejected(self.chat, tid, "not_sent", "Prompt was not sent."))
+                    return
             with self._lock:
                 if turn.stop:
-                    self._finish(turn, m.TurnTerminal(self.chat, tid, "cancelled"))
                     return
+                turn.sending = True
             try:
                 run_id = self.api.submit(body)
             except m.ControllerError as exc:
@@ -301,7 +314,9 @@ class Controller:
         if not turn.stop:
             turn.stop = True
             self.emit(m.TurnStopping(self.chat, tid))
-            if turn.ref.run_id:
+            if not turn.sending:
+                self._spawn(self._finish, turn, m.TurnTerminal(self.chat, tid, "cancelled"))
+            elif turn.ref.run_id:
                 self._spawn(self._cancel, turn)
         return True
 
