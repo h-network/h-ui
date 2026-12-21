@@ -3,7 +3,20 @@
 This checkout is a Python source tree for the [shared UI](HLD.md).
 The [PoC guide](POC.md) describes the working controller, standalone and
 office adapters, and opt-in real-service checks. Importing the package
-starts no clients or workers. Release packaging remains open.
+starts no clients or workers.
+
+## Install a source archive
+
+The `h-ui` distribution contains `h_ui` and its subpackages and has no
+runtime dependencies. Version `0.0.0` is a placeholder for source builds.
+Pin the archive by revision. In a Python 3.10+ venv with setuptools and
+wheel-building support already installed, run the following offline check
+from outside the checkout.
+
+```sh
+python3 -m pip install --no-index --no-build-isolation /path/to/h-ui.tar.gz
+python3 -I -c "import h_ui.surfaces.telegram"
+```
 
 ## Source boundaries
 
