@@ -76,6 +76,7 @@ class WebUiStaticAssetsTests(unittest.TestCase):
         self.assertEqual(checker.external_urls, [])
         self.assertIn("/app.css", checker.asset_refs)
         self.assertIn("/app.js", checker.asset_refs)
+        self.assertIn("<!--demo-banner-->", html)
 
     def test_css_has_no_external_imports_or_urls(self) -> None:
         css = (STATIC_DIR / "app.css").read_text(encoding="utf-8")
@@ -84,6 +85,8 @@ class WebUiStaticAssetsTests(unittest.TestCase):
         self.assertIn("prefers-color-scheme: dark", css)
         self.assertIn("prefers-reduced-motion", css)
         self.assertIn("100dvh", css)
+        self.assertIn(".demo-banner", css)
+        self.assertIn(".sr-copy-buf", css)
 
     def test_js_enforces_no_innerhtml_no_storage_csrf_and_full_contract(self) -> None:
         js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -100,6 +103,8 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             "indexedDB",
             "eval(",
             "new Function",
+            "crypto.subtle",
+            "randomUUID",
         ):
             self.assertNotIn(forbidden, code_only, f"Forbidden pattern {forbidden!r} found in app.js")
 
@@ -141,6 +146,9 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             'turn.phase === "rejected"',
             "textContent",
             "crypto.getRandomValues",
+            "copyTextFallback",
+            'execCommand("copy")',
+            "sr-copy-buf",
             "noopener noreferrer",
         ):
             self.assertIn(required, js, f"Missing expected contract symbol {required!r} in app.js")

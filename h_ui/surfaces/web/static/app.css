@@ -85,6 +85,31 @@ html, body {
   border-right: 1px solid var(--border);
 }
 
+.demo-banner {
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.demo-banner strong {
+  font-weight: 700;
+}
+
+.sr-copy-buf {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .topbar {
   border-bottom: 1px solid var(--border);
   background: var(--surface);
