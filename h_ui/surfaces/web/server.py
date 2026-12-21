@@ -1,0 +1,302 @@
+"""Small fixed-route server for trusted loopback hosts only."""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from importlib.resources import files
+import json
+import re
+import socket
+import socketserver
+import threading
+from urllib.parse import parse_qsl
+
+from h_ui.core import ControllerError
+from .events import encode
+from .gateway import BASE, PUBLIC, READS, WRITES, Connection, translate
+from .policy import Problem, Session, require
+
+SECURITY = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+COOKIE = "h_ui_web={}; Path=/api; HttpOnly; SameSite=Strict"
+ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/app.css": ("app.css", "text/css")}
+
+
+def assets():
+    root = files(__package__).joinpath("static")
+    return {path: (root.joinpath(name).read_bytes(), mime + "; charset=utf-8")
+            for path, (name, mime) in ASSETS.items()}
+
+
+def _object(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs))
+    return result
+
+
+def _invalid(_):
+    raise Problem()
+
+
+class _HeaderReader:
+    def __init__(self, raw):
+        self.raw = raw
+        self.remaining = 16384
+
+    def readline(self, limit):
+        line = self.raw.readline(min(limit, self.remaining + 1))
+        self.remaining -= len(line)
+        if self.remaining < 0:
+            raise Problem(431, "headers", "Headers too large.")
+        require(line.endswith(b"\r\n") and not line.startswith((b" ", b"\t")))
+        return line
+
+
+class Handler(BaseHTTPRequestHandler):
+    # Exactly one request per socket, including SSE. No default error pages,
+    # stderr request logs, forwarded identity, redirects, CORS or URL routing.
+    def log_message(self, *_):
+        pass
+
+    def send_error(self, code, *args, **kwargs):
+        raise Problem(405 if code == 501 else code, "invalid_http", "Invalid HTTP request.")
+
+    def handle(self):
+        self.request.settimeout(5)
+        self.request_version = "HTTP/1.1"
+        self.requestline = ""
+        self.command = None
+        self.sent = False
+        try:
+            self.raw_requestline = self.rfile.readline(2112)
+            if not self.raw_requestline:
+                return
+            require(re.fullmatch(rb"[A-Z]{1,16} /[!-~]{0,2047} HTTP/1\.[01]\r\n", self.raw_requestline))
+            raw = self.rfile
+            self.rfile = _HeaderReader(raw)
+            try:
+                require(self.parse_request())
+            finally:
+                self.rfile = raw
+            require(not self.raw_requestline.split(b" ")[1].startswith(b"//"))
+            self._route()
+        except Problem as exc:
+            self._error(exc)
+        except ControllerError as exc:
+            self._error(translate(exc))
+        except (ValueError, RecursionError, UnicodeError):
+            self._error(Problem())
+        except OSError:
+            pass
+        except Exception:
+            self._error(Problem(500, "internal", "Gateway error."))
+
+    def _error(self, problem):
+        if not self.sent:
+            self._json(problem.status, problem.body)
+
+    def _headers(self, status, content_type, size=None, cookie=None):
+        self.sent = True
+        self.send_response_only(status)
+        for k, v in SECURITY.items():
+            self.send_header(k, v)
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        if size is not None and status != 204:
+            self.send_header("Content-Length", str(size))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        if status == 429:
+            self.send_header("Retry-After", "60")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def _json(self, status, data, cookie=None):
+        raw = encode(data) if status != 204 else b""
+        self._headers(status, "application/json" if raw else None, len(raw), cookie)
+        self.wfile.write(raw)
+
+    def _one(self, header):
+        values = self.headers.get_all(header, [])
+        require(len(values) <= 1)
+        return values[0] if values else None
+
+    def _origin(self, protected):
+        host = self._one("Host")
+        origin, site = self._one("Origin"), self._one("Sec-Fetch-Site")
+        if (self.client_address[0] != self.server.server_address[0] or host != self.server.authority
+                or any(k.lower() in ("forwarded", "x-real-ip") or k.lower().startswith("x-forwarded-")
+                       for k in self.headers)
+                or origin is not None and origin != "http://" + host
+                or protected and (site not in (None, "same-origin")
+                                  or not origin and (self.command != "GET" or site != "same-origin"))):
+            raise Problem(403, "origin", "Request denied.")
+
+    def _body(self, send):
+        require(not self.headers.defects and "Transfer-Encoding" not in self.headers
+                and "Content-Encoding" not in self.headers and "Expect" not in self.headers)
+        length = self._one("Content-Length")
+        if self.command != "POST":
+            require(length in (None, "0"))
+            return {}
+        require(length and re.fullmatch(r"[1-9][0-9]{0,9}", length))
+        if int(length) > (160 * 1024 if send else 4096):
+            raise Problem(413, "too_large", "Request too large.")
+        mime = self._one("Content-Type") or ""
+        if not re.fullmatch(r"application/json(?:\s*;\s*charset=utf-8)?", mime, re.I):
+            raise Problem(415, "media_type", "Send UTF-8 JSON.")
+        raw = self.rfile.read(int(length))
+        require(len(raw) == int(length))
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_object, parse_constant=_invalid, parse_float=_invalid)
+        require(isinstance(data, dict))
+        encode(data)  # Reject unpaired UTF-16 escapes.
+        return data
+
+    def _cookie(self):
+        values = [piece.strip()[len("h_ui_web="):] for piece in (self._one("Cookie") or "").split(";")
+                  if piece.strip().startswith("h_ui_web=")]
+        return values[0] if len(values) == 1 else None
+
+    def _route(self):
+        path, sep, raw = self.path.partition("?")
+        require(re.fullmatch(r"/[a-zA-Z0-9/._-]*", path) and "//" not in path and ".." not in path)
+        self._origin(path not in ASSETS or self.command != "GET")
+        action = path.removeprefix(BASE) if path.startswith(BASE) else None
+        if path in ASSETS or path == "/api/connections" or action in READS:
+            methods = ("GET",)
+        elif path == "/api/session":
+            methods = ("POST", "GET", "DELETE")
+        elif action in WRITES:
+            methods = ("POST",)
+        else:
+            raise Problem(404, "not_found", "Not found.")
+        if self.command not in methods:
+            raise Problem(405, "method", "Method unavailable.")
+        require(not sep or (raw and action in ("events", "history") and "#" not in raw
+                            and not re.search(r"%(?![a-fA-F0-9]{2})", raw)))
+        query = _object(parse_qsl(raw, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=2))
+        data = self._body(action == "send")
+        if path in ASSETS:
+            payload, mime = self.server.assets[path]
+            self._headers(200, mime, len(payload))
+            self.wfile.write(payload)
+            return
+        session = self.server.session
+        if path == "/api/session" and self.command == "POST":
+            require(data.keys() == {"launch_token"})
+            sid, csrf = session.login(data["launch_token"])
+            return self._json(200, {"csrf": csrf}, COOKIE.format(sid))
+        sid = self._cookie()
+        csrf = session.authorize(sid, self._one("X-H-UI-CSRF"), write=self.command != "GET",
+                                 urgent=action == "stop" or self.command == "DELETE", stream=action == "events")
+        if path == "/api/session":
+            if self.command == "DELETE":
+                self.server.revoke()
+                return self._json(204, None, COOKIE.format("") + "; Max-Age=0")
+            return self._json(200, {"csrf": csrf})
+        if path == "/api/connections":
+            return self._json(200, {"connections": [PUBLIC]})
+        if action == "events":
+            return self._events(sid, query)
+        # Reserve capacity for cancellation even when slow history reads are pending.
+        urgent = action == "stop"
+        if not urgent and not self.server.actions.acquire(False):
+            raise Problem(503, "busy", "Gateway busy.")
+        try:
+            if self.command == "GET":
+                return self._json(200, self.server.connection.read(action, query))
+            return self._json(*self.server.connection.write(action, data))
+        finally:
+            if not urgent:
+                self.server.actions.release()
+
+    def _events(self, sid, query):
+        require(query.keys() <= {"after"})
+        feed = self.server.connection.feed
+        last = self._one("Last-Event-ID")
+        position = feed.position(last if last is not None else query.get("after", ""))
+        if not self.server.streams.acquire(False):
+            raise Problem(503, "stream_limit", "Too many streams.")
+        try:
+            self._headers(200, "text/event-stream; charset=utf-8")
+            valid = lambda: self.server.session.valid(sid)
+            while valid():
+                frame = feed.next_frame(position, valid)
+                if frame is None or not valid():
+                    break
+                self.wfile.write(frame)
+                if frame.startswith(b"event: reset"):
+                    break
+                if frame.startswith(b"id:"):
+                    position += 1
+        finally:
+            self.server.streams.release()
+
+
+class Server(socketserver.ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+    request_queue_size = 16
+
+    def __init__(self, config):
+        self.session = Session(config.launch)
+        self.assets = assets()
+        self.handlers = threading.BoundedSemaphore(16)
+        self.streams = threading.BoundedSemaphore(4)
+        self.actions = threading.BoundedSemaphore(10)
+        host, port = config.bind
+        self.address_family = socket.AF_INET6 if host == "::1" else socket.AF_INET
+        self.authority = ("[::1]" if host == "::1" else host) + (f":{port}" if port != 80 else "")
+        self.connection = Connection(config)
+        try:
+            super().__init__(config.bind, Handler)
+        except Exception:
+            self.connection.close()
+            raise
+        self.timeout = .15
+
+    def server_bind(self):
+        if self.address_family == socket.AF_INET6:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        socketserver.TCPServer.server_bind(self)
+
+    def process_request(self, request, client_address):
+        if not self.handlers.acquire(False):
+            try:
+                request.settimeout(.1)
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.handlers.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.handlers.release()
+
+    def handle_error(self, request, client_address):
+        pass  # No request-derived log output.
+
+    def revoke(self):
+        self.session.revoke()
+        cond = self.connection.feed.condition
+        with cond:
+            cond.notify_all()
+
+    def close(self):
+        self.server_close()
+        self.revoke()
+        self.connection.close()
