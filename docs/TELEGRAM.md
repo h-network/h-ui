@@ -29,6 +29,8 @@ python3 -s -m h_ui.surfaces.telegram
 | `TELEGRAM_ALLOWED_CHAT_IDS` | Yes | Exactly one positive private chat ID (`[1-9][0-9]{0,19}`). Unauthorized chats, groups, and bots are ignored silently. |
 | `XDG_STATE_HOME` | No | Optional absolute state root. Private `0600` state (dedup IDs, Activity, provider/tuning prefs) is stored under `$XDG_STATE_HOME/h-ui/telegram/` (default `~/.local/state/h-ui/telegram/`). |
 | `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub for offline demos/tests. Defaults to `https://api.telegram.org`. |
+| `TELEGRAM_VOICE_HELPER` | No | Absolute path to a trusted local Python renderer. Set together with `TELEGRAM_VOICE_DIR`. |
+| `TELEGRAM_VOICE_DIR` | No | Absolute path to the renderer’s existing working directory. |
 
 Exit codes: `0` normal shutdown (`SIGINT`/`SIGTERM`), `2` invalid environment or
 backend startup/auth/capability failure (`401`/`403`/unreachable), `1` Telegram
@@ -42,6 +44,25 @@ API startup or fatal polling error.
 - Session creation, switching, renaming, forking, and deletion stay on the CLI
   (sending `/sessions`, `/new`, `/rename`, `/fork`, or `/delete` in Telegram
   directs the user to the CLI without touching the backend).
+
+## Optional spoken replies
+
+The host opts in by supplying `TELEGRAM_VOICE_HELPER` (an absolute path to
+a trusted Python script) and `TELEGRAM_VOICE_DIR` (its absolute working
+directory). The client launches the script with the same Python interpreter
+and `-I -B -S`. It supplies the working directory and locale in the environment,
+the final UTF-8 reply on stdin and expects Ogg Opus bytes on stdout.
+Keep installation and model selection on the host. Supplying the pair enables
+voice at startup. Omitting both gives text only. Partial or invalid paths
+exit with status 2. Output above 50 MiB stops the renderer without an upload.
+
+After a completed text reply, the client uploads one note via `sendVoice`
+to the same authorized chat. Use `/voice` to check the setting or
+`/voice on` and `/voice off` to change it until restart. Muting discards
+pending speech. A single worker handles one note at a time with room for
+two waiting. A full queue, a 40-second render timeout or an upload failure
+leaves the text reply in place. Uploads are never retried. Commands,
+progress, empty answers and unsuccessful turns stay silent.
 
 ## Persistent 4-Row Keyboard & Commands
 

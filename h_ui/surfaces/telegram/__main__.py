@@ -16,6 +16,7 @@ from h_ui.core import Adapter, Controller, ControllerError
 from h_ui.surfaces.telegram_fixed.config import FixedConfigError, load_fixed_config
 
 from .api import TelegramApi, TelegramError
+from .config import load_voice_config
 from .surface import TelegramSurface, TurnStartGate
 
 
@@ -34,6 +35,7 @@ def main() -> int:
 
     try:
         config = load_fixed_config()
+        voice_config = load_voice_config()
     except FixedConfigError as exc:
         print(f"h-ui telegram: {exc}", file=sys.stderr, flush=True)
         return 2
@@ -70,7 +72,11 @@ def main() -> int:
         print("h-ui telegram: backend initialization failed.", file=sys.stderr, flush=True)
         return 2
 
-    surface = TelegramSurface(api, controller, config.allowed_chat_id, events, stop, start_gate=gate)
+    voice = None
+    if voice_config:
+        from .voice import VoiceReplies
+        voice = VoiceReplies(*voice_config, api, config.allowed_chat_id, stop)
+    surface = TelegramSurface(api, controller, config.allowed_chat_id, events, stop, start_gate=gate, voice=voice)
 
     def _on_signal(_signum, _frame) -> None:
         stop.set()

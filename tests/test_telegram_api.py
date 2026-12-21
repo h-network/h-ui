@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from email.parser import BytesParser
+from email.policy import default
 import json
 import socket
 import threading
@@ -43,7 +45,12 @@ class _LoopbackTelegramServer:
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length) if length else b"{}"
-                body = json.loads(raw.decode("utf-8"))
+                if self.headers.get_content_maintype() == "multipart":
+                    mail = b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + raw
+                    body = {part.get_param("name", header="Content-Disposition"): part
+                            for part in BytesParser(policy=default).parsebytes(mail).iter_parts()}
+                else:
+                    body = json.loads(raw.decode("utf-8"))
                 prefix = f"/bot{FAKE_TOKEN}/"
                 assert self.path.startswith(prefix), f"unexpected path {self.path}"
                 method = self.path[len(prefix) :]
@@ -84,6 +91,21 @@ class _LoopbackTelegramServer:
 
 
 class TelegramApiTests(unittest.TestCase):
+    def test_send_voice_multipart_no_ambiguous_retry(self):
+        server = _LoopbackTelegramServer(lambda *args: (500, None))
+        self.addCleanup(server.close)
+        api = TelegramApi(FAKE_TOKEN, threading.Event(), api_base=server.url)
+        data = b"OggS---OpusHead\x00\xff"
+        with self.assertRaises(TelegramError):
+            api.send_voice(42, data)
+        self.assertEqual(len(server.calls), 1)
+        method, parts = server.calls[0]
+        self.assertEqual(method, "sendVoice")
+        self.assertEqual(parts["chat_id"].get_content(), "42")
+        self.assertEqual(parts["voice"].get_content_type(), "audio/ogg")
+        self.assertEqual(parts["voice"].get_payload(decode=True), data)
+
+
     def test_url_and_token_validation_and_redaction(self):
         stop = threading.Event()
         with self.assertRaises(ValueError):

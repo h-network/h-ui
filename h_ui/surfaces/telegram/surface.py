@@ -198,6 +198,7 @@ class TelegramSurface:
         stop_event: threading.Event | None = None,
         *,
         start_gate: TurnStartGate | None = None,
+        voice=None,
         edit_interval: float = 1.0,
         typing_interval: float = 4.5,
     ) -> None:
@@ -211,6 +212,7 @@ class TelegramSurface:
         self._events_queue = events_queue
         self._stop = stop_event if stop_event is not None else threading.Event()
         self._start_gate = start_gate
+        self._voice = voice
         self._edit_interval = edit_interval
         self._typing_interval = typing_interval
 
@@ -410,6 +412,13 @@ class TelegramSurface:
         if cmd == "settings":
             snap = self._fresh_snapshot()
             self._send_text(format_settings(snap), reply_markup=build_keyboard(snap))
+            return
+
+        if cmd == "voice" and self._voice is not None:
+            if arg.lower() in ("on", "off"):
+                self._voice.enable(arg.lower() == "on")
+            state = "on" if self._voice.enabled else "off"
+            self._send_text(f"Voice replies are {state}. Use /voice on or /voice off.")
             return
 
         if cmd == "usage":
@@ -978,11 +987,15 @@ class TelegramSurface:
             view = self._pop_turn(event.turn_id)
             bubble = view.bubble if view is not None else None
             text, has_output = self._format_terminal(event, bubble)
+            delivered = False
             if bubble is not None:
                 with suppress(TelegramError):
                     bubble.finish(text, outcome=event.outcome, has_output=has_output)
+                    delivered = True
             else:
-                self._send_text(text)
+                delivered = self._send_text(text) is not None
+            if delivered and self._voice is not None and event.outcome == "completed" and has_output:
+                self._voice.submit(text)
             if event.can_check_status:
                 cb = f"check:{nonce()}"
                 markup = {"inline_keyboard": [[{"text": "🔍 Check status", "callback_data": cb}]]}
@@ -1053,7 +1066,10 @@ class TelegramSurface:
     def run_polling(self, *, poll_timeout: int = 25) -> None:
         """Register capability-filtered commands synchronously, then long-poll until stopped."""
         snap = self._fresh_snapshot()
-        self._api.set_my_commands(build_commands(snap))
+        commands = build_commands(snap)
+        if self._voice is not None:
+            commands.append({"command": "voice", "description": "Voice replies · /voice on or /voice off"})
+        self._api.set_my_commands(commands)
         recovery = getattr(self._controller, "recovery", None)
         if recovery is not None:
             if getattr(recovery, "run_id", None):
@@ -1096,6 +1112,8 @@ class TelegramSurface:
     def stop(self, *, timeout_s: float = 3.0) -> None:
         self._stop.set()
         self._api.abort_poll()
+        if self._voice is not None:
+            self._voice.close()
         if self._start_gate is not None:
             self._start_gate.close()
         with suppress(Exception):

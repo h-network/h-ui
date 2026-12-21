@@ -16,6 +16,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import secrets
 import socket
 import ssl
 import sys
@@ -270,6 +271,7 @@ class TelegramApi:
         *,
         timeout: float | None = None,
         interruptible: bool = False,
+        voice: bytes | None = None,
     ) -> Any:
         code: int | None = None
         retry_after: int | None = None
@@ -284,8 +286,19 @@ class TelegramApi:
                     return []
                 self._active_poll_conn = conn
         try:
-            payload = json.dumps(sanitize_utf8(body), ensure_ascii=False).encode("utf-8")
-            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+            if voice is None:
+                payload = json.dumps(sanitize_utf8(body), ensure_ascii=False).encode("utf-8")
+                content_type = "application/json"
+            else:
+                boundary = secrets.token_hex(16)
+                content_type = f"multipart/form-data; boundary={boundary}"
+                payload = (
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n'
+                    f'{int(body["chat_id"])}\r\n--{boundary}\r\n'
+                    'Content-Disposition: form-data; name="voice"; filename="reply.ogg"\r\n'
+                    'Content-Type: audio/ogg\r\n\r\n'
+                ).encode("ascii") + voice + f"\r\n--{boundary}--\r\n".encode("ascii")
+            headers = {"Content-Type": content_type, "Accept": "application/json"}
             conn.connect()
             if interruptible:
                 with self._poll_lock:
@@ -409,6 +422,10 @@ class TelegramApi:
             {"scope": {"type": "all_private_chats"}, "commands": commands},
             retry=False,
         )
+
+    def send_voice(self, chat_id: int, audio: bytes) -> None:
+        """Send an in-memory Ogg Opus note once, with no retry on ambiguous delivery."""
+        self._request("sendVoice", {"chat_id": chat_id}, voice=audio)
 
     def send_message(
         self,
