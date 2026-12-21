@@ -36,7 +36,12 @@ from .keyboard import (
     nonce,
     parse_command,
 )
-from .surface import TelegramSurface
+def __getattr__(name: str):
+    if name == "TelegramSurface":
+        from .surface import TelegramSurface
+
+        return TelegramSurface
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "ALLOWED_UPDATE_TYPES",

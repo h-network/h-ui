@@ -335,4 +335,6 @@ on `retirable_target_ids` only, and declining `edited_message` while a
 wizard prompt is open). End-to-end surface checks in
 `tests/test_telegram_surface_live.py` reuse `H_UI_TEST_AGENT_URL` /
 `H_UI_TEST_AGENT_BEARER_FILE` and `H_UI_TEST_MESH_DIR` with a real
-loopback Bot API server.
+loopback Bot API server. For the narrow single-chat fixed-session
+standalone PoC (`h_ui.surfaces.telegram_fixed`) and its offline QA demo,
+see [TELEGRAM-FIXED.md](TELEGRAM-FIXED.md).
