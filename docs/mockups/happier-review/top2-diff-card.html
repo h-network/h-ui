@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Top #2 — Syntax-Highlighted Diff Card + Collapsible Turn-Diff Footer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark">
+  <div id="mount"></div>
+  <script src="pills.js"></script>
+  <script>
+  (function () {
+    var theme = new URLSearchParams(window.location.search).get("theme") || "dark";
+    document.body.className = theme === "light" ? "theme-light" : "theme-dark";
+    var P = window.ReviewPill;
+
+    document.getElementById("mount").innerHTML =
+      '<div class="sheet">' +
+        '<header class="sheet-head">' +
+          '<div>' +
+            '<div class="sheet-title">Adoptable Idea #2 · Syntax-Highlighted Unified Diff Card + Collapsible “Turn Diff” Footer</div>' +
+            '<div class="sheet-sub">Inspired by Happier’s Turn Diff recap, tailored to h-ui’s hairline native cards. Upgrades <span class="mono">```diff</span> fenced blocks without adding an IDE/git sidebar. <strong>Zero gateway API changes.</strong></div>' +
+          '</div>' +
+          '<div style="display:flex;gap:7px"><span class="matte-pill t-green">Effort: S</span><span class="matte-pill t-blue">macOS · iOS · Web</span></div>' +
+        '</header>' +
+
+        '<div class="grid-2">' +
+          /* LEFT: macOS / Web Diff Card */
+          '<section class="window-card">' +
+            '<div class="win-bar">' +
+              '<div style="display:flex;align-items:center;gap:12px">' +
+                '<div class="tls"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span></div>' +
+                '<strong style="font-size:13.5px">h-agent</strong><span style="font-size:11.5px;color:var(--text-2)">demo · Claude · High</span>' +
+              '</div>' +
+              '<span class="matte-pill t-green">Done · 3 pills</span>' +
+            '</div>' +
+            '<div style="flex:1;padding:16px 20px;display:flex;flex-direction:column;gap:12px">' +
+              '<div class="user-bubble">Move the iPhone History button out of the top-right nav bar and into the composer quick-button row.</div>' +
+              '<div class="asst-head">' + P({ cli: "claude", state: "done", width: 26 }) + '<strong>h-agent · Claude</strong><span class="matte-pill t-green">Done · 3 pills ›</span></div>' +
+              '<p class="asst-p">Updated <span class="mono" style="font-size:12px">PhoneShell.swift</span> to remove the top-right History item and added the 44pt quick-button row in <span class="mono" style="font-size:12px">ComposerView</span>.</p>' +
+
+              /* Syntax-highlighted unified diff card */
+              '<article class="diff-card">' +
+                '<div class="diff-head">' +
+                  '<span style="display:inline-flex;align-items:center;gap:8px"><strong class="mono" style="font-size:11.5px">desktop/shared/Sources/UI/Agent/PhoneShell.swift</strong><span class="matte-pill t-green">+3</span><span class="matte-pill t-red">-4</span></span>' +
+                  '<span style="display:inline-flex;gap:6px"><span class="matte-pill">Copy Patch</span><span class="matte-pill">Expand</span></span>' +
+                '</div>' +
+                '<table class="diff-table"><tbody>' +
+                  '<tr class="diff-hunk"><td colspan="4">@@ -14,9 +14,8 @@ struct PhoneMainView: View</td></tr>' +
+                  '<tr><td class="diff-ln">14</td><td class="diff-ln">14</td><td class="diff-sign"></td><td>    ToolbarItem(placement: .topBarLeading) {</td></tr>' +
+                  '<tr><td class="diff-ln">15</td><td class="diff-ln">15</td><td class="diff-sign"></td><td>        Button { model.showStatus = true } label: { Image(systemName: "sidebar.left") }</td></tr>' +
+                  '<tr><td class="diff-ln">16</td><td class="diff-ln">16</td><td class="diff-sign"></td><td>    }</td></tr>' +
+                  '<tr><td class="diff-ln">17</td><td class="diff-ln">17</td><td class="diff-sign"></td><td>    ToolbarItem(placement: .principal) { Title(model: model) }</td></tr>' +
+                  '<tr class="diff-del"><td class="diff-ln">18</td><td class="diff-ln"></td><td class="diff-sign">-</td><td>    ToolbarItem(placement: .topBarTrailing) {</td></tr>' +
+                  '<tr class="diff-del"><td class="diff-ln">19</td><td class="diff-ln"></td><td class="diff-sign">-</td><td>        Button { model.showHistory = true } label: { Image(systemName: "clock") }</td></tr>' +
+                  '<tr class="diff-del"><td class="diff-ln">20</td><td class="diff-ln"></td><td class="diff-sign">-</td><td>    }</td></tr>' +
+                  '<tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">18</td><td class="diff-sign">+</td><td>    // History moved to thumb-reachable ComposerQuickRow (44pt targets)</td></tr>' +
+                  '<tr class="diff-add"><td class="diff-ln"></td><td class="diff-ln">19</td><td class="diff-sign">+</td><td>    // .topBarTrailing stays clear for transient recovery actions</td></tr>' +
+                '</tbody></table>' +
+              '</article>' +
+
+              /* Collapsible Turn Diff recap bar */
+              '<div class="turn-diff-bar">' +
+                '<span style="display:inline-flex;align-items:center;gap:8px"><strong>Turn Diff</strong><span style="color:var(--text-2)">2 files changed in this reply</span><span class="matte-pill t-green">+43</span><span class="matte-pill t-red">-5</span></span>' +
+                '<span style="color:var(--accent-text);font-weight:600">View 2nd file (ComposerView.swift) ⌄</span>' +
+              '</div>' +
+            '</div>' +
+          '</section>' +
+
+          /* RIGHT: iPhone compact diff */
+          '<section class="phone-card">' +
+            '<div class="ios-sb"><span>9:41</span><div class="island"></div><span style="font-size:11.5px">5G · 98%</span></div>' +
+            '<div class="win-bar" style="height:44px;justify-content:center">' +
+              '<div style="display:inline-flex;align-items:center;gap:6px">' + P({ cli: "claude", state: "done", width: 24 }) + '<strong style="font-size:14px">h-agent</strong></div>' +
+            '</div>' +
+            '<div style="flex:1;padding:12px;display:flex;flex-direction:column;gap:10px">' +
+              '<p class="asst-p" style="font-size:13px">Moved History to the quick-button row and cleared <span class="mono" style="font-size:11px">.topBarTrailing</span>.</p>' +
+              '<article class="diff-card">' +
+                '<div class="diff-head" style="font-size:11px"><strong class="mono">PhoneShell.swift</strong><span><span class="matte-pill t-green">+3</span> <span class="matte-pill t-red">-4</span></span></div>' +
+                '<table class="diff-table" style="font-size:10.5px"><tbody>' +
+                  '<tr class="diff-hunk"><td colspan="3">@@ -17,6 +17,4 @@</td></tr>' +
+                  '<tr><td class="diff-ln">17</td><td class="diff-sign"></td><td>ToolbarItem(.principal) {…}</td></tr>' +
+                  '<tr class="diff-del"><td class="diff-ln">18</td><td class="diff-sign">-</td><td>ToolbarItem(.topBarTrailing)</td></tr>' +
+                  '<tr class="diff-del"><td class="diff-ln">19</td><td class="diff-sign">-</td><td>  Button("History") {…}</td></tr>' +
+                  '<tr class="diff-add"><td class="diff-ln">18</td><td class="diff-sign">+</td><td>// Moved to ComposerQuickRow</td></tr>' +
+                '</tbody></table>' +
+              '</article>' +
+              '<div class="turn-diff-bar" style="font-size:11.5px;padding:8px 10px">' +
+                '<span><strong>Turn Diff</strong> · 2 files</span>' +
+                '<span><span class="matte-pill t-green">+43</span> <span class="matte-pill t-red">-5</span></span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="comp-bar" style="padding:8px 12px 14px"><div class="comp-input" style="height:34px"><span>Ask h-agent…</span><span>↑</span></div></div>' +
+          '</section>' +
+        '</div>' +
+      '</div>';
+  })();
+  </script>
+</body>
+</html>
