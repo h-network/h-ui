@@ -4,3 +4,4 @@ __pycache__/
 .venv/
 web-ui/node_modules/
 web-ui/.vite/
+desktop/macos/build/
