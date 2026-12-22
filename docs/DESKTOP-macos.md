@@ -47,6 +47,10 @@ Modules (one-way dependencies, Core ← Kit ← Agent): **Core** is the engine w
 
 Source layout: `desktop/shared/Sources/Core` (JSON, models, backend, controller, stores; no UI framework), `desktop/shared/Sources/UI` (SwiftUI views and models; platform calls only in `Platform.swift`), `desktop/macos/Sources` (app, commands, menu-bar pill, development snapshot hook).
 
+## Pills: gel and matte
+
+`HUIPill` (`UI/Kit/Pill.swift`) is the one pill component, with the two materials from the pill-hybrid spec and shared hue tokens (CLI: claude, codex, agy, grok; state: idle, working, done, stalled, failed). **Gel** is glossy (four-stop gradient, seam, specular gloss, bounce light, rim, a coloured halo and a contact shadow) and is used for identity and live motion: the mascot, the Activity Bottle steps and the menu-bar pill. **Matte** is flat satin with an embossed seam and no blur or filter, for dense lists; the recall meter uses its look. Below 34 pt a gel pill drops the glint, the halo and the face. The mascot's face follows the state (smile, squint when done, cross eyes when failed, dashes and a `?` badge when the outcome is uncertain).
+
 ## Security properties
 
 - The app loads no web content. Reply text is rendered by native views; links go to the default browser or mail client only for `http`, `https` and `mailto`.

@@ -104,7 +104,8 @@ private struct StateChip: View {
         case .working:
             let count = model.bottleSteps.count
             return "Working · \(count) pill\(count == 1 ? "" : "s")"
-        case .idle: return "Idle"
+        case .idle, .done: return "Idle"
+        case .stalled: return "Check status"
         case .error:
             if case .failed(let state) = model.phase { return state.title }
             return "Check status"

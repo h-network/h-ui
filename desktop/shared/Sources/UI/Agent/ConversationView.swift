@@ -230,8 +230,10 @@ private struct AssistantMessage: View {
     private var state: PillState {
         switch turn.phase {
         case .thinking, .accepted, .stopping: return .working
-        case .completed, .cancelled: return .idle
-        case .failed, .uncertain: return .error
+        case .completed: return .done
+        case .cancelled: return .idle
+        case .failed: return .error
+        case .uncertain: return .stalled
         }
     }
 

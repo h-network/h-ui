@@ -29,91 +29,44 @@ enum Brand {
 
 /// What the right half of the pill says.
 enum PillState {
-    case idle, working, error
+    case idle, working, done, stalled, error
 
-    var color: Color {
+    var tokens: PillTokens {
         switch self {
-        case .idle: return Color(red: 0.19, green: 0.82, blue: 0.35)
-        case .working: return Color(red: 0.04, green: 0.52, blue: 1.0)
-        case .error: return Color(red: 1.0, green: 0.27, blue: 0.23)
+        case .idle: return PillTokens(top: 0x79f298, mid: 0x30d158, bottom: 0x158034, bounce: 0xa5ffbe)
+        case .working: return PillTokens(top: 0x7ac6ff, mid: 0x0a84ff, bottom: 0x004db3, bounce: 0xa8d8ff)
+        case .done: return PillTokens(top: 0x72f5bc, mid: 0x22c55e, bottom: 0x0f7a38, bounce: 0xb3ffd9)
+        case .stalled: return PillTokens(top: 0xffd073, mid: 0xff9f0a, bottom: 0xad5d00, bounce: 0xffe2a6)
+        case .error: return PillTokens(top: 0xff8c85, mid: 0xff453a, bottom: 0xa61b14, bounce: 0xffb8b3)
         }
     }
 
-    var top: Color {
-        switch self {
-        case .idle: return Color(red: 0.27, green: 0.87, blue: 0.42)
-        case .working: return Color(red: 0.25, green: 0.63, blue: 1.0)
-        case .error: return Color(red: 1.0, green: 0.41, blue: 0.38)
-        }
-    }
+    var color: Color { tokens.mid.color }
+    var top: Color { tokens.top.color }
 }
 
-/// Left half: the CLI colour. Right half: live state. Optional face.
+/// The mascot: left half the CLI colour, right half the live state, glossy. See `HUIPill`.
 struct PillMascot: View {
     var cli: String?
     var state: PillState = .idle
     var face = true
 
     var body: some View {
-        Canvas { context, size in
-            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
-            let radius = rect.height / 2
-            let whole = Path(roundedRect: rect, cornerRadius: radius)
-            let left = Brand.cli(cli)
-
-            context.fill(whole, with: .linearGradient(
-                Gradient(colors: [state.top, state.color]), startPoint: CGPoint(x: 0, y: rect.minY), endPoint: CGPoint(x: 0, y: rect.maxY)))
-
-            var half = Path()
-            let mid = rect.midX
-            half.move(to: CGPoint(x: mid, y: rect.minY))
-            half.addLine(to: CGPoint(x: rect.minX + radius, y: rect.minY))
-            half.addArc(center: CGPoint(x: rect.minX + radius, y: rect.midY), radius: radius,
-                        startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: true)
-            half.addLine(to: CGPoint(x: mid, y: rect.maxY))
-            half.closeSubpath()
-            context.fill(half, with: .linearGradient(
-                Gradient(colors: [left.opacity(0.92), left]), startPoint: CGPoint(x: 0, y: rect.minY), endPoint: CGPoint(x: 0, y: rect.maxY)))
-
-            let gloss = Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.08, y: rect.minY + rect.height * 0.1,
-                                                 width: rect.width * 0.84, height: rect.height * 0.32), cornerRadius: rect.height * 0.16)
-            context.fill(gloss, with: .linearGradient(
-                Gradient(colors: [.white.opacity(0.42), .white.opacity(0.02)]),
-                startPoint: CGPoint(x: 0, y: gloss.boundingRect.minY), endPoint: CGPoint(x: 0, y: gloss.boundingRect.maxY)))
-
-            if face && size.height >= 16 {
-                let eye = rect.height * 0.075
-                let y = rect.midY + rect.height * 0.04
-                context.fill(Path(ellipseIn: CGRect(x: rect.width * 0.36 - eye, y: y - eye, width: eye * 2, height: eye * 2)),
-                             with: .color(Color(red: 0.1, green: 0.07, blue: 0.06)))
-                context.fill(Path(ellipseIn: CGRect(x: rect.width * 0.63 - eye, y: y - eye, width: eye * 2, height: eye * 2)),
-                             with: .color(Color(red: 0.03, green: 0.1, blue: 0.2)))
-                var smile = Path()
-                smile.move(to: CGPoint(x: rect.midX - rect.width * 0.045, y: y + rect.height * 0.14))
-                smile.addQuadCurve(to: CGPoint(x: rect.midX + rect.width * 0.045, y: y + rect.height * 0.14),
-                                   control: CGPoint(x: rect.midX, y: y + rect.height * 0.27))
-                context.stroke(smile, with: .color(.black.opacity(0.55)), style: StrokeStyle(lineWidth: max(1, rect.height * 0.055), lineCap: .round))
-            }
-        }
-        .aspectRatio(60.0 / 34.0, contentMode: .fit)
-        .accessibilityHidden(true)
+        HUIPill(material: .gel, cli: cli, state: state, face: face)
     }
 }
 
-/// Tiny two-tone capsule used as a step marker in the Activity Bottle.
+/// Small gel capsule marking a step in the Activity Bottle.
 struct PillCap: View {
     var cli: String?
     var state: PillState
 
     var body: some View {
-        Capsule()
-            .fill(LinearGradient(stops: [.init(color: Brand.cli(cli), location: 0.5), .init(color: state.color, location: 0.5)],
-                                 startPoint: .leading, endPoint: .trailing))
-            .frame(width: 12, height: 6)
+        HUIPill(material: .gel, cli: cli, state: state, face: false).frame(width: 22)
     }
 }
 
-/// 16-segment capsule meter, filled with the CLI/state gradient.
+/// 16-segment recall meter in the matte look: flat satin segments, no blur.
 struct PillMeter: View {
     var filled: Int
     var cli: String?
@@ -127,6 +80,8 @@ struct PillMeter: View {
                           ? AnyShapeStyle(LinearGradient(stops: [.init(color: Brand.cli(cli), location: 0.45), .init(color: PillState.working.color, location: 0.55)],
                                                          startPoint: .leading, endPoint: .trailing))
                           : AnyShapeStyle(.quaternary))
+                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(index < filled ? 0.35 : 0.12), .clear],
+                                                                   startPoint: .top, endPoint: .center), lineWidth: 1))
                     .frame(height: 7)
             }
         }
