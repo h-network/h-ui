@@ -1,0 +1,21 @@
+This project is licensed by H-Network under the terms in `LICENSE`
+(PolyForm Noncommercial License 1.0.0). It is used for education and
+experience; it is not published for sale and may not be used commercially.
+
+Third-party material adapted in this project
+--------------------------------------------
+
+OpenBot (https://github.com/openbot-hub/openbot), PolyForm Noncommercial
+License 1.0.0, Required Notice: Copyright 2026 Synthetify Labs spolka z
+ograniczona odpowiedzialnoscia. For a commercial license of OpenBot, contact
+licenses@openbot.run.
+
+Files in this repository that are adapted from OpenBot are listed in
+`docs/THIRD-PARTY.md` with their source paths and the commit they came from.
+The OpenBot Required Notice lines are also kept at the end of `LICENSE`.
+
+Components used at runtime but not included here
+------------------------------------------------
+
+h-agent and h-mesh (H-Network, PolyForm Noncommercial 1.0.0) are separate
+projects reached over their own APIs.
