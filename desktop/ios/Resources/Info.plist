@@ -46,6 +46,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>H-UI talks to your h-agent on your local network. Nothing else on the network is contacted.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera scans the pairing QR code shown by your h-agent. Nothing is recorded or stored.</string>
 	<key>NSHumanReadableCopyright</key>
