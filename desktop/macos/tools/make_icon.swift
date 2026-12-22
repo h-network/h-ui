@@ -3,27 +3,28 @@
 import AppKit
 
 let arguments = CommandLine.arguments
-guard arguments.count == 3 else {
+let ios = arguments.contains("--ios")
+guard arguments.count >= 3 else {
     FileHandle.standardError.write(Data("usage: make_icon <unused> <output.iconset>\n".utf8))
     exit(1)
 }
 let output = URL(fileURLWithPath: arguments[2])
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
-func render(pixels: Int) -> Data {
+func render(pixels: Int, fullBleed: Bool = false) -> Data {
     let size = CGFloat(pixels)
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
-                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                  samplesPerPixel: fullBleed ? 3 : 4, hasAlpha: !fullBleed, isPlanar: false,
                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-    let inset = size * 0.08
+    let inset = fullBleed ? 0 : size * 0.08
     let tile = NSRect(x: inset, y: inset, width: size - 2 * inset, height: size - 2 * inset)
-    let path = NSBezierPath(roundedRect: tile, xRadius: tile.width * 0.225, yRadius: tile.width * 0.225)
+    let path = fullBleed ? NSBezierPath(rect: tile) : NSBezierPath(roundedRect: tile, xRadius: tile.width * 0.225, yRadius: tile.width * 0.225)
     NSGradient(starting: NSColor(red: 0.07, green: 0.12, blue: 0.24, alpha: 1),
                ending: NSColor(red: 0.04, green: 0.055, blue: 0.10, alpha: 1))!.draw(in: path, angle: -90)
     // Two-tone pill mascot: Claude orange left, ready green right, with the face.
-    let pillWidth = tile.width * 0.70
+    let pillWidth = tile.width * (fullBleed ? 0.62 : 0.70)
     let pillHeight = pillWidth * 30 / 56
     let pill = NSRect(x: tile.midX - pillWidth / 2, y: tile.midY - pillHeight / 2, width: pillWidth, height: pillHeight)
     let radius = pillHeight / 2
@@ -55,6 +56,12 @@ func render(pixels: Int) -> Data {
     smile.stroke()
     NSGraphicsContext.restoreGraphicsState()
     return bitmap.representation(using: .png, properties: [:])!
+}
+
+if ios {
+    // iOS wants one 1024 square, opaque; the system rounds the corners.
+    try render(pixels: 1024, fullBleed: true).write(to: output.appendingPathComponent("icon-1024.png"))
+    exit(0)
 }
 
 for base in [16, 32, 128, 256, 512] {

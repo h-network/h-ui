@@ -146,14 +146,24 @@ The simulator shares the Mac's loopback, so the mock agent works unchanged. A si
 
 Backgrounding keeps the app-level model alive; a relaunch hydrates the last four exchanges from the agent, like on the Mac. A run in flight when iOS suspends the app is followed again with a status lookup on return, and shows as uncertain with **Check status** only if the agent cannot say.
 
-### Real device
+### Real device (free Apple ID)
 
-Not done here: it needs the operator's Apple account. Steps:
+A free Apple ID is enough to run the app on your own phone: no push, TestFlight or other paid entitlements are used. The provisioning profile is valid for **7 days**; after that the app stops opening until it is installed again with the same steps. A free account can have 3 apps with development profiles per device and 10 new App IDs per week.
 
-1. In Xcode, create an iOS App project named H-UI with bundle id `nl.h-network.h-ui`, deployment target iOS 18, SwiftUI life cycle, and add the folders `desktop/shared/Sources` and `desktop/ios/Sources` as sources (delete the template's `App` file). Use `desktop/ios/Resources/Info.plist` values for the orientation and network keys.
-2. Select the team (Signing & Capabilities, automatic signing) and the connected device, then Run. Enable Developer Mode on the device first (Settings ▸ Privacy & Security).
-3. The first launch shows the Connect sheet: enter the agent's `https://` address and token. Plain `http://` is refused except for loopback, which a physical device cannot reach.
-4. App Store or TestFlight distribution needs an app icon asset catalog (render it with `desktop/macos/tools/make_icon.swift`), the Push Notifications capability only if remote notifications are wanted (local ones need nothing) and App Store Connect.
+1. **Phone.** Cable to the Mac. Unlock it, tap **Trust** on *Trust This Computer?* and enter the passcode. Turn on **Settings ▸ Privacy & Security ▸ Developer Mode** (it appears after the Mac has talked to the phone once; the phone restarts and asks to confirm). Keep the screen on until the install has finished. `xcrun devicectl list devices` must show the phone as *available (paired)*; *unavailable* means it is locked, asleep or not trusted.
+2. **Mac.** Xcode signed in with the Apple ID (Settings ▸ Accounts). The team id is in `defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier` (`teamID`, a *Personal Team*).
+3. **Project.** `DEVELOPMENT_TEAM=<team id> desktop/ios/make-xcodeproj.sh` writes `desktop/ios/build/xcode/H-UI.xcodeproj` (not committed) with automatic signing and the bundle id `nl.h-network.h-ui.dev` (override with `BUNDLE_ID`; it must be unique to the Apple ID). The swiftc builds stay the way to build for the simulator and the Mac.
+4. **Build and install.** Signing needs the Mac's logged-in desktop session (a plain SSH shell gets *User interaction is not allowed*), so run the build from Terminal on the Mac, or start a `.command` file with `open -a Terminal`:
+
+   ```sh
+   xcodebuild -project desktop/ios/build/xcode/H-UI.xcodeproj -scheme H-UI -configuration Debug \
+     -destination "id=<device udid>" -derivedDataPath desktop/ios/build/xcode/dd -allowProvisioningUpdates build
+   xcrun devicectl device install app --device <device udid> desktop/ios/build/xcode/dd/Build/Products/Debug-iphoneos/H-UI.app
+   xcrun devicectl device process launch --device <device udid> nl.h-network.h-ui.dev
+   ```
+
+5. **Trust the developer.** The first launch says *Untrusted Developer*: **Settings ▸ General ▸ VPN & Device Management ▸ (your Apple ID) ▸ Trust**.
+6. **Connect.** Enter the agent's `https://` address, the token and, for a self-signed agent, the certificate's SHA-256 in the Connect sheet. For a set-up without typing the token, copy a `h-ui-pairing.json` (`{"url": …, "token": …, "pin": …}`) into the app's Documents folder with `xcrun devicectl device copy to --device <udid> --domain-type appDataContainer --domain-identifier nl.h-network.h-ui.dev --source h-ui-pairing.json --destination Documents/h-ui-pairing.json`; the app moves it into the Keychain and deletes it on the next launch.
 
 ## Real-agent test (h-agent single-serve over TLS, local model)
 

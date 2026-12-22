@@ -61,10 +61,26 @@ enum ProfileStore {
                                   pin: try ServerURL.validatePin(environment["H_UI_AGENT_PIN"] ?? ""),
                                   fromEnvironment: true)
         }
+        importPairingFile()
         guard let raw = Keychain.read(serverAccount), let server = try? ServerURL.parse(raw),
               let token = Keychain.read(tokenAccount), (try? ServerURL.validateToken(token)) != nil else { return nil }
         return BackendProfile(server: server, token: token, pin: Keychain.read(pinAccount).flatMap(CertificatePin.normalize),
                               fromEnvironment: false)
+    }
+
+    /// Development and device set-up: a file `h-ui-pairing.json` (`{"url", "token", "pin"}`) in the app's
+    /// Documents folder is moved into the Keychain and deleted, so the operator need not type a token.
+    /// The token is never printed or logged.
+    static func importPairingFile() {
+        #if os(iOS)
+        guard let documents = try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false) else { return }
+        let file = documents.appendingPathComponent("h-ui-pairing.json")
+        guard let data = try? Data(contentsOf: file), let json = try? JSON.parse(data),
+              let rawURL = json["url"]?.string, let url = try? ServerURL.parse(rawURL),
+              let rawToken = json["token"]?.string, let token = try? ServerURL.validateToken(rawToken) else { return }
+        let pin = (json["pin"]?.string).flatMap { try? ServerURL.validatePin($0) } ?? nil
+        if save(server: url, token: token, pin: pin) { try? FileManager.default.removeItem(at: file) }
+        #endif
     }
 
     @discardableResult
