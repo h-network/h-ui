@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Top #1 — Inline Grouped Tool-Call Card + Jump-to-Bottom Pill</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark">
+  <div id="mount"></div>
+  <script src="pills.js"></script>
+  <script>
+  (function () {
+    var theme = new URLSearchParams(window.location.search).get("theme") || "dark";
+    document.body.className = theme === "light" ? "theme-light" : "theme-dark";
+    var P = window.ReviewPill;
+
+    document.getElementById("mount").innerHTML =
+      '<div class="sheet">' +
+        '<header class="sheet-head">' +
+          '<div>' +
+            '<div class="sheet-title">Adoptable Idea #1 · Inline Grouped Tool-Call Card + Floating “Jump to bottom” Pill</div>' +
+            '<div class="sheet-sub">Inspired by Happier’s inline tool batches &amp; unread jump chip, rendered in h-ui’s Apple HIG + Hybrid Gel/Matte Pill idiom. <strong>Zero gateway API changes</strong> — uses existing 12-step Activity events.</div>' +
+          '</div>' +
+          '<div style="display:flex;gap:7px"><span class="matte-pill t-green">Effort: S</span><span class="matte-pill t-blue">macOS · iOS · Web</span></div>' +
+        '</header>' +
+
+        '<div class="grid-2">' +
+          /* LEFT: macOS / Web transcript */
+          '<section class="window-card">' +
+            '<div class="win-bar">' +
+              '<div style="display:flex;align-items:center;gap:12px">' +
+                '<div class="tls"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span></div>' +
+                '<strong style="font-size:13.5px">h-agent</strong><span style="font-size:11.5px;color:var(--text-2)">demo · Claude · High</span>' +
+              '</div>' +
+              '<span class="matte-pill t-blue">Working · 4/12 pills</span>' +
+            '</div>' +
+            '<div style="flex:1;padding:16px 20px 12px;display:flex;flex-direction:column;gap:12px">' +
+              '<div class="user-bubble">Audit CSP headers and verify the hybrid pill contrast across dark and light modes.</div>' +
+              '<div class="asst-head">' + P({ cli: "claude", state: "working", width: 26 }) + '<strong>h-agent · Claude</strong><span class="matte-pill t-blue">Working · 4 pills</span></div>' +
+
+              /* Inline grouped tool-call card */
+              '<article class="tool-group">' +
+                '<div class="tool-group-head">' +
+                  '<span style="display:inline-flex;align-items:center;gap:7px"><span>Activity steps · 4</span><span class="matte-pill t-green">2 settled</span><span class="matte-pill t-red">1 failed</span><span class="matte-pill t-blue">1 running</span></span>' +
+                  '<span style="color:var(--text-3);font-size:11px">Collapse ⌃</span>' +
+                '</div>' +
+                '<div class="tool-step">' + P({ cli: "claude", state: "done", width: 20 }) + '<strong style="width:128px;flex-shrink:0">Read gateway.py</strong><span class="tool-cmd">h_ui/surfaces/web/gateway.py (lines 1–180)</span><span style="color:var(--green);font-weight:700">✓</span></div>' +
+                '<div class="tool-step">' + P({ cli: "claude", state: "done", width: 20 }) + '<strong style="width:128px;flex-shrink:0">Check CSP rules</strong><span class="tool-cmd">default-src \'self\'; style-src \'self\'; script-src \'self\'</span><span style="color:var(--green);font-weight:700">✓</span></div>' +
+                '<div class="tool-step is-failed">' + P({ cli: "claude", state: "failed", width: 20 }) + '<strong style="width:128px;flex-shrink:0">Run stylelint</strong><span class="tool-cmd">Exit 1 · timeout after 10s (retried automatically)</span><span style="color:var(--red);font-weight:700">✕</span></div>' +
+                '<div class="tool-step is-running">' + P({ cli: "claude", state: "working", width: 20 }) + '<strong style="width:128px;flex-shrink:0">Verify contrast</strong><span class="tool-cmd">WCAG AA ratio check on Matte chips (light + dark)…</span><span style="color:var(--accent-text);font-weight:600">running</span></div>' +
+              '</article>' +
+
+              '<p class="asst-p">All strict CSP directives are intact with zero inline scripts or styles. I’m finishing the light-mode contrast audit on the Matte quick-button chips before summarizing the final checklist…</p>' +
+
+              /* Floating Jump-to-bottom pill when user scrolled up */
+              '<div style="margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px">' +
+                '<span class="jump-pill"><span class="jump-badge">2</span><span>New streaming output · Jump to bottom ↓</span></span>' +
+                '<span style="font-size:11px;color:var(--text-3)">Appears automatically whenever user scrolls up &gt;80px while streaming</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="comp-bar">' +
+              '<div class="comp-input"><span>Ask h-agent in demo…</span><span style="color:var(--red);font-weight:700;font-size:12px">■ Stop</span></div>' +
+            '</div>' +
+          '</section>' +
+
+          /* RIGHT: iPhone compact view */
+          '<section class="phone-card">' +
+            '<div class="ios-sb"><span>9:41</span><div class="island"></div><span style="font-size:11.5px">5G · 98%</span></div>' +
+            '<div class="win-bar" style="height:44px;justify-content:center">' +
+              '<div style="display:inline-flex;align-items:center;gap:6px">' + P({ cli: "claude", state: "working", width: 24 }) + '<strong style="font-size:14px">h-agent</strong><span style="font-size:11px;color:var(--accent-text);font-weight:600">· 4 pills</span></div>' +
+            '</div>' +
+            '<div style="flex:1;padding:12px;display:flex;flex-direction:column;gap:10px">' +
+              '<div class="user-bubble" style="font-size:13px;max-width:290px">Audit CSP headers &amp; pill contrast.</div>' +
+              '<article class="tool-group">' +
+                '<div class="tool-group-head" style="font-size:11.5px">' +
+                  '<span>4 steps · 1 failed · 1 running</span><span style="color:var(--accent-text)">⌃</span>' +
+                '</div>' +
+                '<div class="tool-step" style="font-size:11.5px">' + P({ cli: "claude", state: "done", width: 18 }) + '<span style="flex:1">Read gateway.py</span><span style="color:var(--green)">✓</span></div>' +
+                '<div class="tool-step is-failed" style="font-size:11.5px">' + P({ cli: "claude", state: "failed", width: 18 }) + '<span style="flex:1">Run stylelint (retry)</span><span style="color:var(--red)">✕</span></div>' +
+                '<div class="tool-step is-running" style="font-size:11.5px">' + P({ cli: "claude", state: "working", width: 18 }) + '<span style="flex:1">Verify WCAG contrast…</span><span style="color:var(--accent-text)">•••</span></div>' +
+              '</article>' +
+              '<p class="asst-p" style="font-size:13px">All strict CSP directives are intact. Finishing the light-mode contrast audit…</p>' +
+              '<div style="margin-top:auto;display:flex;justify-content:center">' +
+                '<span class="jump-pill" style="font-size:11.5px"><span class="jump-badge">2</span><span>Jump to bottom ↓</span></span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="comp-bar" style="padding:8px 12px 14px">' +
+              '<div class="comp-input" style="height:34px"><span>Ask h-agent…</span><span style="color:var(--red);font-weight:700">■</span></div>' +
+            '</div>' +
+          '</section>' +
+        '</div>' +
+      '</div>';
+  })();
+  </script>
+</body>
+</html>
