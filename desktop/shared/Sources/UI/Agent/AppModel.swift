@@ -202,6 +202,8 @@ final class AppModel {
             guard ProfileStore.save(server: url, token: secret, pin: fingerprint) else {
                 return "The connection could not be saved to the Keychain."
             }
+            Preferences.lastServer = url.absoluteString
+            Preferences.lastPin = fingerprint ?? ""
             profile = BackendProfile(server: url, token: secret, pin: fingerprint, fromEnvironment: false)
             showConnect = false
             connect()

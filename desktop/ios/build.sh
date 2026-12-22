@@ -27,7 +27,12 @@ fi
 app="$build/$sdk/H-UI.app"
 rm -rf "$app"
 mkdir -p "$app"
-xcrun --sdk "$sdk" swiftc $flags -target "$target" -O -parse-as-library \
+# The simulator needs the Keychain entitlement in the binary, as Xcode embeds it for simulator builds.
+link=""
+if [ "$sdk" = iphonesimulator ]; then
+    link="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $here/Resources/Simulator.entitlements"
+fi
+xcrun --sdk "$sdk" swiftc $flags -target "$target" -O -parse-as-library $link \
     -o "$app/H-UI" $shared_files "$here"/Sources/*.swift
 cp "$here/Resources/Info.plist" "$app/Info.plist"
 revision=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)

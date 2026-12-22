@@ -384,6 +384,9 @@ struct ComposerView: View {
             .padding(.horizontal, 4)
 
             HStack(alignment: .bottom, spacing: 8) {
+                #if os(macOS)
+                AttachChip()
+                #endif
                 if Dictation.available {
                     Button { Dictation.start() } label: { Image(systemName: "mic").font(.title3) }
                         .buttonStyle(.plain).foregroundStyle(.secondary).padding(.bottom, 6)
@@ -402,10 +405,12 @@ struct ComposerView: View {
                             return .handled
                         }
                         .padding(.vertical, 7)
+                    #if os(macOS)
                     if let snapshot = model.chat.snapshot {
                         Text([snapshot.selectedProvider.map(Brand.displayName), snapshot.tuning.effort?.capitalized].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.tertiary).padding(.bottom, 9)
                     }
+                    #endif
                 }
                 .padding(.horizontal, 12)
                 .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -422,6 +427,9 @@ struct ComposerView: View {
                         .help("Send (Return)")
                 }
             }
+            #if os(iOS)
+            ComposerChips(model: model)
+            #endif
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)

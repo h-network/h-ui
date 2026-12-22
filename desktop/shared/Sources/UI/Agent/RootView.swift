@@ -80,6 +80,7 @@ struct MainView: View {
         #endif
         ToolbarItemGroup(placement: .primaryAction) {
             if let snapshot = model.chat.snapshot {
+                #if os(macOS)
                 Menu {
                     ForEach(snapshot.providers, id: \.name) { provider in
                         Toggle(isOn: Binding(
@@ -98,6 +99,8 @@ struct MainView: View {
                 .disabled(!model.actions.contains("cli"))
                 .help("CLI for the next prompt")
 
+                #endif
+
                 Button { quickControls.toggle() } label: { Label("Quick Controls", systemImage: "slider.horizontal.3") }
                     .help("Model, effort, memory and activity")
                     .popover(isPresented: $quickControls, arrowEdge: .bottom) { QuickControls(model: model) }
@@ -106,8 +109,10 @@ struct MainView: View {
                 Button { Dictation.start() } label: { Label("Dictate", systemImage: "mic") }
                     .help("Dictate (⌥Space)")
             }
+            #if os(macOS)
             Button { model.showHistory.toggle() } label: { Label("History", systemImage: "clock") }
                 .help("Show or hide history (⇧⌘H)")
+            #endif
             if model.isWorking {
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
                     .labelStyle(.titleAndIcon)
@@ -267,7 +272,10 @@ struct ConnectView: View {
         .presentationDetents([.large])
         #endif
         .interactiveDismissDisabled(model.profile == nil)
-        .onAppear { server = model.profile?.server.absoluteString ?? "" }
+        .onAppear {
+            server = model.profile?.server.absoluteString ?? Preferences.lastServer
+            pin = model.profile?.pin ?? Preferences.lastPin
+        }
         .onDisappear { model.connectMessage = nil }
     }
 

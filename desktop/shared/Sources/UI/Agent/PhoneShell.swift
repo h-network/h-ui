@@ -16,10 +16,6 @@ struct PhoneMainView: View {
                             .accessibilityLabel("Status and controls")
                     }
                     ToolbarItem(placement: .principal) { Title(model: model) }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { model.showHistory = true } label: { Image(systemName: "clock") }
-                            .accessibilityLabel("History")
-                    }
                 }
         }
         .sheet(isPresented: $model.showStatus) { PhoneStatusSheet(model: model) }
@@ -40,7 +36,7 @@ struct PhoneMainView: View {
         }
 
         private var subtitle: String {
-            var parts = [model.chat.snapshot?.startupSession ?? "", model.chat.snapshot?.selectedProvider.map(Brand.displayName) ?? ""]
+            var parts = [model.chat.snapshot?.startupSession ?? ""]
             parts.append(model.isWorking ? "Working \(model.bottleSteps.count)" : "Idle")
             return parts.filter { !$0.isEmpty }.joined(separator: " · ")
         }
