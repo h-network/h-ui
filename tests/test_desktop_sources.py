@@ -54,7 +54,8 @@ class DesktopSourceTests(unittest.TestCase):
 
     def test_shared_views_keep_platform_calls_in_one_file(self):
         for path in (SHARED / "UI").rglob("*.swift"):
-            if path.name != "Platform.swift":
+            # Platform seams: Platform.swift, and the camera scanner, which is iOS-only by nature.
+            if path.name not in ("Platform.swift", "QRScanner.swift"):
                 self.assertNotRegex(code(path), r"\bNS[A-Z]\w+|\bUI(Application|Pasteboard|Device)\b", path.name)
 
     def test_notification_preview_is_text_built_in_one_place_and_can_be_switched_off(self):
