@@ -55,4 +55,14 @@ enum ServerURL {
         }
         return trimmed
     }
+
+    /// Empty means no pin. Otherwise 64 hex characters; colons and spaces are allowed.
+    static func validatePin(_ text: String) throws -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        guard let pin = CertificatePin.normalize(trimmed) else {
+            throw SetupError.invalidServer("The certificate pin must be the SHA-256 fingerprint: 64 hex characters.")
+        }
+        return pin
+    }
 }

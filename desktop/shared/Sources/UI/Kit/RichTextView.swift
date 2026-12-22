@@ -135,13 +135,23 @@ struct CardHeader<Trailing: View>: View {
     var monospacedTitle = false
     @ViewBuilder var trailing: Trailing
 
-    var body: some View {
+    private var heading: some View {
         HStack(spacing: 8) {
             Text(title)
                 .font(monospacedTitle ? .system(.caption, design: .monospaced).weight(.semibold) : .caption.weight(.semibold))
-            if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-            Spacer()
-            trailing
+                .lineLimit(1)
+            if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        }
+    }
+
+    var body: some View {
+        // One row when it fits; on a narrow card the controls drop below the title.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { heading; Spacer(minLength: 8); trailing.fixedSize() }
+            VStack(alignment: .leading, spacing: 6) {
+                heading
+                HStack { Spacer(minLength: 0); trailing.fixedSize() }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -280,7 +290,7 @@ struct MermaidCard: View {
                     }
                     CopyButton(text: source)
                     if diagram != nil {
-                        Button("Quick Look") { enlarged = true }.buttonStyle(.bordered).controlSize(.small)
+                        Button("Quick Look") { enlarged = true }.buttonStyle(.bordered).controlSize(.small).lineLimit(1)
                     }
                 }
             }

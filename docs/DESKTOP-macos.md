@@ -36,6 +36,7 @@ SwiftUI views ── AppModel ── Controller (actor) ── AgentBackend ─�
 ```
 
 - **`AgentBackend`** is the seam to the agent. `HAgentBackend` speaks the h-agent single-serve `/api/v1` (capabilities, runs, run events over SSE, lookup, cancel, history), ported from `h_ui/core/adapter.py`. `HMeshBackend` is a stub slot for the h-mesh office API (REST v2); it says "not supported" and encodes no guess about that contract.
+- **Certificate pin.** An agent with a self-signed certificate is connected by pinning the SHA-256 of its leaf certificate in the Connect sheet (stored in the Keychain with the address and token). A pinned connection accepts that certificate and nothing else; a mismatch is a hard failure (*Certificate does not match the pin*), never a prompt. Without a pin the system trust decides, so a self-signed agent shows *Certificate not trusted*.
 - **`Controller`** ports `h_ui.core.Controller`: one turn slot, durable duplicate keys, revision checks, cancel, usage, uncertain outcomes and recovery. It is a Swift actor where the Python uses a lock: every state change is one synchronous step and network waits happen outside it. The same fixed texts and error codes are kept.
 - **Transcript.** The model lives at app level, not in the window: closing and reopening the window (or a Dock click) keeps the transcript and a running turn. On connect the latest four saved exchanges are loaded from the agent's history (newest at the bottom); older ones load five at a time when scrolling up, or from the History inspector. A relaunch therefore shows the last exchanges, not an empty chat.
 - **`ChatStore`** reduces controller events into what the conversation shows: one active turn, activity capped at 12 steps, the draft is the current text segment, the terminal text is authoritative.
@@ -153,3 +154,30 @@ Not done here: it needs the operator's Apple account. Steps:
 2. Select the team (Signing & Capabilities, automatic signing) and the connected device, then Run. Enable Developer Mode on the device first (Settings ▸ Privacy & Security).
 3. The first launch shows the Connect sheet: enter the agent's `https://` address and token. Plain `http://` is refused except for loopback, which a physical device cannot reach.
 4. App Store or TestFlight distribution needs an app icon asset catalog (render it with `desktop/macos/tools/make_icon.swift`), the Push Notifications capability only if remote notifications are wanted (local ones need nothing) and App Store Connect.
+
+## Real-agent test (h-agent single-serve over TLS, local model)
+
+Run against a lab agent (`https://…:8765`, session `mac`, `claude` CLI, local inference) with its certificate pinned. Credentials came from a `0600` token file through `H_UI_AGENT_TOKEN_FILE` (a development override that keeps the token out of argument lists); nothing was written to logs or files in the repository.
+
+| Case | Result |
+| --- | --- |
+| Connect with the pin | Capabilities parsed (6 effort levels, 64-turn memory), history hydrated |
+| Chat, usage, duration | Streams; usage tiles and the recall meter fill from the real counters ![](screenshots/real-macos-streaming.png) |
+| Rich answer from the real model | Heading, bullets, code, table and a Mermaid flowchart with a loop-back edge render natively ![](screenshots/real-macos-rich-answer.png) |
+| Stop | Draft kept, *Stopped.* shown, agent idle again ![](screenshots/real-macos-stopped.png) |
+| History | Newest first, with the agent's fractional-second timestamps ![](screenshots/real-macos-history.png) |
+| Busy (409) | A run started from another client: *Not sent: the agent is busy.* plus a notice, no stuck card ![](screenshots/real-macos-busy.png) |
+| Uncertain | App killed mid-run, relaunched: *Unknown* card with **Check status**; the lookup says *still going*, then shows the finished answer ![](screenshots/real-macos-uncertain.png) |
+| Wrong token | *Token refused* ![](screenshots/real-macos-token-refused.png) |
+| Wrong pin | *Certificate does not match the pin* ![](screenshots/real-macos-pin-mismatch.png) |
+| No pin on a self-signed agent | *Certificate not trusted* ![](screenshots/real-macos-untrusted.png) |
+| iPhone and iPad simulators | Same hydrate, rich answer and layout ![](screenshots/real-iphone-rich-answer.png) ![](screenshots/real-ipad-chat.png) |
+
+Differences from the mock that this found and fixed:
+
+- A history page runs **oldest to newest**, the first page is the **latest**, and the cursor is opaque. The transcript and the History list were reversed.
+- The agent answers history reads with **409 busy while any run is going**, including one started elsewhere. Hydration now retries until the run ends; the History list shows the fixed text meanwhile.
+- Timestamps carry fractional seconds (`…20.448821Z`); they were shown raw and mis-dated.
+- A refused (busy or rejected) turn left a *Working…* card and could mark an old saved message as *Not sent*. Refused turns now drop the card and the refusal lands on the new message.
+- Narrow cards (iPhone): the Mermaid card header and the effort control no longer truncate. A flowchart with a loop-back edge ("No" returning to an earlier step) is laid out in order with the loop drawn as an arc.
+- Not testable from here: a server restart while the app is open (the listener is not ours to bounce), and a 503 on submit. Both are covered by the self-test's scripted backend (an uncertain submit is never retried), and *unreachable* is the state shown when the address is wrong.

@@ -165,7 +165,7 @@ struct StatusPane: View {
 
     private func symbol(_ state: ConnectionState) -> String {
         switch state {
-        case .untrustedCertificate: return "lock.trianglebadge.exclamationmark"
+        case .untrustedCertificate, .pinMismatch: return "lock.trianglebadge.exclamationmark"
         case .unauthorised: return "key"
         case .unreachable: return "wifi.exclamationmark"
         default: return "exclamationmark.triangle"
@@ -177,6 +177,7 @@ struct ConnectView: View {
     @Bindable var model: AppModel
     @State private var server = ""
     @State private var token = ""
+    @State private var pin = ""
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -212,6 +213,17 @@ struct ConnectView: View {
                     }
                     .fieldSurface()
                 }
+                if secure {
+                    labeled("Pin") {
+                        HStack {
+                            TextField("Certificate SHA-256 (optional)", text: $pin)
+                                .labelsHidden().textFieldStyle(.plain).font(.system(.caption, design: .monospaced)).autocorrectionDisabled()
+                            if !pin.isEmpty { Text(CertificatePin.normalize(pin) == nil ? "invalid" : "pinned")
+                                .font(.caption2.weight(.semibold)).foregroundStyle(CertificatePin.normalize(pin) == nil ? Color.red : Color.green) }
+                        }
+                        .fieldSurface()
+                    }
+                }
                 labeled("Notifications") {
                     Toggle("Notify when the agent finishes or needs input", isOn: $model.notificationsEnabled)
                 }
@@ -237,8 +249,8 @@ struct ConnectView: View {
                     Button("Cancel", role: .cancel) { model.showConnect = false; dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 Button {
-                    problem = model.saveConnection(server: server, token: token)
-                    if problem == nil { token = "" }
+                    problem = model.saveConnection(server: server, token: token, pin: pin)
+                    if problem == nil { token = ""; pin = "" }
                 } label: {
                     Label("Connect", systemImage: "return")
                 }

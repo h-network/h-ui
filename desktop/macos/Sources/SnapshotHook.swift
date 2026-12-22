@@ -104,6 +104,9 @@ final class SnapshotDriver {
         case "state":
             log("phase \(model.phase) entries \(model.chat.entries.count) hasOlder \(model.chat.hasOlder) history \(model.history.exchanges.count) failure \(model.history.failure ?? "-")")
             finish()
+        case "check":
+            if let id = model.statusCheckTurn { model.check(id) }
+            finish(after: 1.5)
         case "close":
             window?.close()
             finish(after: 0.8)

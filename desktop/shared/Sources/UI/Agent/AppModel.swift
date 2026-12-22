@@ -26,7 +26,7 @@ final class HistoryModel {
         defer { loading = false }
         do {
             let page = try await fetch(20, cursor)
-            exchanges += page.exchanges
+            exchanges += page.exchanges.reversed()   // pages are oldest-first; the list shows newest first
             hasMore = page.hasMore
             cursor = page.nextCursor
             failure = nil
@@ -164,7 +164,7 @@ final class AppModel {
             await old?.shutdown()
             guard current == generation else { return }
             do {
-                let backend = try HAgentBackend(server: profile.server, token: profile.token)
+                let backend = try HAgentBackend(server: profile.server, token: profile.token, pin: profile.pin)
                 let caps = try await backend.discover()
                 let store = try StateStore(directory: ProfileStore.stateDirectory(),
                                            scope: [profile.server.absoluteString, caps.session])
@@ -177,14 +177,13 @@ final class AppModel {
                 guard current == generation else { await started.shutdown(); return }
                 controller = started
                 chat.snapshot = initial
-                // The transcript comes from the agent, so a relaunch is not an empty chat.
-                if let page = try? await started.history(limit: Self.hydrateCount, before: nil) { chat.prepend(page) }
                 chat.recover(started.recovery)
                 history.fetch = { limit, before in try await started.history(limit: limit, before: before) }
                 eventTask = Task {
                     for await event in stream { self.handle(event) }
                 }
                 phase = .ready
+                hydrate(started, generation: current)
                 await refreshUsage()
             } catch {
                 guard current == generation else { return }
@@ -194,14 +193,16 @@ final class AppModel {
     }
 
     /// Saves a connection from the sheet. Returns a problem to show, or nil.
-    func saveConnection(server: String, token: String) -> String? {
+    func saveConnection(server: String, token: String, pin: String = "") -> String? {
         do {
             let url = try ServerURL.parse(server)
             let secret = try ServerURL.validateToken(token)
-            guard ProfileStore.save(server: url, token: secret) else {
+            let fingerprint = try ServerURL.validatePin(pin)
+            if fingerprint != nil, url.scheme != "https" { return "A certificate pin only applies to an https:// address." }
+            guard ProfileStore.save(server: url, token: secret, pin: fingerprint) else {
                 return "The connection could not be saved to the Keychain."
             }
-            profile = BackendProfile(server: url, token: secret, fromEnvironment: false)
+            profile = BackendProfile(server: url, token: secret, pin: fingerprint, fromEnvironment: false)
             showConnect = false
             connect()
             return nil
@@ -246,6 +247,25 @@ final class AppModel {
                 await refreshUsage()
                 if result.outcome == "completed", let run = usage?.lastRun { chat.setUsage(turnID, UsageSummary.text(run)) }
                 await history.reload()
+            }
+        }
+    }
+
+    /// The transcript comes from the agent, so a relaunch is not an empty chat. The agent
+    /// refuses history reads with 409 while a run is going (even one started elsewhere), so a
+    /// busy answer is retried until the run is over.
+    private func hydrate(_ controller: Controller, generation current: Int) {
+        Task {
+            for attempt in 0..<60 {
+                guard current == generation else { return }
+                do {
+                    chat.prepend(try await controller.history(limit: Self.hydrateCount, before: nil), jumpToEnd: true)
+                    return
+                } catch let error as ControllerError where error.code == "busy" {
+                    try? await Task.sleep(nanoseconds: UInt64(min(2 + attempt, 8)) * 1_000_000_000)
+                } catch {
+                    return
+                }
             }
         }
     }

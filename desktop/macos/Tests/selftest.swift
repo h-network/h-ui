@@ -51,6 +51,41 @@ expect((try? ServerURL.validateToken("abc def")) == nil, "token with space refus
 expect((try? ServerURL.validateToken("  abc-123_DEF  ")) == "abc-123_DEF", "token trimmed")
 
 
+// MARK: Certificate pin
+
+let der = Data("not a real certificate, just bytes".utf8)
+let digest = CertificatePin.fingerprint(der)
+expect(digest.count == 64 && digest == digest.lowercased(), "fingerprint is 64 lower-case hex")
+expect(CertificatePin.matches(der: der, pin: digest), "exact pin matches")
+expect(CertificatePin.matches(der: der, pin: digest.uppercased()), "case does not matter")
+let colons = stride(from: 0, to: 64, by: 2).map { String(Array(digest)[$0..<$0 + 2]) }.joined(separator: ":")
+expect(CertificatePin.matches(der: der, pin: colons), "colon-separated pin matches")
+expect(!CertificatePin.matches(der: Data("other".utf8), pin: digest), "another certificate does not match")
+expect(CertificatePin.normalize("abc") == nil && CertificatePin.normalize(String(repeating: "z", count: 64)) == nil, "bad pins refused")
+var emptyMeansNone = false
+do { emptyMeansNone = try ServerURL.validatePin("  ") == nil } catch {}
+expect(emptyMeansNone, "empty pin means none")
+expect((try? ServerURL.validatePin("12")) == nil, "short pin refused")
+expect(ConnectionState.from(ControllerError("tls_pin", "x")) == .pinMismatch, "pin mismatch is its own state")
+
+// MARK: Mermaid
+
+if let loop = FlowDiagram.parse("graph LR\n  A[Write code] --> B{Compiles?}\n  B -->|No| A\n  B -->|Yes| C[Ship it]") {
+    let layout = FlowLayout(loop)
+    let layers = Dictionary(uniqueKeysWithValues: layout.placed.map { ($0.node.id, $0.layer) })
+    expect(layers["A"] == 0 && layers["B"] == 1 && layers["C"] == 2, "a loop-back edge does not reorder the layers: \(layers)")
+    expect(loop.edges.count == 3 && loop.edges.contains { $0.from == "B" && $0.to == "A" && $0.label == "No" }, "edges and labels parsed")
+} else {
+    expect(false, "flowchart with a loop parses")
+}
+expect(FlowDiagram.parse("sequenceDiagram\n A->>B: hi") == nil, "other diagram types are not previewed")
+
+// MARK: Dates
+
+expect(Dates.parse("2026-12-22T16:31:20.448821Z") != nil, "fractional seconds parse")
+expect(Dates.parse("2026-12-22T16:31:20Z") != nil, "whole seconds parse")
+expect(Dates.parse("yesterday") == nil, "junk does not parse")
+
 // MARK: Error mapping
 
 expect(ConnectionState.from(ControllerError("transport", "x")) == .unreachable, "transport is unreachable")
@@ -82,14 +117,15 @@ final class ScriptedBackend: AgentBackend {
         try await Discovery.parse(try JSON.parse(Data(capabilities.utf8))) { _ in .object([]) }
     }
 
-    /// Seven saved exchanges, newest first; the cursor is the index of the next one.
+    /// Seven saved exchanges. Like the real agent: a page is oldest to newest, the first page is the
+    /// latest, and the cursor names the exchanges before it.
     func history(session: String, limit: Int, before: String?) async throws -> HistoryPage {
-        let saved = (1...7).reversed().map {
-            Exchange(runID: String(format: "%032d", $0), prompt: "question \($0)", response: "answer \($0)", completedAt: "2026-12-22T10:0\($0):00Z")
+        let saved = (1...7).map {
+            Exchange(runID: String(format: "%032d", $0), prompt: "question \($0)", response: "answer \($0)", completedAt: "2026-12-22T10:0\($0):00.123456Z")
         }
-        let start = before.flatMap(Int.init) ?? 0
-        let end = min(start + limit, saved.count)
-        return HistoryPage(exchanges: Array(saved[start..<end]), hasMore: end < saved.count, nextCursor: end < saved.count ? String(end) : nil)
+        let upper = before.flatMap(Int.init) ?? saved.count
+        let lower = max(0, upper - limit)
+        return HistoryPage(exchanges: Array(saved[lower..<upper]), hasMore: lower > 0, nextCursor: lower > 0 ? String(lower) : nil)
     }
 
     func submit(body: Data) async throws -> String {
@@ -195,6 +231,31 @@ do {
     if case .assistant(let turn)? = chat.entries.last { expect(!turn.canCheckStatus, "no status check without a run id") }
     expect(backend.submitted.count == 1, "uncertain send is never retried")
 
+    // Saved exchanges shown above must not capture the binding of a new turn.
+    let hydratedFirst = ChatStore()
+    hydratedFirst.prepend(try await controller.history(limit: 2, before: nil), jumpToEnd: true)
+    let freshID = hydratedFirst.addUser("fresh")
+    hydratedFirst.apply(.turnStarted(turn: String(repeating: "7", count: 32), provider: "claude", cancellable: true))
+    hydratedFirst.apply(.turnBusy(turn: String(repeating: "7", count: 32)))
+    expect(hydratedFirst.entries.contains { if case .user(let message) = $0 { return message.id == freshID && message.refusal != nil }; return false },
+           "a busy refusal lands on the new message, not on a saved one")
+    expect(!hydratedFirst.entries.contains { if case .user(let message) = $0 { return message.id != freshID && message.refusal != nil }; return false },
+           "saved messages are never marked refused")
+
+    // Another client holds the agent: 409 busy leaves no running turn behind.
+    backend.submitError = ControllerError("busy", "Still working.", status: 409)
+    let busyUser = chat.addUser("while busy")
+    let revision3 = await controller.snapshot().revision
+    _ = try await controller.send(text: "while busy", key: String(repeating: "6", count: 32), revision: revision3)
+    let settledBusy = await settle { chat.activeTurn == nil && chat.entries.contains { if case .notice = $0 { return true }; return false } }
+    expect(settledBusy, "busy refusal leaves no active turn and shows a notice")
+    expect(!chat.entries.contains { if case .assistant(let turn) = $0 { return turn.text.isEmpty && turn.phase == .thinking }; return false },
+           "no stuck Working card after busy")
+    expect(chat.entries.contains { if case .user(let message) = $0 { return message.id == busyUser && message.refusal != nil }; return false },
+           "the busy message is marked not sent")
+    let afterBusy = await controller.snapshot()
+    expect(afterBusy.activeTurnID == nil && afterBusy.effectiveActions.contains("submit"), "the agent accepts the next prompt")
+
     reader.cancel()
     await controller.shutdown(timeout: 1)
 } catch {
@@ -222,13 +283,14 @@ do {
     }
     expect(texts(window) == ["question 4", "answer 4", "question 5", "answer 5", "question 6", "answer 6", "question 7", "answer 7"],
            "hydrated newest at the bottom: \(texts(window))")
-    expect(window.hasOlder && window.olderCursor == "4", "older pages remain")
+    expect(window.hasOlder && window.olderCursor == "3", "older pages remain")
 
     // Scroll up: pages of five continue from the cursor, with no overlap.
     let cursor = window.beginOlder()
-    expect(cursor == "4" && window.beginOlder() == nil, "one older load at a time")
+    expect(cursor == "3" && window.beginOlder() == nil, "one older load at a time")
     window.prepend(try await controller.history(limit: AppModel.olderPage, before: cursor))
     expect(texts(window).first == "question 1" && texts(window).count == 14, "older page prepended, \(texts(window).count) rows")
+    expect(Array(texts(window).prefix(6)) == ["question 1", "answer 1", "question 2", "answer 2", "question 3", "answer 3"], "older page keeps its order")
     expect(Set(window.entries.map(\.id)).count == window.entries.count, "no duplicate rows")
     expect(!window.hasOlder && window.beginOlder() == nil, "nothing older left")
 

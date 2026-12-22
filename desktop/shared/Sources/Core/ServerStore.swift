@@ -40,6 +40,8 @@ enum Keychain {
 struct BackendProfile {
     let server: URL
     let token: String
+    /// SHA-256 of the agent's leaf certificate, for a self-signed agent.
+    let pin: String?
     /// Supplied by environment for development: never written back.
     let fromEnvironment: Bool
 }
@@ -47,27 +49,34 @@ struct BackendProfile {
 enum ProfileStore {
     static let serverAccount = "agent-url"
     static let tokenAccount = "agent-token"
+    static let pinAccount = "agent-pin"
 
-    /// `H_UI_AGENT_URL` and `H_UI_AGENT_TOKEN` override the Keychain.
+    /// `H_UI_AGENT_URL`, `H_UI_AGENT_TOKEN` (or `H_UI_AGENT_TOKEN_FILE`) and `H_UI_AGENT_PIN` override the Keychain.
     static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> BackendProfile? {
         if let raw = environment["H_UI_AGENT_URL"], !raw.isEmpty {
+            // `H_UI_AGENT_TOKEN_FILE` names a file holding the token, so it never has to appear in an argument list.
+            let fromFile = environment["H_UI_AGENT_TOKEN_FILE"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
             return BackendProfile(server: try ServerURL.parse(raw),
-                                  token: try ServerURL.validateToken(environment["H_UI_AGENT_TOKEN"] ?? ""),
+                                  token: try ServerURL.validateToken(fromFile ?? environment["H_UI_AGENT_TOKEN"] ?? ""),
+                                  pin: try ServerURL.validatePin(environment["H_UI_AGENT_PIN"] ?? ""),
                                   fromEnvironment: true)
         }
         guard let raw = Keychain.read(serverAccount), let server = try? ServerURL.parse(raw),
               let token = Keychain.read(tokenAccount), (try? ServerURL.validateToken(token)) != nil else { return nil }
-        return BackendProfile(server: server, token: token, fromEnvironment: false)
+        return BackendProfile(server: server, token: token, pin: Keychain.read(pinAccount).flatMap(CertificatePin.normalize),
+                              fromEnvironment: false)
     }
 
     @discardableResult
-    static func save(server: URL, token: String) -> Bool {
-        Keychain.write(serverAccount, server.absoluteString) && Keychain.write(tokenAccount, token)
+    static func save(server: URL, token: String, pin: String? = nil) -> Bool {
+        if let pin { Keychain.write(pinAccount, pin) } else { Keychain.delete(pinAccount) }
+        return Keychain.write(serverAccount, server.absoluteString) && Keychain.write(tokenAccount, token)
     }
 
     static func forget() {
         Keychain.delete(tokenAccount)
         Keychain.delete(serverAccount)
+        Keychain.delete(pinAccount)
     }
 
     /// Private checkpoint folder: Application Support/H-UI/state.

@@ -83,7 +83,7 @@ struct HistoryInspector: View {
         }
 
         static func when(_ stamp: String) -> String {
-            guard let date = ISO8601DateFormatter().date(from: stamp) else { return stamp }
+            guard let date = Dates.parse(stamp) else { return stamp }
             if Calendar.current.isDateInToday(date) { return "Today " + date.formatted(date: .omitted, time: .shortened) }
             return date.formatted(date: .abbreviated, time: .shortened)
         }

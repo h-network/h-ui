@@ -236,6 +236,19 @@ struct UsageSection: View {
     private var filled: Int { used == 0 ? 0 : max(1, min(16, Int((Double(used) / Double(maximum) * 16).rounded()))) }
 }
 
+/// Up to four levels fit as a segmented control in the sidebar; more become a menu.
+private struct EffortStyle: ViewModifier {
+    let compact: Bool
+
+    func body(content: Content) -> some View {
+        if compact {
+            content.pickerStyle(.menu)
+        } else {
+            content.pickerStyle(.segmented).controlSize(.small)
+        }
+    }
+}
+
 struct SettingsSection: View {
     let model: AppModel
 
@@ -253,9 +266,8 @@ struct SettingsSection: View {
                             if efforts.contains("") { Text("Auto").tag(String?.none) }
                             ForEach(efforts.filter { !$0.isEmpty }, id: \.self) { Text(Self.short($0)).tag(String?.some($0)) }
                         }
-                        .pickerStyle(.segmented)
                         .labelsHidden()
-                        .controlSize(.small)
+                        .modifier(EffortStyle(compact: efforts.count > 4))
                         .disabled(!model.actions.contains("effort"))
                     }
                     Divider()

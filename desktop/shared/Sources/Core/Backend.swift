@@ -242,11 +242,41 @@ struct Discovery {
 
 // MARK: h-agent single-serve
 
-/// Refuses redirects so the bearer can never follow one to another host.
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+/// Refuses redirects so the bearer can never follow one to another host, and
+/// enforces the certificate pin when there is one.
+private final class SessionGuard: NSObject, URLSessionTaskDelegate {
+    let pin: String?
+    private let lock = NSLock()
+    private var refused = false
+
+    init(pin: String?) { self.pin = pin }
+
+    var pinMismatch: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return refused
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust, let pin else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
+        guard let leaf, CertificatePin.matches(der: SecCertificateCopyData(leaf) as Data, pin: pin) else {
+            lock.lock(); refused = true; lock.unlock()
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        // The pinned leaf is the trust decision; the system's chain and host checks do not apply to it.
+        completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
 
@@ -255,11 +285,16 @@ final class HAgentBackend: AgentBackend {
     private let base: URL
     private let token: String
     private let session: URLSession
+    private let guardian: SessionGuard
 
-    /// `server` is a validated origin from `ServerURL.parse`.
-    init(server: URL, token: String) throws {
+    /// `server` is a validated origin from `ServerURL.parse`. `pin` is the
+    /// SHA-256 of the leaf certificate for a self-signed agent.
+    init(server: URL, token: String, pin: String? = nil) throws {
         guard fullMatch("[!-~]+", token) else {
             throw ControllerError("configuration", "The token must be visible ASCII without spaces.")
+        }
+        if let pin, CertificatePin.normalize(pin) == nil {
+            throw ControllerError("configuration", "The certificate pin must be 64 hex characters.")
         }
         base = server
         self.token = token
@@ -269,7 +304,8 @@ final class HAgentBackend: AgentBackend {
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        guardian = SessionGuard(pin: pin.flatMap(CertificatePin.normalize))
+        session = URLSession(configuration: configuration, delegate: guardian, delegateQueue: nil)
     }
 
     private func request(_ method: String, _ path: String, body: Data?, stream: Bool) throws -> URLRequest {
@@ -292,8 +328,12 @@ final class HAgentBackend: AgentBackend {
 
     /// Any transport failure becomes one fixed error. Certificate failures are
     /// told apart so the app can say so; they are never bypassed.
-    private static func transport(_ error: Error) -> Error {
-        if error is ControllerError || error is CancellationError { return error }
+    private func transport(_ error: Error) -> Error {
+        if error is ControllerError { return error }
+        if guardian.pinMismatch {
+            return ControllerError("tls_pin", "The server's certificate does not match the pinned certificate.")
+        }
+        if error is CancellationError { return error }
         if let url = error as? URLError {
             switch url.code {
             case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
@@ -323,7 +363,7 @@ final class HAgentBackend: AgentBackend {
             }
             return value
         } catch {
-            throw Self.transport(error)
+            throw transport(error)
         }
     }
 
@@ -428,7 +468,7 @@ final class HAgentBackend: AgentBackend {
                     }
                     continuation.finish()
                 } catch {
-                    continuation.finish(throwing: Self.transport(error))
+                    continuation.finish(throwing: self.transport(error))
                 }
             }
             continuation.onTermination = { _ in task.cancel() }

@@ -12,7 +12,7 @@ struct ConversationView: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             messages
-            if !following {
+            if !atEnd {
                 Button { following = true } label: {
                     Label("Latest", systemImage: "arrow.down.circle.fill").labelStyle(.iconOnly).font(.title)
                 }
@@ -74,10 +74,12 @@ struct ConversationView: View {
             // Following is decided when the reader's own scroll ends: at the end keeps following,
             // anywhere else stops. Growth of the content and programmatic scrolls never change it.
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height + geometry.contentInsets.bottom - 48
+                geometry.visibleRect.maxY >= geometry.contentSize.height - 48
+                    || geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height + geometry.contentInsets.bottom - 48
             } action: { _, value in
                 atEnd = value
             }
+            .onChange(of: atEnd) { if atEnd { following = true } }
             .onScrollPhaseChange { old, new in
                 if settled, new == .idle, old == .interacting || old == .decelerating { following = atEnd }
             }
@@ -89,6 +91,15 @@ struct ConversationView: View {
                     proxy.scrollTo("end", anchor: .bottom)
                 }
             }
+            .onChange(of: model.chat.endRequest) {
+                following = true
+                Task {
+                    for delay in [0, 150_000_000, 400_000_000] as [UInt64] {
+                        try? await Task.sleep(nanoseconds: delay)
+                        proxy.scrollTo("end", anchor: .bottom)
+                    }
+                }
+            }
             .onChange(of: model.chat.entries.last?.id) {
                 // Sending a message always brings the conversation to the end.
                 if case .user? = model.chat.entries.last { following = true; proxy.scrollTo("end", anchor: .bottom) }
@@ -97,8 +108,12 @@ struct ConversationView: View {
                 if following { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .task {
-                proxy.scrollTo("end", anchor: .bottom)
-                try? await Task.sleep(nanoseconds: 800_000_000)
+                // Lazy rows are estimated at first; settle at the end once they have been measured.
+                for delay in [0, 150_000_000, 350_000_000] as [UInt64] {
+                    try? await Task.sleep(nanoseconds: delay)
+                    proxy.scrollTo("end", anchor: .bottom)
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
                 settled = true
             }
         }

@@ -92,6 +92,8 @@ final class ChatStore {
     private(set) var hasOlder = false
     private(set) var loadingOlder = false
     private(set) var olderCursor: String?
+    /// Bumped when the view should jump to the newest message (the first page was loaded).
+    private(set) var endRequest = 0
 
     var activeTurn: AssistantTurn? {
         for entry in entries.reversed() { if case .assistant(let turn) = entry, turn.isActive { return turn } }
@@ -116,15 +118,16 @@ final class ChatStore {
 
     // MARK: Transcript from the agent's history
 
-    /// Puts a page of saved exchanges (newest first, as the agent returns them)
-    /// before everything shown, oldest at the top. The first page hydrates a
+    /// Puts a page of saved exchanges (oldest to newest within the page, as the
+    /// agent returns them; pages go back in time) before everything shown. The first page hydrates a
     /// fresh transcript; later pages continue upward from the cursor. Pages
     /// never overlap the live turns: those are newer than any saved page.
-    func prepend(_ page: HistoryPage) {
+    func prepend(_ page: HistoryPage, jumpToEnd: Bool = false) {
         var older = [Entry]()
-        for exchange in page.exchanges.reversed() {
-            let when = ISO8601DateFormatter().date(from: exchange.completedAt) ?? Date()
+        for exchange in page.exchanges {
+            let when = Dates.parse(exchange.completedAt) ?? Date()
             var message = UserMessage(text: exchange.prompt)
+            message.turnID = "saved-" + exchange.runID   // already settled: never the target of a new turn
             message.date = when
             var turn = AssistantTurn(turnID: "saved-" + exchange.runID, provider: "")
             turn.phase = .completed
@@ -137,6 +140,7 @@ final class ChatStore {
         hasOlder = page.hasMore && page.nextCursor != nil
         olderCursor = page.nextCursor
         loadingOlder = false
+        if jumpToEnd { endRequest += 1 }
         tick += 1
     }
 
@@ -211,10 +215,12 @@ final class ChatStore {
             bindUser(id)
             entries.append(.assistant(AssistantTurn(turnID: id, provider: provider)))
         case .turnBusy(let id):
+            dropPlaceholder(id)
             bindUser(id, refusal: "Not sent: the agent is busy.")
             addNotice("The agent is busy with a run started from another client. Wait for it to finish, or stop it in the client that started it.",
                       tone: .warning)
         case .turnRejected(let id, _, let message):
+            dropPlaceholder(id)
             bindUser(id, refusal: "Not sent.")
             addNotice(message, tone: .error)
         case .turnAccepted(let id):
@@ -267,13 +273,24 @@ final class ChatStore {
         }
     }
 
+    /// A turn that was refused never ran: its "Working…" card goes away.
+    private func dropPlaceholder(_ turnID: String) {
+        entries.removeAll { if case .assistant(let turn) = $0 { return turn.turnID == turnID && turn.text.isEmpty }; return false }
+    }
+
+    /// Ties the oldest unbound message to its turn, or marks the message already
+    /// bound to this turn as refused.
     private func bindUser(_ turnID: String, refusal: String? = nil) {
-        guard let index = entries.firstIndex(where: {
+        let index = entries.firstIndex {
+            if case .user(let message) = $0 { return message.turnID == turnID }
+            return false
+        } ?? entries.firstIndex {
             if case .user(let message) = $0 { return message.turnID == nil && message.refusal == nil }
             return false
-        }), case .user(var message) = entries[index] else { return }
+        }
+        guard let index, case .user(var message) = entries[index] else { return }
         message.turnID = turnID
-        message.refusal = refusal
+        if let refusal { message.refusal = refusal }
         entries[index] = .user(message)
     }
 

@@ -121,13 +121,28 @@ struct FlowLayout {
     let layers: Int
 
     init(_ diagram: FlowDiagram) {
+        // Back edges (loops such as "No" returning to an earlier step) are drawn but do not push nodes
+        // to later layers: find them with a depth-first walk in reading order.
+        var forward = [FlowDiagram.Edge]()
+        var state = [String: Int]()   // 1 on the stack, 2 done
+        func walk(_ id: String) {
+            state[id] = 1
+            for edge in diagram.edges where edge.from == id && edge.from != edge.to {
+                if state[edge.to] == 1 { continue }
+                forward.append(edge)
+                if state[edge.to] == nil { walk(edge.to) }
+            }
+            state[id] = 2
+        }
+        for node in diagram.nodes where state[node.id] == nil { walk(node.id) }
+
         var layer = [String: Int]()
         for node in diagram.nodes { layer[node.id] = 0 }
         for _ in 0..<diagram.nodes.count {
             var changed = false
-            for edge in diagram.edges where edge.from != edge.to {
+            for edge in forward {
                 let next = (layer[edge.from] ?? 0) + 1
-                if next > (layer[edge.to] ?? 0), next < diagram.nodes.count { layer[edge.to] = next; changed = true }
+                if next > (layer[edge.to] ?? 0) { layer[edge.to] = next; changed = true }
             }
             if !changed { break }
         }
@@ -188,25 +203,56 @@ struct MermaidView: View {
 
     var body: some View {
         let layout = FlowLayout(diagram)
+        let layers = Dictionary(uniqueKeysWithValues: layout.placed.map { ($0.node.id, $0.layer) })
+        let isBack: (FlowDiagram.Edge) -> Bool = { (layers[$0.to] ?? 0) < (layers[$0.from] ?? 0) }
+        let loops = diagram.edges.contains(where: isBack)
+        let extra: CGFloat = loops ? 44 : 0
         Canvas { context, _ in
             let rects = Dictionary(uniqueKeysWithValues: layout.placed.map { ($0.node.id, $0.rect) })
             for edge in diagram.edges {
                 guard let from = rects[edge.from], let to = rects[edge.to], edge.from != edge.to else { continue }
-                let (start, end) = Self.anchors(from, to, horizontal: diagram.horizontal)
                 var line = Path()
-                line.move(to: start)
-                line.addLine(to: end)
+                var start: CGPoint
+                var end: CGPoint
+                var label: CGPoint
+                var angle: CGFloat
+                if isBack(edge) {
+                    // A step that returns to an earlier one runs around the nodes, so it never overlaps the forward arrows.
+                    if diagram.horizontal {
+                        start = CGPoint(x: from.midX, y: from.maxY)
+                        end = CGPoint(x: to.midX, y: to.maxY)
+                        let control = CGPoint(x: (start.x + end.x) / 2, y: max(from.maxY, to.maxY) + 44)
+                        line.move(to: start)
+                        line.addQuadCurve(to: end, control: control)
+                        label = CGPoint(x: control.x, y: max(from.maxY, to.maxY) + 26)
+                        angle = atan2(end.y - control.y, end.x - control.x)
+                    } else {
+                        start = CGPoint(x: from.maxX, y: from.midY)
+                        end = CGPoint(x: to.maxX, y: to.midY)
+                        let control = CGPoint(x: max(from.maxX, to.maxX) + 44, y: (start.y + end.y) / 2)
+                        line.move(to: start)
+                        line.addQuadCurve(to: end, control: control)
+                        label = CGPoint(x: max(from.maxX, to.maxX) + 24, y: control.y)
+                        angle = atan2(end.y - control.y, end.x - control.x)
+                    }
+                } else {
+                    let points = Self.anchors(from, to, horizontal: diagram.horizontal)
+                    start = points.0
+                    end = points.1
+                    line.move(to: start)
+                    line.addLine(to: end)
+                    label = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 9)
+                    angle = atan2(end.y - start.y, end.x - start.x)
+                }
                 context.stroke(line, with: .color(.accentColor.opacity(0.8)), lineWidth: 1.4)
                 var head = Path()
-                let angle = atan2(end.y - start.y, end.x - start.x)
                 head.move(to: end)
                 head.addLine(to: CGPoint(x: end.x - 8 * cos(angle - .pi / 7), y: end.y - 8 * sin(angle - .pi / 7)))
                 head.addLine(to: CGPoint(x: end.x - 8 * cos(angle + .pi / 7), y: end.y - 8 * sin(angle + .pi / 7)))
                 head.closeSubpath()
                 context.fill(head, with: .color(.accentColor.opacity(0.9)))
-                if let label = edge.label, !label.isEmpty {
-                    let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 9)
-                    context.draw(Text(label).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary), at: mid)
+                if let text = edge.label, !text.isEmpty {
+                    context.draw(Text(text).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary), at: label)
                 }
             }
             for item in layout.placed {
@@ -217,7 +263,7 @@ struct MermaidView: View {
                 context.draw(Text(item.node.label).font(.system(size: 12, weight: .semibold)), at: CGPoint(x: item.rect.midX, y: item.rect.midY))
             }
         }
-        .frame(width: layout.size.width, height: layout.size.height)
+        .frame(width: layout.size.width + (diagram.horizontal ? 0 : extra), height: layout.size.height + (diagram.horizontal ? extra : 0))
         .accessibilityLabel("Diagram with \(diagram.nodes.count) nodes")
     }
 
