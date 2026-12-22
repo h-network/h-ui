@@ -1938,6 +1938,652 @@ kbd, .kbd-chip {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* ---- H-Network Brand, Swappable Pill/Round Mascots, Bottle Activity & Usage Fill ---- */
+
+.dock-h-mark {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 6px;
+  color: var(--accent-text);
+  filter: drop-shadow(0 4px 12px rgba(56, 189, 248, 0.24));
+}
+.dock-h-svg { width: 100%; height: 100%; display: block; }
+
+.dock-live-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px var(--bg-dock);
+}
+
+.dock-jar-pill {
+  width: 30px;
+  height: 44px;
+  border-radius: var(--r-pill);
+  border: 1.4px solid var(--pill-outline);
+  background: var(--bg-inset);
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  position: relative;
+}
+.dj-seg { height: 5px; border-radius: var(--r-pill); background: var(--accent); opacity: 0.92; }
+.dj-seg.warm { background: var(--cli-accent); }
+.dj-seg.ok { background: var(--ok); }
+.dj-lbl {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+.hnet-pill-logo { height: 20px; width: auto; display: block; color: var(--text-primary); }
+.hnet-pill-logo.logo-hero { height: 22px; color: var(--accent-text); }
+.brand-sep { color: var(--text-dim); font-size: 13px; }
+.brand-prod { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--accent-text); }
+.hdr-divider { width: 1px; height: 18px; background: var(--border-strong); margin-inline: 2px; flex-shrink: 0; }
+
+.header-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 11px 3px 6px;
+  border-radius: var(--r-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  min-width: 0;
+}
+
+.header-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.conn-badge { white-space: nowrap; }
+
+.session-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent-text);
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  white-space: nowrap;
+}
+
+/* Swappable Mascot Sizes & Motion */
+
+.agent-mascot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.mascot-svg { width: 100%; height: 100%; display: block; }
+
+.mascot-style-pill.mascot-size-xs { width: 32px; height: 20px; }
+.mascot-style-pill.mascot-size-sm { width: 42px; height: 26px; }
+.mascot-style-pill.mascot-size-md { width: 64px; height: 40px; }
+.mascot-style-pill.mascot-size-lg { width: 68px; height: 42px; }
+.mascot-style-pill.mascot-size-xl { width: 138px; height: 86px; }
+
+.mascot-style-round.mascot-size-xs { width: 24px; height: 24px; }
+.mascot-style-round.mascot-size-sm { width: 28px; height: 28px; }
+.mascot-style-round.mascot-size-md { width: 46px; height: 46px; }
+.mascot-style-round.mascot-size-lg { width: 54px; height: 54px; }
+.mascot-style-round.mascot-size-xl { width: 88px; height: 88px; }
+
+.mascot-style-pill .mascot-svg {
+  filter: drop-shadow(0 6px 14px rgba(0, 4, 14, 0.42));
+}
+.mascot-style-round .mascot-svg {
+  filter: drop-shadow(0 6px 14px rgba(0, 4, 14, 0.36));
+}
+
+.mascot-mood-idle .mascot-eyes {
+  transform-origin: center;
+  animation: mascot-blink 4.8s ease-in-out infinite;
+}
+.mascot-style-pill.mascot-mood-idle .pill-body-group {
+  transform-origin: 80px 48px;
+  animation: pill-gentle-roll 5.5s ease-in-out infinite;
+}
+.mascot-style-pill.mascot-mood-working .pill-body-group {
+  transform-origin: 80px 48px;
+  animation: pill-bounce 1.2s ease-in-out infinite;
+}
+.mascot-style-pill.mascot-mood-success .pill-body-group,
+.mascot-style-round.mascot-mood-success .mascot-svg {
+  animation: mascot-hop 0.9s var(--ease-spring) 2;
+}
+.mascot-style-round.mascot-mood-working .mascot-ring {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 5px var(--accent-soft);
+}
+.mascot-style-round.mascot-mood-waiting .mascot-ring {
+  border-color: var(--warn-border);
+  box-shadow: 0 0 0 5px var(--warn-soft);
+}
+.mascot-style-round.mascot-mood-error .mascot-ring {
+  border-color: var(--danger-border);
+  box-shadow: 0 0 0 5px var(--danger-soft);
+}
+
+@keyframes mascot-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.14); }
+}
+@keyframes pill-gentle-roll {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-2.5deg); }
+}
+@keyframes pill-bounce {
+  0%, 100% { transform: translateY(-2px) rotate(-9deg); }
+  50% { transform: translateY(-6px) rotate(-5deg); }
+}
+@keyframes mascot-hop {
+  0%, 100% { transform: translateY(0); }
+  45% { transform: translateY(-8px); }
+}
+
+/* Signature Pill Outlines & Capsule Controls */
+
+.model-effort-pill,
+.composer-capsule,
+.ctrl-select,
+.ctrl-input,
+.btn-sm,
+.ins-tab,
+.inspector-tabs {
+  border-radius: var(--r-pill);
+}
+
+.model-effort-pill {
+  border-color: var(--pill-outline);
+  background: var(--bg-surface);
+}
+.model-effort-pill.is-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.composer-capsule {
+  border-color: var(--pill-outline);
+  align-items: center;
+}
+
+.palette-dialog {
+  background: var(--bg-palette);
+  backdrop-filter: blur(18px);
+  border-color: var(--pill-outline);
+}
+
+/* Empty State H-Network Lockup, Pills & 4-Card Grid */
+
+.empty-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+}
+.empty-brand-dot { color: var(--text-dim); font-size: 15px; }
+.empty-brand-prod {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.empty-title span { color: var(--accent-text); }
+
+.empty-meta-pills {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.meta-pill {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 4px 13px;
+  border-radius: var(--r-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--pill-outline);
+  color: var(--text-secondary);
+}
+.meta-pill.is-sky { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
+.meta-pill.is-ok { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok-text); }
+
+.suggestion-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.suggestion-card {
+  border-radius: 20px;
+  border-color: var(--border-strong);
+  gap: 5px;
+}
+
+.sug-ico {
+  width: 32px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+.ico-sky { background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border); }
+.ico-ok { background: var(--ok-soft); color: var(--ok-text); border: 1px solid var(--ok-border); }
+.ico-warm { background: var(--cli-accent-soft); color: var(--cli-accent-bright); border: 1px solid var(--cli-accent-border); }
+.ico-vio { background: var(--vio-soft); color: var(--vio-text); border: 1px solid var(--vio-border); }
+
+/* Mini Two-Tone Pill Indicator in Assistant Cards */
+
+.mini-pill-dot {
+  display: inline-flex;
+  width: 18px;
+  height: 10px;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+.mp-l { width: 50%; background: var(--cli-accent); }
+.mp-r { width: 50%; background: var(--accent); }
+.mp-r.is-ok { background: var(--ok); }
+.mp-r.is-err { background: var(--danger); }
+
+.assistant-phase.is-warn { color: var(--warn-text); font-weight: 600; }
+.assistant-phase.is-err { color: var(--danger-text); font-weight: 600; }
+
+.turn-assistant-card.is-error-card {
+  border-color: var(--danger-border);
+  background:
+    radial-gradient(360px 160px at 8% 0%, var(--danger-soft), transparent 72%),
+    var(--bg-surface);
+}
+
+/* Pill-Shaped Activity Step Cards in Pill Mode */
+
+.activity-deck.is-style-pill .activity-step-card {
+  border-radius: var(--r-pill);
+  padding: 5px 12px 5px 7px;
+  border-color: var(--border-strong);
+}
+
+.activity-deck.is-style-pill .activity-step-card.is-running {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.activity-step-card.is-failed {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+/* Split-Pill Recovery Action Card + Matching-Half CTA */
+
+.recovery-card {
+  background:
+    radial-gradient(380px 180px at 10% 0%, var(--warn-soft), transparent 72%),
+    var(--bg-surface);
+  border: 1px solid var(--warn-border);
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.recovery-top {
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.split-pill-svg {
+  width: 112px;
+  height: 68px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 10px 22px rgba(245, 158, 11, 0.28));
+}
+
+.recovery-copy { flex: 1; min-width: 0; }
+.recovery-meta { font-size: 12px; color: var(--warn-text); font-weight: 600; margin-bottom: 4px; }
+.recovery-title { margin: 0 0 6px; font-size: 16px; font-weight: 650; }
+.recovery-body { margin: 0 0 14px; font-size: 13.5px; color: var(--text-secondary); }
+.recovery-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.btn-matching-half {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid rgba(254, 243, 199, 0.72);
+  background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 22%, #f8fafc 22%, #f8fafc 100%);
+  color: #050b14;
+  border-radius: 7px var(--r-pill) var(--r-pill) 7px;
+  padding: 8px 18px 8px 11px;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 8px 20px rgba(245, 158, 11, 0.26);
+  cursor: pointer;
+}
+.btn-matching-half:disabled { opacity: 0.6; cursor: not-allowed; }
+.half-cap-icon { color: #451a03; flex-shrink: 0; }
+
+.btn-ivory {
+  border: none;
+  background: var(--bg-user);
+  color: var(--text-user);
+  border-radius: var(--r-pill);
+  padding: 8px 18px;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.recovery-foot {
+  padding: 8px 20px;
+  background: var(--bg-inset);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Segmented Appearance Controls (Mascot: Pill | Round, Theme: Dark | Light | Auto) */
+
+.appearance-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 2px 0;
+}
+
+.seg-pills-2,
+.seg-pills-3 {
+  display: grid;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+}
+.seg-pills-2 { grid-template-columns: repeat(2, 1fr); }
+.seg-pills-3 { grid-template-columns: repeat(3, 1fr); }
+
+.seg-pill-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 6px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+}
+.seg-pill-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* Inspector Activity Bottle (Pill Mode) & Live Activity Ledger (Round Mode) */
+
+.bottle-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.bottle-neck {
+  width: 92px;
+  height: 11px;
+  border: 1.5px solid var(--pill-outline);
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  background: linear-gradient(180deg, var(--accent-soft), transparent);
+  position: relative;
+}
+.bottle-neck::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -5px;
+  right: -5px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--bg-surface-raised);
+  border: 1px solid var(--pill-outline);
+}
+
+.bottle-body {
+  width: 100%;
+  border: 1.5px solid var(--pill-outline);
+  border-radius: 18px 18px 22px 22px;
+  background: var(--bg-inset);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bottle-empty {
+  text-align: center;
+  padding: 12px 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.falling-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--pill-outline);
+}
+
+.fall-trails {
+  display: flex;
+  gap: 10px;
+}
+.fall-trails span {
+  width: 1.5px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(180deg, transparent, var(--accent-text));
+}
+.fall-trails.is-warn span {
+  background: linear-gradient(180deg, transparent, var(--warn));
+}
+
+.bottle-pill {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.bottle-pill.is-falling {
+  width: 92%;
+  transform: rotate(-1.5deg);
+  border-color: var(--accent-border);
+  background: linear-gradient(90deg, var(--cli-accent-soft) 0%, var(--cli-accent-soft) 24%, var(--accent-soft) 24%, var(--bg-surface) 100%);
+}
+.bottle-pill.is-failed {
+  width: 92%;
+  border-color: var(--warn-border);
+  background: linear-gradient(90deg, var(--cli-accent-soft) 0%, var(--cli-accent-soft) 24%, var(--warn-soft) 24%, var(--bg-surface) 100%);
+}
+.bottle-pill.is-settled {
+  background: linear-gradient(90deg, var(--cli-accent-soft) 0%, var(--cli-accent-soft) 22%, var(--ok-soft) 22%, var(--bg-surface) 100%);
+}
+.bp-left { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; min-width: 0; }
+.bp-idx { font-size: 9.5px; color: var(--cli-accent-bright); font-weight: 700; }
+.bp-tick { color: var(--ok-text); font-weight: 700; }
+.bp-dot { color: var(--accent-text); font-weight: 700; }
+.bp-warn { color: var(--warn-text); font-weight: 700; }
+.bp-name { font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp-tag { padding: 3px 9px 3px 4px; font-size: 9.5px; color: var(--text-muted); white-space: nowrap; }
+.bp-tag.live { color: var(--accent-text); font-weight: 700; }
+.bp-tag.warn { color: var(--warn-text); font-weight: 700; }
+
+.ledger-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.led-row {
+  display: grid;
+  grid-template-columns: 20px 14px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+}
+.led-row.is-live { background: var(--accent-soft); border-color: var(--accent-border); }
+.led-row.is-warn { background: var(--warn-soft); border-color: var(--warn-border); }
+.led-i { color: var(--text-dim); font-size: 10px; }
+.led-ok { color: var(--ok-text); font-weight: 700; }
+.led-live { color: var(--accent-text); }
+.led-warn { color: var(--warn-text); font-weight: 700; }
+.led-n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.led-s { font-size: 10px; color: var(--text-muted); }
+.live-s { color: var(--accent-text); font-weight: 700; }
+.warn-s { color: var(--warn-text); font-weight: 700; }
+
+/* Usage Pill-Chamber Bottle Fill */
+
+.pill-chamber {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+  padding: 4px 5px;
+  border-radius: var(--r-pill);
+  background: var(--bg-inset);
+  border: 1px solid var(--pill-outline);
+}
+.pc-pill {
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--border);
+}
+.pc-pill.fill-ok {
+  background: linear-gradient(90deg, var(--cli-accent) 0%, var(--cli-accent) 48%, var(--ok) 52%, var(--ok) 100%);
+}
+.pc-pill.fill-sky {
+  background: linear-gradient(90deg, var(--cli-accent) 0%, var(--cli-accent) 48%, var(--accent) 52%, var(--accent) 100%);
+}
+
+.ro-grid dd.v-ok { color: var(--ok-text); }
+
+/* Frosted Quick Controls Popover */
+
+.popover-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+}
+
+.frosted-popover {
+  position: fixed;
+  top: 58px;
+  right: 18px;
+  width: min(336px, calc(100vw - 24px));
+  background: var(--bg-popover);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--pill-outline);
+  border-radius: 20px;
+  box-shadow: var(--shadow-dialog), var(--specular-top);
+  padding: 14px;
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  animation: pop-in 140ms var(--ease-out) both;
+}
+
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pop-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pop-foot {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.pop-kbd-btn {
+  border: 1px solid var(--pill-outline);
+  background: var(--bg-inset);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+}
+
 /* ---- Responsive Tablet & Mobile (390x844) ---- */
 
 @media (max-width: 1024px) {
@@ -1953,27 +2599,33 @@ kbd, .kbd-chip {
     overflow-x: hidden;
   }
 
-  .icon-dock, .panel-resizer { display: none; }
+  .icon-dock, .panel-resizer, .brand-lockup, .hdr-divider { display: none; }
   .theme-header-btn { display: grid; }
 
   .stage-header { padding-inline: 10px; gap: 6px; }
-  .header-left { flex: 1 1 auto; min-width: 0; gap: 7px; overflow: hidden; }
+  .header-left { flex: 1 1 auto; min-width: 0; gap: 6px; overflow: hidden; }
   .header-right { flex: 0 0 auto; gap: 5px; }
+  .header-agent-chip { padding: 2px 8px 2px 4px; gap: 6px; }
   .status-pill { display: none; }
   .conn-badge { font-size: 13px; }
-  .model-effort-pill { padding: 0 9px; font-size: 12px; height: 30px; }
+  .session-pill { font-size: 10px; padding: 1px 6px; }
+  .model-effort-pill { padding: 0 9px; font-size: 11.5px; height: 30px; }
   .pill-model { max-width: 72px; }
   .icon-btn { width: 30px; height: 30px; }
 
   .banner-region { padding-inline: 12px; }
-  .chat-stage { padding: 14px 12px 22px; }
+  .chat-stage { padding: 14px 10px 22px; }
 
   .suggestion-grid { grid-template-columns: 1fr; }
   .turn-user-wrap { max-width: 90%; }
-  .turn-assistant-card { padding: 13px 14px; border-radius: 18px; }
+  .turn-assistant-card { padding: 12px; border-radius: 18px; }
   .activity-grid { grid-template-columns: 1fr; }
+  .rich-toolbar { height: auto; min-height: 34px; padding: 5px 8px; gap: 6px; }
+  .seg-btn { padding: 2px 7px; font-size: 10.5px; }
+  .toolbar-btn { padding: 3px 6px; font-size: 10.5px; }
+  .recovery-top { flex-direction: column; align-items: flex-start; gap: 12px; }
 
-  .composer-dock { padding: 4px 12px calc(10px + env(safe-area-inset-bottom)); }
+  .composer-dock { padding: 4px 10px calc(10px + env(safe-area-inset-bottom)); }
   .composer-hint { display: none; }
 
   .context-panel {
@@ -1986,7 +2638,7 @@ kbd, .kbd-chip {
     transform: translateX(100%);
     transition: transform 220ms var(--ease-out);
     box-shadow: var(--shadow-dialog);
-    border-inline-start: 1px solid var(--border-strong);
+    border-inline-start: 1px solid var(--pill-outline);
   }
 
   .context-panel.is-mobile-open {

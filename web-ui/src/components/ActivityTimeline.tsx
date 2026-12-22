@@ -10,10 +10,11 @@ import {
   Wrench,
 } from "lucide-solid";
 import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
-import type { ActivityStep } from "../lib/types";
+import type { ActivityStep, MascotStyle } from "../lib/types";
 
 interface ActivityTimelineProps {
   provider: string;
+  mascotStyle: MascotStyle;
   steps: ActivityStep[];
   open: boolean;
   settled: boolean;
@@ -24,15 +25,20 @@ interface ActivityTimelineProps {
 function StepIcon(props: { kind: string; name?: string | null }) {
   const lower = (props.name || props.kind || "").toLowerCase();
   if (lower.includes("bash") || lower.includes("shell") || lower.includes("exec")) {
-    return <Terminal size={13} />;
+    return <Terminal size={12} />;
   }
-  if (lower.includes("read") || lower.includes("grep") || lower.includes("glob") || lower.includes("search")) {
-    return <FileSearch size={13} />;
+  if (
+    lower.includes("read") ||
+    lower.includes("grep") ||
+    lower.includes("glob") ||
+    lower.includes("search")
+  ) {
+    return <FileSearch size={12} />;
   }
   if (lower.includes("input")) {
-    return <Sparkles size={13} />;
+    return <Sparkles size={12} />;
   }
-  return <Wrench size={13} />;
+  return <Wrench size={12} />;
 }
 
 export function ActivityTimeline(props: ActivityTimelineProps) {
@@ -44,15 +50,25 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
 
   const summaryText = () => {
     const count = total();
-    const suffix = count === 1 ? "step" : "steps";
+    const unit =
+      props.mascotStyle === "pill"
+        ? count === 1
+          ? "capsule"
+          : "capsules"
+        : count === 1
+          ? "step"
+          : "steps";
     if (props.outcomeLabel) {
-      return `Activity (${props.provider}) · ${props.outcomeLabel} · ${count} ${suffix}`;
+      return `Activity (${props.provider}) · ${props.outcomeLabel} · ${count} ${unit}`;
     }
-    return `Activity (${props.provider}) · ${count} ${suffix}`;
+    return `Activity (${props.provider}) · ${count} ${unit}`;
   };
 
   return (
-    <div class="activity-deck" data-open={props.open ? "true" : undefined}>
+    <div
+      class={`activity-deck is-style-${props.mascotStyle}`}
+      data-open={props.open ? "true" : undefined}
+    >
       <button
         type="button"
         class="activity-header"
@@ -70,7 +86,9 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
           <span class="activity-summary-text">{summaryText()}</span>
         </span>
         <Show when={startIdx() > 0}>
-          <span class="activity-rollover-pill">+{startIdx()} earlier</span>
+          <span class="activity-rollover-pill">
+            +{startIdx()} earlier
+          </span>
         </Show>
       </button>
 
@@ -78,27 +96,37 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
         <div class="activity-panel-inner">
           <Show when={startIdx() > 0}>
             <div class="activity-earlier-note">
-              … +{startIdx()} earlier steps outside the 12-step rolling window
+              … +{startIdx()} earlier outside the 12-step rolling window
             </div>
           </Show>
           <div class="activity-grid" role="list">
             <For each={visibleSteps()}>
               {(step, idx) => {
                 const done = () => step.state === "completed";
+                const failed = () => step.state === "failed";
                 const label = () =>
                   step.kind === "input"
                     ? "Input received"
                     : step.name || step.kind || "tool";
                 const num = () => startIdx() + idx() + 1;
+                const stateText = () => {
+                  if (failed()) return "failed";
+                  if (props.mascotStyle === "pill") {
+                    return done() ? "settled" : "falling";
+                  }
+                  return done() ? "completed" : "running";
+                };
                 return (
                   <div
-                    class={`activity-step-card ${done() ? "is-done" : "is-running"}`}
+                    class={`activity-step-card ${done() ? "is-done" : failed() ? "is-failed" : "is-running"}`}
                     role="listitem"
                   >
                     <span class="step-glyph" aria-hidden="true">
                       <Show
                         when={done()}
-                        fallback={<LoaderCircle class="step-icon-spin" size={14} />}
+                        fallback={
+                          <LoaderCircle class="step-icon-spin" size={13} />
+                        }
                       >
                         <Check size={12} />
                       </Show>
@@ -111,9 +139,7 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
                         </span>
                         <span class="step-card-name">{label()}</span>
                       </div>
-                      <span class="step-card-state">
-                        {done() ? "completed" : "running"}
-                      </span>
+                      <span class="step-card-state">{stateText()}</span>
                     </div>
                   </div>
                 );

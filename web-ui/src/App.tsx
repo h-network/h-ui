@@ -25,6 +25,7 @@ import {
   Moon,
   PanelRight,
   Plus,
+  RotateCw,
   Settings,
   Sparkles,
   Square,
@@ -32,7 +33,12 @@ import {
   X,
 } from "lucide-solid";
 import { ActivityTimeline } from "./components/ActivityTimeline";
-import { AgentAvatar, type AvatarMood } from "./components/AgentAvatar";
+import {
+  AgentAvatar,
+  SplitPillMascot,
+  type AvatarMood,
+} from "./components/AgentAvatar";
+import { HNetworkDockGlyph, HNetworkPillLogo } from "./components/BrandMarks";
 import {
   CommandPalette,
   type PaletteCommand,
@@ -62,6 +68,7 @@ import type {
   ConnectionItem,
   ExpandedBlockState,
   HistoryExchange,
+  MascotStyle,
   SnapshotResponse,
   StatusCheckResult,
   ThemeMode,
@@ -76,20 +83,33 @@ const RECONNECT_MAX_MS = 30000;
 
 const SUGGESTIONS = [
   {
+    icon: "✦",
+    tone: "sky",
     title: "Summarize workspace",
     desc: "Inspect active files, git status, and key structure",
     prompt: "Summarize the current workspace and recent changes.",
   },
   {
+    icon: "✓",
+    tone: "ok",
     title: "Status table & flow",
     desc: "Generate a structured readiness table and Mermaid flowchart",
     prompt:
       "Create a concise markdown status table and a mermaid flowchart of the current pipeline.",
   },
   {
+    icon: "↗",
+    tone: "warm",
     title: "Audit config & tests",
-    desc: "Check runtime defaults and run verification checks",
+    desc: "Check runtime defaults and summarize verification checks",
     prompt: "Check the current runtime configuration and summarize test status.",
+  },
+  {
+    icon: "⚙",
+    tone: "vio",
+    title: "Inspect host posture",
+    desc: "Review startup profile, MCP injection, and history recall limits",
+    prompt: "Inspect the current host settings and explain active limits.",
   },
 ];
 
@@ -117,6 +137,9 @@ export function App() {
   const [draft, setDraft] = createSignal("");
   const [pinnedToBottom, setPinnedToBottom] = createSignal(true);
   const [themeMode, setThemeMode] = createSignal<ThemeMode>("system");
+  const [mascotStyle, setMascotStyle] = createSignal<MascotStyle>("pill");
+  const [recentSuccess, setRecentSuccess] = createSignal(false);
+  const [popoverOpen, setPopoverOpen] = createSignal(false);
 
   const [panelCollapsed, setPanelCollapsed] = createSignal(false);
   const [panelSize, setPanelSize] = createSignal<"sm" | "md" | "lg">("md");
@@ -148,6 +171,7 @@ export function App() {
   let streamCursor: string | null = null;
   let eventSource: EventSource | null = null;
   let reconnectTimer: number | null = null;
+  let successTimer: number | null = null;
   let reconnectAttempt = 0;
   let pendingDraftKey: string | null = null;
   let pendingUserEntryId: string | null = null;
@@ -243,12 +267,40 @@ export function App() {
     );
   });
 
+  const latestAssistantEntry = createMemo<AssistantTurnEntry | null>(() => {
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const e = entries[i];
+      if (e.kind === "assistant") return e;
+    }
+    return null;
+  });
+
+  const hasExternalBusy = createMemo(
+    () =>
+      latestAssistantEntry()?.phase === "busy" ||
+      banners.some((b) => b.text.includes("another client")),
+  );
+
   const avatarMood = createMemo<AvatarMood>(() => {
-    if (sessionExpired() || statusTone() === "expired") return "offline";
+    if (
+      sessionExpired() ||
+      statusTone() === "expired" ||
+      banners.some((b) => b.kind === "error") ||
+      latestAssistantEntry()?.phase === "failed" ||
+      latestAssistantEntry()?.phase === "rejected"
+    ) {
+      return "error";
+    }
     if (activeTurnId()) return "working";
-    if (statusTone() === "connecting" || banners.some((b) => b.kind === "warn")) {
+    if (
+      statusTone() === "connecting" ||
+      banners.some((b) => b.kind === "warn") ||
+      latestAssistantEntry()?.phase === "uncertain" ||
+      latestAssistantEntry()?.phase === "busy"
+    ) {
       return "waiting";
     }
+    if (recentSuccess()) return "success";
     return "idle";
   });
 
@@ -426,6 +478,12 @@ export function App() {
             terminal.final_text && terminal.final_text.trim()
               ? terminal.final_text
               : "Completed without text.";
+          if (successTimer !== null) window.clearTimeout(successTimer);
+          setRecentSuccess(true);
+          successTimer = window.setTimeout(() => {
+            setRecentSuccess(false);
+            successTimer = null;
+          }, 3600);
         } else if (outcome === "cancelled") {
           e.phase = "cancelled";
           e.bodyText =
@@ -1350,6 +1408,28 @@ export function App() {
 
     cmds.push(
       {
+        id: "mascot-pill",
+        group: "Mascot",
+        label: "Mascot: Two-Tone Pill (default)",
+        hint: mascotStyle() === "pill" ? "Active" : "Activity Bottle",
+        active: mascotStyle() === "pill",
+        run: () => {
+          setMascotStyle("pill");
+          pushToast("Mascot: Pill + Activity Bottle", "info", 1800);
+        },
+      },
+      {
+        id: "mascot-round",
+        group: "Mascot",
+        label: "Mascot: Round Character",
+        hint: mascotStyle() === "round" ? "Active" : "Activity Ledger",
+        active: mascotStyle() === "round",
+        run: () => {
+          setMascotStyle("round");
+          pushToast("Mascot: Round + Activity Ledger", "info", 1800);
+        },
+      },
+      {
         id: "theme-dark",
         group: "Theme",
         label: "Theme: Dark",
@@ -1420,6 +1500,9 @@ export function App() {
         } else if (paletteOpen()) {
           ev.preventDefault();
           setPaletteOpen(false);
+        } else if (popoverOpen()) {
+          ev.preventDefault();
+          setPopoverOpen(false);
         } else if (mobilePanelOpen()) {
           ev.preventDefault();
           setMobilePanelOpen(false);
@@ -1432,6 +1515,7 @@ export function App() {
     document.addEventListener("keydown", onKeyDown);
     onCleanup(() => {
       document.removeEventListener("keydown", onKeyDown);
+      if (successTimer !== null) window.clearTimeout(successTimer);
       closeEventSource();
     });
 
@@ -1492,16 +1576,13 @@ export function App() {
       id="app"
       class={`workspace-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""}`}
       data-provider={snapshot()?.selected_provider || "default"}
+      data-mascot={mascotStyle()}
     >
-      {/* Far-Left Slim Utility Dock (Desktop, single-agent views only) */}
+      {/* Far-Left Slim Utility Dock (H-Network 'H' mark + single-agent views) */}
       <nav class="icon-dock" aria-label="Workspace navigation">
         <div class="dock-group">
-          <div class="dock-brand" title={activeConnLabel()}>
-            <AgentAvatar
-              size="xs"
-              mood={avatarMood()}
-              provider={snapshot()?.selected_provider}
-            />
+          <div class="dock-h-mark" title="H-Network · h-ui">
+            <HNetworkDockGlyph />
           </div>
 
           <button
@@ -1513,6 +1594,27 @@ export function App() {
           >
             <MessageSquare size={18} />
           </button>
+
+          <Show when={snapshot()?.activity_enabled}>
+            <button
+              type="button"
+              class="dock-btn"
+              aria-label={
+                mascotStyle() === "pill" ? "Activity Bottle" : "Live Activity"
+              }
+              title={
+                mascotStyle() === "pill"
+                  ? "Activity Bottle (12-step window)"
+                  : "Live Activity (12-step ledger)"
+              }
+              onClick={() => openPanelTo()}
+            >
+              <Activity size={18} />
+              <Show when={activeTurnId()}>
+                <span class="dock-live-dot" aria-hidden="true" />
+              </Show>
+            </button>
+          </Show>
 
           <Show when={snapshot()?.effective_actions.includes("usage")}>
             <button
@@ -1564,9 +1666,24 @@ export function App() {
         </div>
 
         <div class="dock-group">
-          <div class="dock-ring" title={`Memory recall: ${recallRingText()}`}>
-            <span class="dock-ring-text">{recallRingText()}</span>
-          </div>
+          <Show
+            when={mascotStyle() === "pill"}
+            fallback={
+              <div class="dock-ring" title={`Memory recall: ${recallRingText()}`}>
+                <span class="dock-ring-text">{recallRingText()}</span>
+              </div>
+            }
+          >
+            <div
+              class="dock-jar-pill"
+              title={`Memory recall bottle: ${recallRingText()}`}
+            >
+              <span class="dj-lbl">{recallRingText()}</span>
+              <span class="dj-seg" />
+              <span class="dj-seg warm" />
+              <span class="dj-seg ok" />
+            </div>
+          </Show>
 
           <button
             type="button"
@@ -1578,7 +1695,10 @@ export function App() {
             <Show
               when={themeMode() === "dark"}
               fallback={
-                <Show when={themeMode() === "light"} fallback={<Monitor size={17} />}>
+                <Show
+                  when={themeMode() === "light"}
+                  fallback={<Monitor size={17} />}
+                >
                   <Sun size={17} />
                 </Show>
               }
@@ -1603,40 +1723,56 @@ export function App() {
       <div class="stage-column">
         <header class="stage-header">
           <div class="header-left">
-            <div class="header-avatar-wrap">
-              <AgentAvatar
-                size="sm"
-                mood={avatarMood()}
-                provider={snapshot()?.selected_provider}
-              />
-              <span
-                class={`presence-dot dot-${statusTone()}`}
-                aria-hidden="true"
-              />
+            <div class="brand-lockup" aria-label="H-Network h-ui">
+              <HNetworkPillLogo class="hnet-pill-logo" />
+              <span class="brand-sep" aria-hidden="true">/</span>
+              <span class="brand-prod">h-ui</span>
             </div>
 
-            <div class="header-identity">
-              <span id="conn-badge" class="conn-badge">
-                {snapshot()
-                  ? `${activeConnLabel()} · ${snapshot()!.startup_session}`
-                  : "Connecting…"}
-              </span>
-              <Show when={connections().length > 1}>
-                <select
-                  id="conn-select"
-                  class="ctrl-select conn-select"
-                  aria-label="Backend connection"
-                  value={activeConnId() || ""}
-                  onChange={(e) => {
-                    setActiveConnId(e.currentTarget.value);
-                    void loadSnapshotAndStream();
-                  }}
-                >
-                  <For each={connections()}>
-                    {(c) => <option value={c.id}>{c.label}</option>}
-                  </For>
-                </select>
-              </Show>
+            <span class="hdr-divider" aria-hidden="true" />
+
+            <div class="header-agent-chip">
+              <div class="header-avatar-wrap">
+                <AgentAvatar
+                  style={mascotStyle()}
+                  size="sm"
+                  mood={avatarMood()}
+                  provider={snapshot()?.selected_provider}
+                />
+                <Show when={mascotStyle() === "round"}>
+                  <span
+                    class={`presence-dot dot-${statusTone()}`}
+                    aria-hidden="true"
+                  />
+                </Show>
+              </div>
+
+              <div class="header-identity">
+                <span id="conn-badge" class="conn-badge">
+                  {activeConnLabel()}
+                </span>
+                <Show when={snapshot()?.startup_session}>
+                  <span class="session-pill">
+                    {snapshot()!.startup_session}
+                  </span>
+                </Show>
+                <Show when={connections().length > 1}>
+                  <select
+                    id="conn-select"
+                    class="ctrl-select conn-select"
+                    aria-label="Backend connection"
+                    value={activeConnId() || ""}
+                    onChange={(e) => {
+                      setActiveConnId(e.currentTarget.value);
+                      void loadSnapshotAndStream();
+                    }}
+                  >
+                    <For each={connections()}>
+                      {(c) => <option value={c.id}>{c.label}</option>}
+                    </For>
+                  </select>
+                </Show>
+              </div>
             </div>
 
             <span
@@ -1654,10 +1790,13 @@ export function App() {
 
           <div class="header-right">
             <button
+              id="quick-controls-btn"
               type="button"
-              class="model-effort-pill"
-              aria-label="Open command palette for model and effort"
-              onClick={() => setPaletteOpen(true)}
+              class={`model-effort-pill ${popoverOpen() ? "is-open" : ""}`}
+              aria-expanded={popoverOpen()}
+              aria-controls="quick-popover"
+              aria-label="Open quick session controls"
+              onClick={() => setPopoverOpen((v) => !v)}
             >
               <Sparkles size={13} class="pill-spark" />
               <span class="pill-model">{modelEffortSummary().primary}</span>
@@ -1754,23 +1893,63 @@ export function App() {
               when={entries.length > 0}
               fallback={
                 <section id="empty-state" class="empty-state">
+                  <div class="empty-brand-lockup" aria-label="H-Network h-ui">
+                    <HNetworkPillLogo class="hnet-pill-logo logo-hero" />
+                    <span class="empty-brand-dot" aria-hidden="true">·</span>
+                    <span class="empty-brand-prod">h-ui</span>
+                  </div>
+
                   <div class="empty-hero-halo">
                     <AgentAvatar
+                      style={mascotStyle()}
                       size="xl"
                       mood={avatarMood()}
                       provider={snapshot()?.selected_provider}
                     />
                   </div>
                   <h1 id="empty-title" class="empty-title">
-                    {snapshot()
-                      ? `Connected to ${snapshot()!.selected_provider || "h-agent"}`
-                      : "Connecting to h-agent…"}
+                    <Show
+                      when={snapshot()}
+                      fallback="Connecting to h-agent…"
+                    >
+                      {(snap) => (
+                        <>
+                          Ready in session{" "}
+                          <span>{snap().startup_session}</span>
+                        </>
+                      )}
+                    </Show>
                   </h1>
                   <p class="empty-sub">
                     {snapshot()
-                      ? `Single served session (${snapshot()!.startup_session}) · manage sessions and host settings on the CLI.`
+                      ? `Connected to ${snapshot()!.selected_provider || "h-agent"} · Single served workspace · Manage sessions, accounts, and host settings on the CLI.`
                       : "Establishing authenticated loopback session…"}
                   </p>
+
+                  <Show when={snapshot()}>
+                    {(snap) => (
+                      <div class="empty-meta-pills">
+                        <span class="meta-pill is-sky">
+                          ✦ {modelEffortSummary().primary}
+                        </span>
+                        <Show when={modelEffortSummary().effort}>
+                          <span class="meta-pill">
+                            Effort: {modelEffortSummary().effort}
+                          </span>
+                        </Show>
+                        <span class="meta-pill">
+                          Recall: {recallRingText()}
+                        </span>
+                        <Show when={snap().activity_enabled}>
+                          <span class="meta-pill is-ok">
+                            {mascotStyle() === "pill"
+                              ? "Activity Bottle: On"
+                              : "Activity: On"}
+                          </span>
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
 
                   <Show when={snapshot() && !sessionExpired()}>
                     <div class="suggestion-grid">
@@ -1784,6 +1963,12 @@ export function App() {
                               promptEl?.focus();
                             }}
                           >
+                            <span
+                              class={`sug-ico ico-${item.tone}`}
+                              aria-hidden="true"
+                            >
+                              {item.icon}
+                            </span>
                             <span class="sug-title">{item.title}</span>
                             <span class="sug-desc">{item.desc}</span>
                           </button>
@@ -1857,18 +2042,103 @@ export function App() {
                       }
                     };
 
+                    if (entry.phase === "uncertain" && !entry.bodyText.trim()) {
+                      return (
+                        <article class="recovery-card">
+                          <div class="recovery-top">
+                            <Show
+                              when={mascotStyle() === "pill"}
+                              fallback={
+                                <AgentAvatar
+                                  style="round"
+                                  size="md"
+                                  mood="waiting"
+                                  provider={entry.provider}
+                                />
+                              }
+                            >
+                              <SplitPillMascot provider={entry.provider} />
+                            </Show>
+                            <div class="recovery-copy">
+                              <div class="recovery-meta">
+                                {entry.provider} · {entry.timestamp} · Submission
+                                uncertain
+                              </div>
+                              <h2 class="recovery-title">
+                                We couldn&apos;t confirm whether this prompt
+                                started
+                              </h2>
+                              <p class="recovery-body">
+                                {entry.warningText || UNCERTAIN_TEXT}
+                              </p>
+                              <div class="recovery-actions">
+                                <Show when={entry.canCheckStatus}>
+                                  <button
+                                    type="button"
+                                    class={
+                                      mascotStyle() === "pill"
+                                        ? "btn-matching-half"
+                                        : "btn-ivory"
+                                    }
+                                    disabled={entry.checkInFlight}
+                                    onClick={() =>
+                                      void runTurnCheck(entry.turnId)
+                                    }
+                                  >
+                                    <Show when={mascotStyle() === "pill"}>
+                                      <RotateCw
+                                        size={13}
+                                        class={`half-cap-icon ${entry.checkInFlight ? "step-icon-spin" : ""}`}
+                                      />
+                                    </Show>
+                                    <span>
+                                      {entry.checkInFlight
+                                        ? "Checking…"
+                                        : "Check status"}
+                                    </span>
+                                  </button>
+                                </Show>
+                              </div>
+                            </div>
+                          </div>
+                          <div class="recovery-foot">
+                            POST /check · No automatic retry · Read-only host
+                            probe
+                          </div>
+                        </article>
+                      );
+                    }
+
                     return (
-                      <article class="turn-assistant-card">
+                      <article
+                        class={`turn-assistant-card ${entry.phase === "failed" && !entry.bodyText.trim() ? "is-error-card" : ""}`}
+                      >
                         <div class="assistant-head">
                           <div class="assistant-who">
-                            <span
-                              class={`prov-dot ${isRunning() ? "is-pulsing" : ""}`}
-                              aria-hidden="true"
-                            />
+                            <Show
+                              when={mascotStyle() === "pill"}
+                              fallback={
+                                <span
+                                  class={`prov-dot ${isRunning() ? "is-pulsing" : ""}`}
+                                  aria-hidden="true"
+                                />
+                              }
+                            >
+                              <span class="mini-pill-dot" aria-hidden="true">
+                                <span class="mp-l" />
+                                <span
+                                  class={`mp-r ${entry.phase === "completed" ? "is-ok" : entry.phase === "failed" ? "is-err" : ""}`}
+                                />
+                              </span>
+                            </Show>
                             <span class="assistant-prov">{entry.provider}</span>
                             <Show when={phaseText()}>
                               <span class="assistant-sep">·</span>
-                              <span class="assistant-phase">{phaseText()}</span>
+                              <span
+                                class={`assistant-phase ${entry.phase === "cancelled" ? "is-warn" : entry.phase === "failed" ? "is-err" : ""}`}
+                              >
+                                {phaseText()}
+                              </span>
                             </Show>
                             <span class="turn-ts">{entry.timestamp}</span>
                           </div>
@@ -1924,6 +2194,7 @@ export function App() {
                         >
                           <ActivityTimeline
                             provider={entry.provider}
+                            mascotStyle={mascotStyle()}
                             steps={entry.steps}
                             open={entry.activityOpen}
                             settled={entry.settled}
@@ -2010,7 +2281,13 @@ export function App() {
                             </Show>
                             <Show when={entry.errorText}>
                               <div class="turn-callout callout-err">
-                                {entry.errorText}
+                                <AgentAvatar
+                                  style={mascotStyle()}
+                                  size="xs"
+                                  mood="error"
+                                  provider={entry.provider}
+                                />
+                                <span>{entry.errorText}</span>
                               </div>
                             </Show>
                           </div>
@@ -2151,12 +2428,28 @@ export function App() {
         statusLabel={statusLabel()}
         statusTone={statusTone()}
         avatarMood={avatarMood()}
+        mascotStyle={mascotStyle()}
+        onMascotChange={(s) => {
+          setMascotStyle(s);
+          pushToast(
+            s === "pill"
+              ? "Mascot: Pill + Activity Bottle"
+              : "Mascot: Round + Activity Ledger",
+            "info",
+            1800,
+          );
+        }}
+        themeMode={themeMode()}
+        onThemeChange={(m) => setThemeMode(m)}
         busy={Boolean(activeTurnId())}
+        externalBusy={hasExternalBusy()}
         sessionExpired={sessionExpired()}
         activeTab={inspectorTab()}
         onTabChange={handleTabChange}
         mobileOpen={mobilePanelOpen()}
         onCloseMobile={() => setMobilePanelOpen(false)}
+        latestActivitySteps={latestAssistantEntry()?.steps || []}
+        latestActivityPhase={latestAssistantEntry()?.phase || null}
         usage={usage()}
         usageLoading={usageLoading()}
         usageError={usageError()}
@@ -2198,6 +2491,198 @@ export function App() {
           )
         }
       />
+
+      {/* Frosted Quick Controls Popover (anchored beneath top-right Model·Effort pill) */}
+      <Show when={popoverOpen()}>
+        <div
+          class="popover-scrim"
+          onClick={() => setPopoverOpen(false)}
+        />
+        <section
+          id="quick-popover"
+          class="frosted-popover"
+          role="dialog"
+          aria-label="Quick session controls"
+        >
+          <div class="pop-head">
+            <span class="pop-title">
+              Quick Controls · {snapshot()?.startup_session || "session"}
+            </span>
+            <span class={`chip-status chip-${statusTone()}`}>
+              <span class="chip-dot" aria-hidden="true" />
+              {statusLabel()}
+            </span>
+          </div>
+
+          <Show when={snapshot()}>
+            {(snap) => {
+              const actions = new Set(snap().effective_actions || []);
+              const usable = snap().providers.filter(
+                (p) => p.installed && p.available,
+              );
+              const prov = snap().providers.find(
+                (p) => p.name === snap().selected_provider,
+              );
+              const models = prov
+                ? Array.isArray(prov.model_allowed)
+                  ? prov.model_allowed
+                  : prov.model_preferences || []
+                : [];
+              const efforts = prov?.efforts || [];
+              const recallOn = snap().tuning?.history_turns !== 0;
+
+              return (
+                <div class="controls-stack">
+                  <Show when={usable.length > 0 && actions.has("cli")}>
+                    <label class="ctrl-row">
+                      <span class="ctrl-label">CLI</span>
+                      <select
+                        class="ctrl-select"
+                        aria-label="Quick CLI"
+                        disabled={sessionExpired() || Boolean(activeTurnId())}
+                        value={snap().selected_provider || ""}
+                        onChange={(e) =>
+                          void applySetting(
+                            "cli",
+                            e.currentTarget.value,
+                            (s) =>
+                              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                          )
+                        }
+                      >
+                        <For each={usable}>
+                          {(p) => <option value={p.name}>{p.name}</option>}
+                        </For>
+                      </select>
+                    </label>
+                  </Show>
+
+                  <Show when={prov && actions.has("model") && !prov.model_fixed}>
+                    <label class="ctrl-row">
+                      <span class="ctrl-label">Model</span>
+                      <select
+                        class="ctrl-select"
+                        aria-label="Quick model"
+                        disabled={sessionExpired() || Boolean(activeTurnId())}
+                        value={snap().tuning?.model || ""}
+                        onChange={(e) =>
+                          void applySetting("model", e.currentTarget.value || null)
+                        }
+                      >
+                        <option value="">Service default</option>
+                        <For each={models}>
+                          {(m) => <option value={m}>{m}</option>}
+                        </For>
+                      </select>
+                    </label>
+                  </Show>
+
+                  <Show when={efforts.length > 0 && actions.has("effort")}>
+                    <div class="ctrl-row">
+                      <span class="ctrl-label">Effort</span>
+                      <div class="seg-pills-3" role="group">
+                        <For each={efforts.slice(0, 3)}>
+                          {(eff) => (
+                            <button
+                              type="button"
+                              class={`seg-pill-btn ${snap().tuning?.effort === eff ? "is-active" : ""}`}
+                              disabled={
+                                sessionExpired() || Boolean(activeTurnId())
+                              }
+                              onClick={() => void applySetting("effort", eff)}
+                            >
+                              {eff || "CLI"}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+                  </Show>
+
+                  <div class="toggle-grid">
+                    <Show
+                      when={
+                        (snap().history_limits?.turns_max || 0) > 0 &&
+                        actions.has("memory")
+                      }
+                    >
+                      <button
+                        type="button"
+                        class={`toggle-pill ${recallOn ? "is-on" : ""}`}
+                        disabled={sessionExpired() || Boolean(activeTurnId())}
+                        onClick={() =>
+                          void applySetting("memory", recallOn ? 0 : null)
+                        }
+                      >
+                        <span class="toggle-dot" aria-hidden="true" />
+                        <span>{recallOn ? "Recall: On" : "Recall: Off"}</span>
+                      </button>
+                    </Show>
+                    <Show when={actions.has("activity")}>
+                      <button
+                        type="button"
+                        class={`toggle-pill ${snap().activity_enabled ? "is-on" : ""}`}
+                        disabled={sessionExpired()}
+                        onClick={() =>
+                          void applySetting(
+                            "activity",
+                            !snap().activity_enabled,
+                          )
+                        }
+                      >
+                        <Activity size={13} />
+                        <span>
+                          {snap().activity_enabled
+                            ? mascotStyle() === "pill"
+                              ? "Bottle: On"
+                              : "Activity: On"
+                            : mascotStyle() === "pill"
+                              ? "Bottle: Off"
+                              : "Activity: Off"}
+                        </span>
+                      </button>
+                    </Show>
+                  </div>
+
+                  <div class="ctrl-row">
+                    <span class="ctrl-label">Mascot</span>
+                    <div class="seg-pills-2" role="group">
+                      <button
+                        type="button"
+                        class={`seg-pill-btn ${mascotStyle() === "pill" ? "is-active" : ""}`}
+                        onClick={() => setMascotStyle("pill")}
+                      >
+                        Pill
+                      </button>
+                      <button
+                        type="button"
+                        class={`seg-pill-btn ${mascotStyle() === "round" ? "is-active" : ""}`}
+                        onClick={() => setMascotStyle("round")}
+                      >
+                        Round
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }}
+          </Show>
+
+          <div class="pop-foot">
+            <span>Applied on next prompt</span>
+            <button
+              type="button"
+              class="pop-kbd-btn"
+              onClick={() => {
+                setPopoverOpen(false);
+                setPaletteOpen(true);
+              }}
+            >
+              ⌘K all actions
+            </button>
+          </div>
+        </section>
+      </Show>
 
       {/* Command Palette (Ctrl/Cmd-K) */}
       <CommandPalette
