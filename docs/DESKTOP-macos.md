@@ -29,10 +29,10 @@ Mermaid previews cover `graph` / `flowchart` diagrams. Other diagram types stay 
 ## Architecture
 
 ```
-SwiftUI views ── AppModel ── Controller (actor) ── AgentBackend ──HTTPS──▶ h-agent /api/v1
+SwiftUI views ── AppModel ── ConnectionSession ── Controller (actor) ── AgentBackend ──HTTPS──▶ h-agent /api/v1
  (shared UI)      │   │           │                (HAgentBackend)
                   │   └ ChatStore  └ StateStore (private checkpoint)
-                  └ Keychain profile
+                  └ ConnectionSession per saved connection (Keychain)
 ```
 
 - **`AgentBackend`** is the seam to the agent. `HAgentBackend` speaks the h-agent single-serve `/api/v1` (capabilities, runs, run events over SSE, lookup, cancel, history), ported from `h_ui/core/adapter.py`. `HMeshBackend` is a stub slot for the h-mesh office API (REST v2); it says "not supported" and encodes no guess about that contract.
@@ -111,5 +111,5 @@ Over SSH `screencapture` is refused (no screen-recording permission). `SNAPSHOTS
 - Run state lives in the agent. The checkpoint only remembers selections and a pending turn reference, so a run started on the Mac and still going when the app quits shows as *uncertain* on the next start, with **Check status**.
 - Quitting asks the controller to cancel a run this app started, with the three second budget the Python gateway used. Closing the window does not quit: the menu-bar pill keeps the app (and a running turn) alive.
 - Dictation uses the system's. `⌥Space` is the default shortcut and may collide with another app's.
-- The data model is single-connection today. Multiple connections (one controller and one chat store each, aggregated for the pill and notifications) are planned.
+- The UI shows one server, but the model is multi-connection ready: `Connection{id, name, url, token account}` is a saved index in the Keychain, each connection has its own `ConnectionSession` (controller, chat store, history, usage, state checkpoint) and the menu-bar pill, Dock badge and notifications aggregate over all of them.
 - Not yet done: signing, notarisation, the iPad and iPhone shells.
