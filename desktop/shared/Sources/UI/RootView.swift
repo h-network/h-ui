@@ -21,9 +21,14 @@ struct RootView: View {
 struct MainView: View {
     @Bindable var model: AppModel
     @State private var quickControls = false
+    @State private var compactColumn = NavigationSplitViewColumn.detail
+    #if os(iOS)
+    @State private var showStatus = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
             StatusSidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 340)
         } detail: {
@@ -35,10 +40,29 @@ struct MainView: View {
         .inspector(isPresented: $model.showHistory) {
             HistoryInspector(model: model)
         }
+        #if os(iOS)
+        .sheet(isPresented: $showStatus) {
+            NavigationStack {
+                StatusSidebar(model: model)
+                    .navigationTitle("Status")
+                    .toolbarTitleDisplayMode(.inline)
+                    .toolbar { Button("Done") { showStatus = false } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        #endif
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        #if os(iOS)
+        if sizeClass == .compact {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { showStatus = true } label: { PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.pillState, face: false).frame(width: 34) }
+                    .accessibilityLabel("Status")
+            }
+        }
+        #endif
         ToolbarItemGroup(placement: .primaryAction) {
             if let snapshot = model.chat.snapshot {
                 Menu {

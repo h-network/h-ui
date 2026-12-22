@@ -138,10 +138,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/capabilities":
             return self._send(200, CAPS)
         if path == f"/api/v1/sessions/{SESSION}/history":
+            limit = int(re.search(r"limit=(\d+)", query)[1]) if "limit=" in query else 5
+            start = int(re.search(r"before=(\d+)", query)[1]) if "before=" in query else 0
             with LOCK:
-                rows = list(reversed(HISTORY))[:5]
-            return self._send(200, {"conversation_id": SESSION, "exchanges": rows,
-                                    "has_more": False, "next_cursor": None})
+                saved = list(reversed(HISTORY))
+            end = min(start + limit, len(saved))
+            return self._send(200, {"conversation_id": SESSION, "exchanges": saved[start:end],
+                                    "has_more": end < len(saved), "next_cursor": str(end) if end < len(saved) else None})
         match = re.fullmatch(r"/api/v1/runs/([0-9a-f]{32})(/events)?", path)
         run = RUNS.get(match[1]) if match else None
         if not run:

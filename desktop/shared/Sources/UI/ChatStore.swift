@@ -88,6 +88,10 @@ final class ChatStore {
     private(set) var entries: [Entry] = []
     /// Bumped on every visible change so views can follow the end of the list.
     private(set) var tick = 0
+    /// Older exchanges exist on the agent. Loaded newest-first, a page at a time.
+    private(set) var hasOlder = false
+    private(set) var loadingOlder = false
+    private(set) var olderCursor: String?
 
     var activeTurn: AssistantTurn? {
         for entry in entries.reversed() { if case .assistant(let turn) = entry, turn.isActive { return turn } }
@@ -104,8 +108,45 @@ final class ChatStore {
     func reset() {
         snapshot = nil
         entries = []
+        hasOlder = false
+        loadingOlder = false
+        olderCursor = nil
         tick += 1
     }
+
+    // MARK: Transcript from the agent's history
+
+    /// Puts a page of saved exchanges (newest first, as the agent returns them)
+    /// before everything shown, oldest at the top. The first page hydrates a
+    /// fresh transcript; later pages continue upward from the cursor. Pages
+    /// never overlap the live turns: those are newer than any saved page.
+    func prepend(_ page: HistoryPage) {
+        var older = [Entry]()
+        for exchange in page.exchanges.reversed() {
+            let when = ISO8601DateFormatter().date(from: exchange.completedAt) ?? Date()
+            var message = UserMessage(text: exchange.prompt)
+            message.date = when
+            var turn = AssistantTurn(turnID: "saved-" + exchange.runID, provider: "")
+            turn.phase = .completed
+            turn.accepted = true
+            turn.text = exchange.response
+            turn.date = when
+            older += [.user(message), .assistant(turn)]
+        }
+        entries = older + entries
+        hasOlder = page.hasMore && page.nextCursor != nil
+        olderCursor = page.nextCursor
+        loadingOlder = false
+        tick += 1
+    }
+
+    func beginOlder() -> String? {
+        guard hasOlder, !loadingOlder, let cursor = olderCursor else { return nil }
+        loadingOlder = true
+        return cursor
+    }
+
+    func failOlder() { loadingOlder = false }
 
     // MARK: Local changes
 

@@ -3,6 +3,10 @@ import SwiftUI
 struct ConversationView: View {
     @Bindable var model: AppModel
     @State private var following = true
+    /// First row before an older page was added, so the view stays where it was.
+    @State private var anchor: String?
+    /// False during the first moments, while the view settles at the newest message.
+    @State private var settled = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -40,6 +44,22 @@ struct ConversationView: View {
                     EmptyConversation(model: model).padding(.top, 90)
                 }
                 LazyVStack(alignment: .leading, spacing: 16) {
+                    if model.chat.hasOlder {
+                        Button {
+                            anchor = model.chat.entries.first?.id
+                            model.loadOlder()
+                        } label: {
+                            if model.chat.loadingOlder { ProgressView().controlSize(.small) } else { Text("Load older…") }
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .frame(maxWidth: .infinity)
+                        .onAppear {
+                            // Scrolling up reaches this row; the first layout, before the view settles at the end, must not.
+                            guard settled, !following else { return }
+                            anchor = model.chat.entries.first?.id
+                            model.loadOlder()
+                        }
+                    }
                     ForEach(model.chat.entries) { entry in
                         EntryView(model: model, entry: entry)
                     }
@@ -56,10 +76,20 @@ struct ConversationView: View {
                 following = atEnd
             }
             .onChange(of: model.chat.tick) {
-                if following { proxy.scrollTo("end", anchor: .bottom) }
+                if let held = anchor, model.chat.entries.first?.id != held {
+                    proxy.scrollTo(held, anchor: .top)
+                    anchor = nil
+                } else if following {
+                    proxy.scrollTo("end", anchor: .bottom)
+                }
             }
             .onChange(of: following) {
                 if following { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .task {
+                proxy.scrollTo("end", anchor: .bottom)
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                settled = true
             }
         }
     }
@@ -160,7 +190,8 @@ private struct AssistantMessage: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 PillMascot(cli: turn.provider, state: state, face: false).frame(width: 30)
-                Text("\(model.agentName) · \(Brand.displayName(turn.provider))").font(.subheadline.weight(.semibold))
+                Text(turn.provider.isEmpty ? model.agentName : "\(model.agentName) · \(Brand.displayName(turn.provider))")
+                    .font(.subheadline.weight(.semibold))
                 if turn.phase != .completed && turn.phase != .thinking && turn.phase != .accepted { PhaseBadge(phase: turn.phase) }
                 Spacer()
                 Text([turn.date.formatted(date: .omitted, time: .shortened), turn.usageText].compactMap { $0 }.joined(separator: " · "))

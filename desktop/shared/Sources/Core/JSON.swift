@@ -4,7 +4,7 @@ struct JSONError: Error {}
 
 /// Order-preserving JSON. Provider order and key order are part of the
 /// gateway's wire contract, which Foundation dictionaries cannot keep.
-indirect enum JSON: @unchecked Sendable {
+indirect enum JSON {
     case null
     case bool(Bool)
     case int(Int)

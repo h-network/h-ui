@@ -12,21 +12,22 @@ import AppKit
 ///     send TEXT        put TEXT in the composer and send it
 ///     history on|off  host on|off
 ///     connect          show the Connect sheet
-///     stop | reconnect
+///     stop | reconnect | close | reopen
 ///     wait SECONDS
 @MainActor
 final class SnapshotDriver {
     private let directory: URL
     private let model: AppModel
-    private weak var window: NSWindow?
+    private var window: NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
+    }
     private var queue: [String] = []
     private var busy = false
     private var timer: Timer?
 
-    init(directory: URL, model: AppModel, window: NSWindow?) {
+    init(directory: URL, model: AppModel) {
         self.directory = directory
         self.model = model
-        self.window = window
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
@@ -100,6 +101,16 @@ final class SnapshotDriver {
         case "host":
             model.showHost = argument != "off"
             finish(after: 0.6)
+        case "state":
+            log("phase \(model.phase) entries \(model.chat.entries.count) hasOlder \(model.chat.hasOlder) history \(model.history.exchanges.count) failure \(model.history.failure ?? "-")")
+            finish()
+        case "close":
+            window?.close()
+            finish(after: 0.8)
+        case "reopen":
+            // The same event a Dock click sends.
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
+            finish(after: 1.5)
         case "stop":
             model.stop()
             finish(after: 0.6)
@@ -123,9 +134,10 @@ struct SnapshotAttachment: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
+        guard context.coordinator.driver == nil else { return view }
         guard let path = ProcessInfo.processInfo.environment["H_UI_SNAPSHOT_DIR"] else { return view }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak view] in
-            context.coordinator.driver = SnapshotDriver(directory: URL(fileURLWithPath: path), model: model, window: view?.window)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            context.coordinator.driver = SnapshotDriver(directory: URL(fileURLWithPath: path), model: model)
         }
         return view
     }

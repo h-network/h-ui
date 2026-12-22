@@ -8,140 +8,200 @@ enum AppPhase: Equatable {
     case failed(ConnectionState)
 }
 
-/// What the views and the platform shell talk to: the saved connections (one
-/// `ConnectionSession` each), which one is shown, and window-level state. The
-/// views are single-server today, so per-connection members forward to the
-/// shown session; the menu-bar pill, the Dock badge and notifications
-/// aggregate over all of them.
+@MainActor
+@Observable
+final class HistoryModel {
+    private(set) var exchanges: [Exchange] = []
+    private(set) var hasMore = false
+    private(set) var loading = false
+    private(set) var failure: String?
+    private var cursor: String?
+    var fetch: ((_ limit: Int, _ before: String?) async throws -> HistoryPage)?
+
+    func reload() async { exchanges = []; cursor = nil; hasMore = false; await more() }
+
+    func more() async {
+        guard let fetch, !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let page = try await fetch(20, cursor)
+            exchanges += page.exchanges
+            hasMore = page.hasMore
+            cursor = page.nextCursor
+            failure = nil
+        } catch let error as ControllerError {
+            failure = Problem.translate(error).message
+        } catch {
+            failure = "History is unavailable."
+        }
+    }
+}
+
+/// Everything the views need: connection state, the controller and the
+/// conversation. Platform shells own one instance and nothing else.
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var sessions: [ConnectionSession] = [ConnectionSession(profile: nil)]
-    var activeID: String?
-
+    var phase: AppPhase = .needsSetup
+    var profile: BackendProfile?
     var showHistory = false
     var showHost = false
     var showConnect = false
     var showActivityBottle = true
-    var connectMessage: String?
     var notificationsEnabled = Preferences.notifications {
         didSet { Preferences.notifications = notificationsEnabled }
     }
+    var connectMessage: String?
+    var draft = ""
+    var usage: UsageSnapshot?
+    var banner: String?
 
+    let chat = ChatStore()
+    let history = HistoryModel()
+
+    /// Saved exchanges shown on connect, and per scroll-up page.
+    static let hydrateCount = 4
+    static let olderPage = 5
+
+    private var controller: Controller?
+    private var started = false
+    private var generation = 0
+    private var eventTask: Task<Void, Never>?
+    private var notificationsRequested = false
+    private var lastPrompt: String?
+
+    // MARK: Derived
+
+    var host: String { profile?.server.host ?? "" }
+    /// host:port as the operator typed it.
+    var authority: String {
+        guard let url = profile?.server, let host = url.host else { return "" }
+        return url.port.map { "\(host):\($0)" } ?? host
+    }
     let agentName = "h-agent"
 
-    /// The connection shown in the window.
-    var session: ConnectionSession {
-        sessions.first { $0.id == activeID } ?? sessions[0]
+    var pillState: PillState {
+        if case .failed = phase { return .error }
+        if chat.activeTurn != nil { return .working }
+        let needsCheck = chat.entries.contains {
+            if case .assistant(let turn) = $0 { return turn.phase == .uncertain && turn.canCheckStatus }
+            return false
+        }
+        return needsCheck ? .error : .idle
     }
 
-    // MARK: Forwarded to the shown connection
-
-    var phase: AppPhase { session.phase }
-    var profile: BackendProfile? { session.profile }
-    var chat: ChatStore { session.chat }
-    var history: HistoryModel { session.history }
-    var usage: UsageSnapshot? { session.usage }
-    var banner: String? {
-        get { session.banner }
-        set { session.banner = newValue }
-    }
-    var draft: String {
-        get { session.draft }
-        set { session.draft = newValue }
-    }
-    var host: String { session.host }
-    var authority: String { session.authority }
-    var pillState: PillState { session.pillState }
-    var bottleSteps: [ActivityStep] { session.bottleSteps }
-    var effortTitle: String { session.effortTitle }
-    var modelTitle: String { session.modelTitle }
-    var statusCheckTurn: String? { session.statusCheckTurn }
-    var actions: Set<String> { session.actions }
-    var isWorking: Bool { session.isWorking }
-    var canSend: Bool { session.canSend }
-    var selectedProvider: ProviderInfo? { session.selectedProvider }
-
-    func send() { session.send() }
-    func stop() { session.stop() }
-    func change(_ action: String, _ value: JSON) { session.change(action, value) }
-    func check(_ turnID: String) { session.check(turnID) }
-    func refreshUsage() async { await session.refreshUsage() }
-    func connect() {
-        if session.profile == nil { showConnect = true } else { session.connect() }
+    /// Steps of the running turn, or of the last turn when idle.
+    var bottleSteps: [ActivityStep] {
+        if let turn = chat.activeTurn { return turn.steps }
+        for entry in chat.entries.reversed() { if case .assistant(let turn) = entry { return turn.steps } }
+        return []
     }
 
-    // MARK: Aggregates over every connection
-
-    /// Runs in progress anywhere.
-    var workingCount: Int { sessions.filter(\.isWorking).count }
-    var needsAttention: Bool { sessions.contains { $0.pillState == .error } }
-    var aggregateState: PillState {
-        if needsAttention { return .error }
-        return workingCount > 0 ? .working : .idle
+    var effortTitle: String {
+        guard let effort = chat.snapshot?.tuning.effort else { return "Default effort" }
+        return effort.capitalized + " effort"
     }
-    /// Pills in flight across all connections, for the menu-bar count.
-    var aggregateSteps: Int { sessions.filter(\.isWorking).reduce(0) { $0 + $1.bottleSteps.count } }
 
-    // MARK: Lifecycle
+    var modelTitle: String {
+        chat.snapshot?.tuning.model ?? selectedProvider?.modelFixed ?? "Service default model"
+    }
 
+    /// The newest turn that can be asked for its outcome.
+    var statusCheckTurn: String? {
+        for entry in chat.entries.reversed() { if case .assistant(let turn) = entry, turn.canCheckStatus { return turn.turnID } }
+        return nil
+    }
+
+    var actions: Set<String> { chat.snapshot?.effectiveActions ?? [] }
+    var isWorking: Bool { chat.activeTurn != nil }
+    var canSend: Bool {
+        actions.contains("submit") && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var selectedProvider: ProviderInfo? {
+        chat.snapshot.flatMap { snapshot in snapshot.providers.first { $0.name == snapshot.selectedProvider } }
+    }
+
+    // MARK: Connection
+
+    /// Runs once. The window may open and close any number of times; the
+    /// connection, the transcript and a running turn belong to the app.
     func start() {
+        guard !started else { return }
+        started = true
         Notifier.shared.install()
         Notifier.shared.onReply = { [weak self] text in
             guard let self else { return }
             draft = text
             send()
         }
-        var profiles = [BackendProfile]()
         do {
-            profiles = try ProfileStore.load()
+            profile = try ProfileStore.load()
         } catch let problem as SetupError {
+            profile = nil
             connectMessage = problem.message
-        } catch {}
-        if profiles.isEmpty {
-            sessions = [adopt(ConnectionSession(profile: nil))]
-            showConnect = true
-        } else {
-            sessions = profiles.map { adopt(ConnectionSession(profile: $0)) }
-            activeID = sessions.first?.id
-            sessions.forEach { $0.connect() }
+        } catch {
+            profile = nil
+        }
+        if profile == nil { phase = .needsSetup; showConnect = true } else { connect() }
+    }
+
+    func connect() {
+        guard let profile else { phase = .needsSetup; showConnect = true; return }
+        generation += 1
+        let current = generation
+        let old = controller
+        controller = nil
+        eventTask?.cancel()
+        chat.reset()
+        usage = nil
+        banner = nil
+        phase = .connecting(host: profile.server.host ?? "")
+
+        Task {
+            await old?.shutdown()
+            guard current == generation else { return }
+            do {
+                let backend = try HAgentBackend(server: profile.server, token: profile.token)
+                let caps = try await backend.discover()
+                let store = try StateStore(directory: ProfileStore.stateDirectory(),
+                                           scope: [profile.server.absoluteString, caps.session])
+                let (stream, continuation) = AsyncStream<UiEvent>.makeStream()
+                let started = try Controller(api: backend, caps: caps, store: store, emit: { continuation.yield($0) })
+                let initial = await started.snapshot()
+                guard !initial.providers.isEmpty, initial.providers.contains(where: { $0.name == initial.defaultProvider }) else {
+                    throw invalidResponse()
+                }
+                guard current == generation else { await started.shutdown(); return }
+                controller = started
+                chat.snapshot = initial
+                // The transcript comes from the agent, so a relaunch is not an empty chat.
+                if let page = try? await started.history(limit: Self.hydrateCount, before: nil) { chat.prepend(page) }
+                chat.recover(started.recovery)
+                history.fetch = { limit, before in try await started.history(limit: limit, before: before) }
+                eventTask = Task {
+                    for await event in stream { self.handle(event) }
+                }
+                phase = .ready
+                await refreshUsage()
+            } catch {
+                guard current == generation else { return }
+                phase = .failed(ConnectionState.from(error))
+            }
         }
     }
 
-    private func adopt(_ session: ConnectionSession) -> ConnectionSession {
-        session.onChange = { [weak self] in self?.refreshBadge() }
-        session.onFinished = { [weak self] finished, outcome, prompt in
-            guard let self else { return }
-            let name = sessions.count > 1 ? "\(agentName) · \(finished.profile?.connection.name ?? "")" : agentName
-            Notifier.shared.finished(agent: name, session: finished.chat.snapshot?.startupSession ?? "",
-                                     prompt: prompt, outcome: outcome)
-        }
-        return session
-    }
-
-    private func refreshBadge() {
-        Notifier.shared.badge(workingCount, attention: needsAttention)
-    }
-
-    /// Saves the connection from the sheet (single-server UI: it replaces the primary one).
-    /// Returns a problem to show, or nil.
+    /// Saves a connection from the sheet. Returns a problem to show, or nil.
     func saveConnection(server: String, token: String) -> String? {
         do {
             let url = try ServerURL.parse(server)
             let secret = try ServerURL.validateToken(token)
-            let connection = Connection(id: session.profile?.connection.id ?? ProfileStore.primaryID,
-                                        name: url.host ?? "agent", server: url)
-            guard ProfileStore.save(connection, token: secret) else {
+            guard ProfileStore.save(server: url, token: secret) else {
                 return "The connection could not be saved to the Keychain."
             }
-            let profile = BackendProfile(connection: connection, token: secret, fromEnvironment: false)
-            let fresh = adopt(ConnectionSession(profile: profile))
-            let old = session
-            sessions = sessions.filter { $0 !== old } + [fresh]
-            activeID = fresh.id
-            Task { await old.close() }
+            profile = BackendProfile(server: url, token: secret, fromEnvironment: false)
             showConnect = false
-            fresh.connect()
+            connect()
             return nil
         } catch let problem as SetupError {
             return problem.message
@@ -150,21 +210,130 @@ final class AppModel {
         }
     }
 
-    /// Removes the shown connection and its Keychain items.
     func forget() {
-        let old = session
-        if let id = old.profile?.connection.id, old.profile?.fromEnvironment == false { ProfileStore.forget(id) }
-        sessions = sessions.filter { $0 !== old }
-        if sessions.isEmpty { sessions = [adopt(ConnectionSession(profile: nil))] }
-        activeID = sessions.first?.id
-        Task { await old.close() }
-        refreshBadge()
-        if session.profile == nil { showConnect = true }
+        ProfileStore.forget()
+        profile = nil
+        generation += 1
+        eventTask?.cancel()
+        let old = controller
+        controller = nil
+        chat.reset()
+        Task { await old?.shutdown() }
+        phase = .needsSetup
+        showConnect = true
     }
 
-    /// Graceful quit: cancels this app's own runs within the shutdown budget.
+    /// Graceful quit: cancels this app's own run within the shutdown budget.
     func shutdown() async {
-        for session in sessions { await session.close() }
+        generation += 1
+        eventTask?.cancel()
+        let old = controller
+        controller = nil
+        await old?.shutdown(timeout: 3)
+    }
+
+    // MARK: Conversation
+
+    private func handle(_ event: UiEvent) {
+        chat.apply(event)
+        Notifier.shared.badge(chat.activeTurn == nil ? 0 : 1, attention: pillState == .error)
+        if case .turnTerminal(let turnID, let result, _) = event {
+            Notifier.shared.finished(agent: agentName, session: chat.snapshot?.startupSession ?? "",
+                                     prompt: lastPrompt, outcome: result.outcome)
+            Task {
+                await refreshUsage()
+                if result.outcome == "completed", let run = usage?.lastRun { chat.setUsage(turnID, UsageSummary.text(run)) }
+                await history.reload()
+            }
+        }
+    }
+
+    /// Loads the next older page above the transcript (scroll-up).
+    func loadOlder() {
+        guard let controller, let cursor = chat.beginOlder() else { return }
+        Task {
+            do {
+                chat.prepend(try await controller.history(limit: Self.olderPage, before: cursor))
+            } catch {
+                chat.failOlder()
+            }
+        }
+    }
+
+    func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSend, let controller, !text.isEmpty else { return }
+        let revision = chat.snapshot?.revision ?? 0
+        let via = chat.snapshot?.selectedProvider.map { name -> String in
+            let effort = chat.snapshot?.tuning.effort.map { " (\($0.capitalized))" } ?? ""
+            return "Sent via \(Brand.displayName(name))\(effort)"
+        }
+        let id = chat.addUser(text, via: via)
+        draft = ""
+        lastPrompt = text
+        if !notificationsRequested { notificationsRequested = true; Notifier.shared.requestAuthorization() }
+        Task {
+            do {
+                _ = try await controller.send(text: text, key: randomHex(bytes: 16), revision: revision)
+            } catch {
+                chat.refuse(id, report(error, refreshing: controller))
+            }
+        }
+    }
+
+    func stop() {
+        guard let controller, let turn = chat.activeTurn else { return }
+        Task {
+            do {
+                if !(try await controller.cancel(turnID: turn.turnID)) {
+                    chat.addNotice("That run already ended.", tone: .info)
+                }
+            } catch {
+                banner = report(error, refreshing: controller)
+            }
+        }
+    }
+
+    func change(_ action: String, _ value: JSON) {
+        guard let controller else { return }
+        let revision = chat.snapshot?.revision ?? 0
+        Task {
+            do {
+                chat.snapshot = try await controller.change(action: action, value: value, key: randomHex(bytes: 16), revision: revision)
+            } catch {
+                banner = report(error, refreshing: controller)
+            }
+        }
+    }
+
+    func check(_ turnID: String) {
+        guard let controller else { return }
+        chat.beginCheck(turnID)
+        Task {
+            do {
+                chat.finishCheck(turnID, try await controller.check(turnID: turnID))
+            } catch {
+                chat.finishCheck(turnID, StatusCheckResult("uncertain", errorMessage: "That status check is no longer available."))
+            }
+            await refreshUsage()
+        }
+    }
+
+    func refreshUsage() async {
+        guard let controller else { return }
+        usage = try? await controller.usageSnapshot()
+    }
+
+    /// Turns an error into fixed text, and re-reads the snapshot when it was stale.
+    private func report(_ error: Error, refreshing controller: Controller) -> String {
+        let problem: Problem
+        if let known = error as? Problem { problem = known }
+        else if let failure = error as? ControllerError { problem = Problem.translate(failure) }
+        else { problem = Problem(500, "internal", "Something went wrong.") }
+        if problem.code == "stale_revision" || problem.code == "duplicate" {
+            Task { chat.snapshot = await controller.snapshot() }
+        }
+        return problem.message
     }
 }
 

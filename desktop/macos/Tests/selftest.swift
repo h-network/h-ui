@@ -82,8 +82,14 @@ final class ScriptedBackend: AgentBackend {
         try await Discovery.parse(try JSON.parse(Data(capabilities.utf8))) { _ in .object([]) }
     }
 
+    /// Seven saved exchanges, newest first; the cursor is the index of the next one.
     func history(session: String, limit: Int, before: String?) async throws -> HistoryPage {
-        HistoryPage(exchanges: [Exchange(runID: runID, prompt: "p", response: "r", completedAt: "t")], hasMore: false, nextCursor: nil)
+        let saved = (1...7).reversed().map {
+            Exchange(runID: String(format: "%032d", $0), prompt: "question \($0)", response: "answer \($0)", completedAt: "2026-12-22T10:0\($0):00Z")
+        }
+        let start = before.flatMap(Int.init) ?? 0
+        let end = min(start + limit, saved.count)
+        return HistoryPage(exchanges: Array(saved[start..<end]), hasMore: end < saved.count, nextCursor: end < saved.count ? String(end) : nil)
     }
 
     func submit(body: Data) async throws -> String {
@@ -170,7 +176,7 @@ do {
     let usage = try await controller.usageSnapshot()
     expect(usage.json["session_totals_by_provider"]?["claude"]?["input_tokens"]?.int == 3, "usage totals")
     let page = try await controller.history(limit: 5, before: nil)
-    expect(page.exchanges.count == 1 && page.json["exchanges"]?.array?[0]["run_id"] == nil, "history hides run ids")
+    expect(page.exchanges.count == 5 && page.json["exchanges"]?.array?[0]["run_id"] == nil, "history page, run ids hidden")
 
     // Settings
     let revision = await controller.snapshot().revision
@@ -193,6 +199,60 @@ do {
     await controller.shutdown(timeout: 1)
 } catch {
     expect(false, "controller scenario threw \(error)")
+}
+
+// MARK: Reopen and hydrate
+
+do {
+    let caps = try await backend.discover()
+    let store = try StateStore(directory: temporary, scope: ["https://hydrate.example", caps.session])
+    let controller = try Controller(api: backend, caps: caps, store: store, emit: { _ in })
+
+    // Connect: the latest four exchanges, oldest at the top, newest at the bottom.
+    let window = ChatStore()
+    window.prepend(try await controller.history(limit: AppModel.hydrateCount, before: nil))
+    func texts(_ chat: ChatStore) -> [String] {
+        chat.entries.map { entry in
+            switch entry {
+            case .user(let message): return message.text
+            case .assistant(let turn): return turn.text
+            case .notice(let notice): return notice.text
+            }
+        }
+    }
+    expect(texts(window) == ["question 4", "answer 4", "question 5", "answer 5", "question 6", "answer 6", "question 7", "answer 7"],
+           "hydrated newest at the bottom: \(texts(window))")
+    expect(window.hasOlder && window.olderCursor == "4", "older pages remain")
+
+    // Scroll up: pages of five continue from the cursor, with no overlap.
+    let cursor = window.beginOlder()
+    expect(cursor == "4" && window.beginOlder() == nil, "one older load at a time")
+    window.prepend(try await controller.history(limit: AppModel.olderPage, before: cursor))
+    expect(texts(window).first == "question 1" && texts(window).count == 14, "older page prepended, \(texts(window).count) rows")
+    expect(Set(window.entries.map(\.id)).count == window.entries.count, "no duplicate rows")
+    expect(!window.hasOlder && window.beginOlder() == nil, "nothing older left")
+
+    // Reopen: a new window over the same app-level store keeps the transcript; a
+    // relaunch hydrates the same exchanges again from the agent.
+    expect(texts(window).count == 14, "transcript kept while the window is closed")
+    let relaunched = ChatStore()
+    relaunched.prepend(try await controller.history(limit: AppModel.hydrateCount, before: nil))
+    expect(texts(relaunched) == Array(texts(window).suffix(8)), "relaunch shows the last exchanges, not an empty chat")
+
+    // The app model starts once: opening the window again must not reconnect and reset.
+    setenv("H_UI_AGENT_URL", "http://127.0.0.1:9", 1)
+    setenv("H_UI_AGENT_TOKEN", "selftest-token", 1)
+    let model = AppModel()
+    model.start()
+    model.chat.addNotice("kept")
+    model.start()
+    expect(texts(model.chat) == ["kept"], "second start() leaves the transcript alone")
+    await model.shutdown()
+    unsetenv("H_UI_AGENT_URL")
+    unsetenv("H_UI_AGENT_TOKEN")
+    await controller.shutdown(timeout: 1)
+} catch {
+    expect(false, "hydrate scenario threw \(error)")
 }
 
 // MARK: Markdown

@@ -61,17 +61,17 @@ struct PillStatusLabel: View {
 
     private var capsule: some View {
         HStack(spacing: 4) {
-            PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.aggregateState, face: false).frame(width: 20, height: 11)
-            if model.aggregateState == .working {
-                Text("\(model.aggregateSteps)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-            } else if model.aggregateState == .error {
+            PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.pillState, face: false).frame(width: 20, height: 11)
+            if model.pillState == .working {
+                Text("\(model.bottleSteps.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+            } else if model.pillState == .error {
                 Text("!").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
             }
         }
         .padding(.horizontal, 5)
         .padding(.vertical, 2)
-        .background(Capsule().fill(model.aggregateState.color.opacity(0.3)))
-        .overlay(Capsule().stroke(model.aggregateState.color.opacity(0.7), lineWidth: 0.8))
+        .background(Capsule().fill(model.pillState.color.opacity(0.3)))
+        .overlay(Capsule().stroke(model.pillState.color.opacity(0.7), lineWidth: 0.8))
         .frame(height: 18)
     }
 }

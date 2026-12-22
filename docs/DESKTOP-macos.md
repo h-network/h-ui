@@ -29,14 +29,15 @@ Mermaid previews cover `graph` / `flowchart` diagrams. Other diagram types stay 
 ## Architecture
 
 ```
-SwiftUI views ── AppModel ── ConnectionSession ── Controller (actor) ── AgentBackend ──HTTPS──▶ h-agent /api/v1
+SwiftUI views ── AppModel ── Controller (actor) ── AgentBackend ──HTTPS──▶ h-agent /api/v1
  (shared UI)      │   │           │                (HAgentBackend)
                   │   └ ChatStore  └ StateStore (private checkpoint)
-                  └ ConnectionSession per saved connection (Keychain)
+                  └ Keychain profile
 ```
 
 - **`AgentBackend`** is the seam to the agent. `HAgentBackend` speaks the h-agent single-serve `/api/v1` (capabilities, runs, run events over SSE, lookup, cancel, history), ported from `h_ui/core/adapter.py`. `HMeshBackend` is a stub slot for the h-mesh office API (REST v2); it says "not supported" and encodes no guess about that contract.
 - **`Controller`** ports `h_ui.core.Controller`: one turn slot, durable duplicate keys, revision checks, cancel, usage, uncertain outcomes and recovery. It is a Swift actor where the Python uses a lock: every state change is one synchronous step and network waits happen outside it. The same fixed texts and error codes are kept.
+- **Transcript.** The model lives at app level, not in the window: closing and reopening the window (or a Dock click) keeps the transcript and a running turn. On connect the latest four saved exchanges are loaded from the agent's history (newest at the bottom); older ones load five at a time when scrolling up, or from the History inspector. A relaunch therefore shows the last exchanges, not an empty chat.
 - **`ChatStore`** reduces controller events into what the conversation shows: one active turn, activity capped at 12 steps, the draft is the current text segment, the terminal text is authoritative.
 - **`StateStore`** keeps the same private checkpoint as the Python client: selection, tuning, revision, the last 512 duplicate keys and a pending turn reference. No prompts, replies or credentials. One file per server and session, mode 0600 in a 0700 folder under `~/Library/Application Support/H-UI/state`.
 - **`Feed`** (the browser event reducer, kept from the web gateway port) is not used by the native views.
@@ -111,5 +112,5 @@ Over SSH `screencapture` is refused (no screen-recording permission). `SNAPSHOTS
 - Run state lives in the agent. The checkpoint only remembers selections and a pending turn reference, so a run started on the Mac and still going when the app quits shows as *uncertain* on the next start, with **Check status**.
 - Quitting asks the controller to cancel a run this app started, with the three second budget the Python gateway used. Closing the window does not quit: the menu-bar pill keeps the app (and a running turn) alive.
 - Dictation uses the system's. `⌥Space` is the default shortcut and may collide with another app's.
-- The UI shows one server, but the model is multi-connection ready: `Connection{id, name, url, token account}` is a saved index in the Keychain, each connection has its own `ConnectionSession` (controller, chat store, history, usage, state checkpoint) and the menu-bar pill, Dock badge and notifications aggregate over all of them.
+- The data model is single-connection today. Multiple connections (one controller and one chat store each, aggregated for the pill and notifications) are planned.
 - Not yet done: signing, notarisation, the iPad and iPhone shells.

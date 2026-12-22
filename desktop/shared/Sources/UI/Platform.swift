@@ -81,6 +81,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func badge(_ count: Int, attention: Bool) {
         #if canImport(AppKit)
         NSApp.dockTile.badgeLabel = attention ? "!" : (count > 0 ? String(count) : nil)
+        #else
+        UNUserNotificationCenter.current().setBadgeCount(attention ? 1 : count)
         #endif
     }
 
