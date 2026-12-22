@@ -119,7 +119,7 @@ Over SSH `screencapture` is refused (no screen-recording permission). `SNAPSHOTS
 
 ## iPhone
 
-The iPhone app is the same shared views in a different shell (`desktop/ios`): a `NavigationStack` with the conversation, a translucent navigation bar (sidebar button, pill and title with session, CLI and state, history), and sheets for **status and controls** (the sidebar's content: agent card, Activity Bottle, usage and recall, session controls) and **History** (search, newest first, *Load older exchanges…*). The Connect sheet is the same view as on the Mac. Regular-width devices (iPad) get the split view. Deployment target is iOS 18.
+The iPhone app is the same shared views in a different shell (`desktop/ios`): a `NavigationStack` with the conversation, a translucent navigation bar (sidebar button, pill and title with session, CLI and state, history), and sheets for **status and controls** (the sidebar's content: agent card, Activity Bottle, usage and recall, session controls) and **History** (search, newest first, *Load older exchanges…*). The Connect sheet is the same view as on the Mac. Regular-width devices (iPad) get the split view with the status sidebar, and History opens as a trailing inspector (`docs/screenshots/ipad-chat-light.png`, `ipad-chat-dark.png`, `ipad-history-dark.png`; run them with `SNAPSHOTS=1 desktop/ios/build.sh` on an iPad simulator). Deployment target is iOS 18.
 
 | Chat | Status and controls | History | Connect |
 | --- | --- | --- | --- |

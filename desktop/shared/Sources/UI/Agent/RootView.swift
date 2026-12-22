@@ -110,6 +110,7 @@ struct MainView: View {
                 .help("Show or hide history (⇧⌘H)")
             if model.isWorking {
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
+                    .labelStyle(.titleAndIcon)
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
                     .help("Stop the run (⌘.)")
