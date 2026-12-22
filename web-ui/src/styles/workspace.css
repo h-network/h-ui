@@ -3998,15 +3998,47 @@ kbd, .kbd-chip {
   box-shadow: none;
 }
 
+.native-mac-shell .turn-assistant-card,
 .native-mac-shell .assistant-card {
   background: transparent;
   border: none;
   border-radius: 0;
   box-shadow: none;
-  padding: 4px 0 8px;
+  padding: 4px 0 10px;
 }
 
+.native-mac-shell .turn-assistant-card::before,
 .native-mac-shell .assistant-card::before {
+  display: none;
+}
+
+.native-mac-shell .turn-assistant-card.is-error-card {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.native-mac-shell .activity-deck {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.native-mac-shell .activity-deck[data-open="true"] {
+  width: 100%;
+  border-radius: 10px;
+}
+
+.native-mac-shell .activity-header {
+  padding: 4px 11px;
+  font-size: 12px;
+}
+
+.history-inspector .session-pill {
   display: none;
 }
 
