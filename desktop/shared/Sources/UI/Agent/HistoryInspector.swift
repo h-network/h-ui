@@ -4,13 +4,15 @@ import SwiftUI
 struct HistoryInspector: View {
     let model: AppModel
     @State private var query = ""
-    @State private var open: Set<Int> = []
+    @State private var open: Set<String> = []
     private var history: HistoryModel { model.history }
 
-    private var shown: [(Int, Exchange)] {
-        let all = Array(history.exchanges.enumerated()).map { ($0.offset, $0.element) }
-        guard !query.isEmpty else { return all }
-        return all.filter { $0.1.prompt.localizedCaseInsensitiveContains(query) || $0.1.response.localizedCaseInsensitiveContains(query) }
+    private var sections: [HistoryGrouping.Section] {
+        let all = history.exchanges
+        let matching = query.isEmpty ? all : all.filter {
+            $0.prompt.localizedCaseInsensitiveContains(query) || $0.response.localizedCaseInsensitiveContains(query)
+        }
+        return HistoryGrouping.sections(matching)
     }
 
     var body: some View {
@@ -28,9 +30,16 @@ struct HistoryInspector: View {
 
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(shown, id: \.0) { index, exchange in
-                        Row(exchange: exchange, expanded: open.contains(index)) {
-                            if open.contains(index) { open.remove(index) } else { open.insert(index) }
+                    ForEach(sections, id: \.day) { section in
+                        Text(section.day.rawValue)
+                            .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 6).padding(.horizontal, 4)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(section.items, id: \.exchange.runID) { item in
+                            Row(exchange: item.exchange, expanded: open.contains(item.exchange.runID)) {
+                                if open.contains(item.exchange.runID) { open.remove(item.exchange.runID) } else { open.insert(item.exchange.runID) }
+                            }
                         }
                     }
                     if history.exchanges.isEmpty && !history.loading {
@@ -82,11 +91,7 @@ struct HistoryInspector: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary, lineWidth: 0.5))
         }
 
-        static func when(_ stamp: String) -> String {
-            guard let date = Dates.parse(stamp) else { return stamp }
-            if Calendar.current.isDateInToday(date) { return "Today " + date.formatted(date: .omitted, time: .shortened) }
-            return date.formatted(date: .abbreviated, time: .shortened)
-        }
+        static func when(_ stamp: String) -> String { HistoryGrouping.relative(stamp) }
     }
 }
 

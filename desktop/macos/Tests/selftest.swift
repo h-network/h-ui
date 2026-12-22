@@ -80,6 +80,26 @@ if let loop = FlowDiagram.parse("graph LR\n  A[Write code] --> B{Compiles?}\n  B
 }
 expect(FlowDiagram.parse("sequenceDiagram\n A->>B: hi") == nil, "other diagram types are not previewed")
 
+// MARK: History grouping
+
+do {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = Dates.parse("2026-12-22T12:00:00Z")!
+    func exchange(_ stamp: String, _ n: Int) -> Exchange { Exchange(runID: "r\(n)", prompt: "p\(n)", response: "a", completedAt: stamp) }
+    let list = [exchange("2026-12-22T11:58:00Z", 1), exchange("2026-12-22T01:00:00Z", 2), exchange("2026-12-21T23:30:00Z", 3),
+                exchange("2026-12-18T10:00:00Z", 4), exchange("not a date", 5)]
+    let sections = HistoryGrouping.sections(list, now: now, calendar: calendar)
+    expect(sections.map(\.day) == [.today, .yesterday, .earlier], "sections in order: \(sections.map(\.day))")
+    expect(sections[0].items.count == 2 && sections[1].items.count == 1 && sections[2].items.count == 2, "exchanges per section")
+    expect(sections[0].items.map(\.exchange.runID) == ["r1", "r2"], "newest first inside a section")
+    expect(HistoryGrouping.relative("2026-12-22T11:59:40Z", now: now) == "now", "under a minute is now")
+    expect(HistoryGrouping.relative("2026-12-22T11:58:00Z", now: now) == "2m", "minutes")
+    expect(HistoryGrouping.relative("2026-12-22T10:30:00Z", now: now) == "1h", "hours")
+    expect(HistoryGrouping.relative("garbage", now: now) == "garbage", "unreadable stamps pass through")
+    expect(HistoryGrouping.sections([], now: now, calendar: calendar).isEmpty, "no sections when empty")
+}
+
 // MARK: Diff
 
 let patch = """
