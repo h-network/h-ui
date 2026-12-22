@@ -10,10 +10,10 @@ Static visual mockups and native component mapping for a genuine Apple-platform 
 
 | File | Platform | Theme | What it shows |
 |---|---|---|---|
-| `mac-01-desktop-dark-main.png` | macOS `1440×900` | Dark | Full desktop: menu bar + working status pill, notification banner, SwiftUI `NavigationSplitView` with vibrancy sidebar (Pill mascot, Activity Bottle 4/12, Usage pill meter, Session settings), unified toolbar, native overlay scrollbar, rich Code / Table / Mermaid cards, native bottom composer, Dock icon + badge |
+| `mac-01-desktop-dark-main.png` | macOS `1440×900` | Dark | Full desktop: menu bar + working status pill, SwiftUI `NavigationSplitView` with vibrancy sidebar (Pill mascot, Activity Bottle 4/12, Usage pill meter, Session settings), full unified toolbar (CLI picker, Quick Controls, Voice, History, Stop), native overlay scrollbar, rich Code / Table / Mermaid cards, native bottom composer, Dock icon + badge |
 | `mac-02-desktop-light-main.png` | macOS `1440×900` | Light | Same native Mac workspace in Apple Light Mode |
 | `mac-03-desktop-dark-menus-history.png` | macOS `1440×900` | Dark | Open `Agent` menu bar dropdown (with shortcuts), open `MenuBarExtra` status popover, and trailing native History `.inspector` with `NSSearchField` + newest-first rows + `Load older…` |
-| `mac-04-desktop-light-connect-sheet.png` | macOS `1440×900` | Light | Native Connect `.sheet` (Server URL + Keychain Token + TLS) plus System Chrome spec strip (Menu-bar pill states: `Idle` / `Working 4` / `Error`; Notification banners: `finished` & `needs you`; Dock icon + badge) |
+| `mac-04-desktop-light-connect-sheet.png` | macOS `1440×900` | Light | Native Connect `.sheet` (Server URL + Keychain Token + TLS), interactive top-right macOS Notification Banner (`h-agent finished` with `Reply`/`Open`), plus System Chrome spec strip (Menu-bar pill states: `Idle` / `Working 4` / `Error`; Notification banners: `finished` & `needs you`; Dock icon + badge) |
 | `mac-05-desktop-dark-connect-sheet.png` | macOS `1440×900` | Dark | Native Connect `.sheet` + System Chrome spec strip in Dark Mode |
 | `ipad-01-landscape-dark.png` | iPadOS `1194×834` | Dark | Expanded `NavigationSplitView` (sidebar + detail transcript + bottom composer) |
 | `ipad-02-landscape-light-history.png` | iPadOS `1194×834` | Light | Collapsed `NavigationSplitView` sidebar toggle + native History modal `.sheet` |

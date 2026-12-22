@@ -142,8 +142,8 @@
       </div>
     </div>
 
-    <!-- macOS Notification Banner (shown on view=main) -->
-    <aside class="mac-notification" data-show-views="main" aria-label="macOS notification">
+    <!-- macOS Notification Banner (shown on view=connect so main toolbar stays 100% unobstructed) -->
+    <aside class="mac-notification" data-show-views="connect" aria-label="macOS notification">
       <div class="dock-squircle is-sm" style="background:linear-gradient(180deg,#132642,#07101f)">
         <svg width="24" height="14" viewBox="0 0 60 34">
           <rect x="2" y="2" width="56" height="30" rx="15" fill="url(#pill-right-ok)"/>
@@ -448,8 +448,8 @@
                       <pre class="native-code"><span class="syn-kw">func</span> <span class="syn-fn">events</span>(cursor: <span class="syn-type">Int</span>) -> <span class="syn-type">AsyncStream</span>&lt;<span class="syn-type">Event</span>&gt; {
   <span class="syn-type">AsyncStream</span> { cont <span class="syn-kw">in</span>
     <span class="syn-type">Task</span> {
-      <span class="syn-kw">for try await</span> line <span class="syn-kw">in</span> session.<span class="syn-fn">bytes</span>(for: req) {
-        <span class="syn-kw">if let</span> ev = <span class="syn-fn">decodeSSE</span>(line) { cont.<span class="syn-fn">yield</span>(ev) }
+      <span class="syn-kw">for try await</span> line <span class="syn-kw">in</span> stream.lines {
+        <span class="syn-kw">if let</span> ev = <span class="syn-fn">decode</span>(line) { cont.<span class="syn-fn">yield</span>(ev) }
       }
       cont.<span class="syn-fn">finish</span>()
     }
