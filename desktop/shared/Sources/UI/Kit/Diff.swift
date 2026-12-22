@@ -18,7 +18,7 @@ struct DiffFile: Equatable {
 
     var title: String { name ?? "Diff" }
     var language: String {
-        let ext = (name as NSString?)?.pathExtension.lowercased() ?? ""
+        let ext = name.flatMap { $0.split(separator: ".").dropFirst().last.map { String($0).lowercased() } } ?? ""
         switch ext {
         case "swift": return "swift"
         case "py": return "python"
