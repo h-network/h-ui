@@ -17,6 +17,15 @@ enum Platform {
         #endif
     }
 
+    /// Flat fill for floating capsules (no blur, so keyboard and scroll animations stay light).
+    static var chipSurface: AnyShapeStyle {
+        #if canImport(AppKit)
+        AnyShapeStyle(Color(nsColor: .controlBackgroundColor))
+        #else
+        AnyShapeStyle(Color(uiColor: .secondarySystemBackground))
+        #endif
+    }
+
     static var groupedBackground: Color {
         #if canImport(AppKit)
         Color.clear

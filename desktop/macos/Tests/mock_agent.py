@@ -94,6 +94,20 @@ class Run:
         if self.prompt.strip() == "fail":
             self.emit("run.failed", error={"code": "provider_error"})
             return
+        if self.prompt.strip() == "long":
+            for index, tool in enumerate(["Read gateway.py", "Check CSP rules", "Run stylelint", "Verify contrast"]):
+                self.emit("tool.started", tool=tool, call_id=f"t{index}")
+                time.sleep(0.6)
+                self.emit("tool.completed", tool=tool, call_id=f"t{index}", outcome="error" if index == 2 else "ok")
+            text = "".join(f"Paragraph {n}: the quick brown fox jumps over the lazy dog, again and again, to fill the screen.\n\n" for n in range(1, 40))
+            for chunk in re.findall(r"[^\n]*\n\n", text):
+                if self.cancelled.is_set():
+                    self.emit("run.cancelled")
+                    return
+                self.emit("assistant.delta", text=chunk)
+                time.sleep(0.5)
+            self.emit("run.completed", response=text, model="mock-small", duration_ms=20000, usage={"input_tokens": 20, "output_tokens": 900})
+            return
         answer = RICH if self.prompt.strip() == "rich" else "echo: " + self.prompt
         self.emit("tool.started", tool="Read", call_id="call-1")
         time.sleep(0.4)

@@ -15,6 +15,12 @@ struct ActivityStep: Identifiable, Equatable {
     var name: String?
     var state: String?
     var outcome: String?
+    /// When this client first saw the step, and when it settled. Local clock only.
+    var started = Date()
+    var ended: Date?
+
+    /// "1.2 s" for a settled step; nil while it runs or when it was never timed.
+    var duration: TimeInterval? { ended.map { $0.timeIntervalSince(started) } }
 
     var title: String {
         if kind == "input" { return "Input received" }
@@ -94,6 +100,8 @@ final class ChatStore {
     private(set) var olderCursor: String?
     /// Bumped when the view should jump to the newest message (the first page was loaded).
     private(set) var endRequest = 0
+    /// Turns whose step card is open. Kept here so scrolling a row away and back keeps the choice.
+    private(set) var openSteps: Set<String> = []
 
     var activeTurn: AssistantTurn? {
         for entry in entries.reversed() { if case .assistant(let turn) = entry, turn.isActive { return turn } }
@@ -107,9 +115,18 @@ final class ChatStore {
         return nil
     }
 
+    func toggleSteps(_ turnID: String) {
+        if openSteps.contains(turnID) { openSteps.remove(turnID) } else { openSteps.insert(turnID) }
+    }
+
+    /// Counts what streams in: messages, steps, the first text of a message and each new paragraph.
+    /// The Jump pill shows how many arrived while the reader was scrolled up.
+    private(set) var streamedItems = 0
+
     func reset() {
         snapshot = nil
         entries = []
+        openSteps = []
         hasOlder = false
         loadingOlder = false
         olderCursor = nil
@@ -156,6 +173,7 @@ final class ChatStore {
 
     @discardableResult
     func addUser(_ text: String, via: String? = nil) -> UUID {
+        streamedItems += 1
         var message = UserMessage(text: text)
         message.via = via
         entries.append(.user(message))
@@ -209,6 +227,14 @@ final class ChatStore {
 
     func apply(_ event: UiEvent) {
         switch event {
+        case .turnStarted, .turnProgress: streamedItems += 1
+        case .turnTextDelta(let id, _, let delta):
+            let first = entries.contains { if case .assistant(let turn) = $0 { return turn.turnID == id && turn.text.isEmpty }; return false }
+            if first || delta.contains("\n\n") { streamedItems += 1 }
+        case .turnTextReplace: streamedItems += 1
+        default: break
+        }
+        switch event {
         case .stateChanged(let state):
             snapshot = state
         case .turnStarted(let id, let provider, _):
@@ -229,10 +255,13 @@ final class ChatStore {
             update(id) { $0.phase = .stopping }
         case .turnProgress(let id, let kind, let callID, let name, let state, let outcome):
             update(id) { turn in
-                let step = ActivityStep(id: callID ?? "\(kind)-\(turn.steps.count)", kind: kind, name: name, state: state, outcome: outcome)
+                var step = ActivityStep(id: callID ?? "\(kind)-\(turn.steps.count)", kind: kind, name: name, state: state, outcome: outcome)
+                if !(step.kind == "tool" && step.state == "started") { step.ended = step.started }
                 if let index = callID.flatMap({ call in turn.steps.firstIndex { $0.id == call } }) {
                     var merged = step
                     merged.name = step.name ?? turn.steps[index].name
+                    merged.started = turn.steps[index].started
+                    merged.ended = step.isRunning ? nil : Date()
                     turn.steps[index] = merged
                 } else {
                     turn.steps.append(step)

@@ -51,6 +51,10 @@ final class AppModel {
     var showStatus = false
     var showConnect = false
     var showActivityBottle = true
+    #if SNAPSHOTS
+    /// Development driver only: asks the transcript to scroll away from the end.
+    var scrollAwayRequest = 0
+    #endif
     var notificationsEnabled = Preferences.notifications {
         didSet { Preferences.notifications = notificationsEnabled }
     }

@@ -80,6 +80,36 @@ if let loop = FlowDiagram.parse("graph LR\n  A[Write code] --> B{Compiles?}\n  B
 }
 expect(FlowDiagram.parse("sequenceDiagram\n A->>B: hi") == nil, "other diagram types are not previewed")
 
+// MARK: Step card and Jump pill
+
+do {
+    let store = ChatStore()
+    let turn = String(repeating: "8", count: 32)
+    store.apply(.turnStarted(turn: turn, provider: "claude", cancellable: true))
+    let before = store.streamedItems
+    store.apply(.turnProgress(turn: turn, kind: "tool", callID: "c1", name: "Read", state: "started", outcome: nil))
+    store.apply(.turnTextDelta(turn: turn, segment: "0", delta: "hello"))
+    expect(store.streamedItems == before + 2, "a step and the first text count as streamed items")
+    store.apply(.turnTextDelta(turn: turn, segment: "0", delta: " more"))
+    expect(store.streamedItems == before + 2, "more text in the same paragraph is not a new item")
+    store.apply(.turnTextDelta(turn: turn, segment: "0", delta: " end.\n\nNext paragraph"))
+    expect(store.streamedItems == before + 3, "a new paragraph is a new item")
+    store.apply(.turnProgress(turn: turn, kind: "tool", callID: "c1", name: "Read", state: "completed", outcome: "ok"))
+    if case .assistant(let running)? = store.entries.last, let step = running.steps.first {
+        expect(!step.isRunning && step.duration != nil && step.duration! >= 0, "a settled step has a duration")
+        expect(running.steps.count == 1, "the same call id updates one step")
+    } else {
+        expect(false, "assistant turn present")
+    }
+    expect(!store.openSteps.contains(turn), "step card is collapsed by default")
+    store.toggleSteps(turn)
+    expect(store.openSteps.contains(turn), "step card state is kept in the store")
+    store.apply(.turnProgress(turn: turn, kind: "tool", callID: "c2", name: "Write", state: "started", outcome: nil))
+    expect(store.openSteps.contains(turn), "new steps do not collapse the card")
+    store.reset()
+    expect(store.openSteps.isEmpty, "reset clears card state")
+}
+
 // MARK: Dates
 
 expect(Dates.parse("2026-12-22T16:31:20.448821Z") != nil, "fractional seconds parse")

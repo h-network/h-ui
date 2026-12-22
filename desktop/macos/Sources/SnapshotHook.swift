@@ -84,6 +84,12 @@ final class SnapshotDriver {
         }
     }
 
+    private static func findScrollView(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, scroll.documentView.map({ $0.frame.height > scroll.frame.height }) == true { return scroll }
+        for child in view.subviews { if let found = findScrollView(child) { return found } }
+        return nil
+    }
+
     private func run(_ line: String) {
         let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
         let argument = parts.count > 1 ? parts[1] : ""
@@ -104,6 +110,12 @@ final class SnapshotDriver {
         case "state":
             log("phase \(model.phase) entries \(model.chat.entries.count) hasOlder \(model.chat.hasOlder) history \(model.history.exchanges.count) failure \(model.history.failure ?? "-")")
             finish()
+        case "scrollup":
+            model.scrollAwayRequest += 1
+            finish(after: 0.8)
+        case "steps":
+            for entry in model.chat.entries.reversed() { if case .assistant(let turn) = entry { model.chat.toggleSteps(turn.turnID); break } }
+            finish(after: 0.6)
         case "check":
             if let id = model.statusCheckTurn { model.check(id) }
             finish(after: 1.5)

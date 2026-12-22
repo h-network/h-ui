@@ -8,21 +8,26 @@ struct ConversationView: View {
     /// False during the first moments, while the view settles at the newest message.
     @State private var settled = false
     @State private var atEnd = true
+    /// Streamed items counted when the reader scrolled away from the end.
+    @State private var itemsAtLeave = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var newItems: Int { max(0, model.chat.streamedItems - itemsAtLeave) }
+    private var showJump: Bool { !atEnd && (model.isWorking || newItems > 0) }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottom) {
             messages
-            if !atEnd {
-                Button { following = true } label: {
-                    Label("Latest", systemImage: "arrow.down.circle.fill").labelStyle(.iconOnly).font(.title)
+            if showJump {
+                JumpPill(count: newItems) {
+                    following = true
+                    if reduceMotion { proxyScroll?() } else { withAnimation { proxyScroll?() } }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
-                .padding(14)
-                .padding(.bottom, 70)
-                .help("Jump to the latest message")
+                .padding(.bottom, 10)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showJump)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if let banner = model.banner {
@@ -37,6 +42,8 @@ struct ConversationView: View {
             }
         }
     }
+
+    @State private var proxyScroll: (() -> Void)?
 
     private var messages: some View {
         ScrollViewReader { proxy in
@@ -73,6 +80,13 @@ struct ConversationView: View {
             }
             // Following is decided when the reader's own scroll ends: at the end keeps following,
             // anywhere else stops. Growth of the content and programmatic scrolls never change it.
+            .onAppear { proxyScroll = { proxy.scrollTo("end", anchor: .bottom) } }
+            #if SNAPSHOTS
+            .onChange(of: model.scrollAwayRequest) {
+                following = false
+                if let first = model.chat.entries.first { proxy.scrollTo(first.id, anchor: .top) }
+            }
+            #endif
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { Keyboard.dismiss() })
             .onReceive(Keyboard.willShow) { _ in
@@ -87,6 +101,7 @@ struct ConversationView: View {
                 geometry.visibleRect.maxY >= geometry.contentSize.height - 48
                     || geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height + geometry.contentInsets.bottom - 48
             } action: { _, value in
+                if atEnd && !value { itemsAtLeave = model.chat.streamedItems }
                 atEnd = value
             }
             .onChange(of: atEnd) { if atEnd { following = true } }
@@ -211,7 +226,6 @@ private struct NoticeRow: View {
 private struct AssistantMessage: View {
     let model: AppModel
     let turn: AssistantTurn
-    @State private var showActivity = false
 
     private var state: PillState {
         switch turn.phase {
@@ -238,8 +252,9 @@ private struct AssistantMessage: View {
             }
 
             if !turn.steps.isEmpty, model.chat.snapshot?.activityEnabled != false {
-                ActivityChip(steps: turn.steps, expanded: $showActivity, running: turn.isActive)
-                if showActivity { ActivityList(steps: turn.steps).padding(.leading, 6) }
+                let open = model.chat.openSteps.contains(turn.turnID)
+                ActivityChip(steps: turn.steps, expanded: open, running: turn.isActive) { model.chat.toggleSteps(turn.turnID) }
+                if open { StepCard(steps: turn.steps, running: turn.isActive) }
             }
 
             if turn.text.isEmpty && turn.isActive {
@@ -274,11 +289,12 @@ private struct AssistantMessage: View {
 /// "● 4 pills · Input received, Read gateway.py, …  ›"
 private struct ActivityChip: View {
     let steps: [ActivityStep]
-    @Binding var expanded: Bool
+    let expanded: Bool
     let running: Bool
+    let toggle: () -> Void
 
     var body: some View {
-        Button { expanded.toggle() } label: {
+        Button(action: toggle) {
             HStack(spacing: 6) {
                 Circle().fill(running ? Color.accentColor : Color.green).frame(width: 6, height: 6)
                 Text("\(steps.count) pill\(steps.count == 1 ? "" : "s")").fontWeight(.medium)
@@ -291,10 +307,101 @@ private struct ActivityChip: View {
             .padding(.vertical, 4)
             .background(.quaternary.opacity(0.6), in: Capsule())
             .overlay(Capsule().stroke(.quaternary, lineWidth: 0.5))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel("Activity, \(steps.count) steps")
+        .accessibilityLabel("Activity, \(steps.count) steps, \(expanded ? "expanded" : "collapsed")")
+        .accessibilityHint(expanded ? "Collapses the step list" : "Shows the step list")
+    }
+}
+
+/// The grouped step card: names, states and how long each took, from the progress events the agent
+/// sends. It never shows commands, paths or output, because the agent does not send them.
+struct StepCard: View {
+    let steps: [ActivityStep]
+    let running: Bool
+
+    private var settled: Int { steps.filter { !$0.isRunning && !$0.failed }.count }
+    private var failed: Int { steps.filter { !$0.isRunning && $0.failed }.count }
+    private var live: Int { steps.filter(\.isRunning).count }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Activity steps · \(steps.count)").font(.caption.weight(.semibold))
+                if settled > 0 { badge("\(settled) settled", .green) }
+                if failed > 0 { badge("\(failed) failed", .red) }
+                if live > 0 { badge("\(live) running", .accentColor) }
+                Spacer()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(.quaternary.opacity(0.6))
+            ForEach(steps) { step in
+                Divider()
+                row(step)
+            }
+        }
+        .cardSurface()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Activity steps, \(steps.count): \(settled) settled, \(failed) failed, \(live) running")
+    }
+
+    private func badge(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.caption2.weight(.semibold)).foregroundStyle(color)
+            .padding(.horizontal, 7).padding(.vertical, 2).background(color.opacity(0.15), in: Capsule())
+    }
+
+    private func row(_ step: ActivityStep) -> some View {
+        let state: PillState = step.isRunning ? .working : (step.failed ? .error : .idle)
+        let word = step.isRunning ? "running" : (step.failed ? "failed" : "settled")
+        return HStack(spacing: 8) {
+            PillCap(cli: nil, state: state)
+            Text(step.title).font(.callout.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 6)
+            if let seconds = step.duration, seconds >= 0.1 {
+                Text(seconds.formatted(.number.precision(.fractionLength(1))) + " s")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            if step.isRunning {
+                ProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: step.failed ? "xmark" : "checkmark").font(.caption.weight(.bold))
+                    .foregroundStyle(step.failed ? Color.red : Color.green)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(step.isRunning ? Color.accentColor.opacity(0.12) : step.failed ? Color.red.opacity(0.12) : Color.clear)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(step.title), \(word)" + (step.duration.map { ", \(Int(($0 * 10).rounded()) / 10) seconds" } ?? ""))
+    }
+}
+
+/// "↓ 2 new · Jump to bottom": a flat matte capsule. Appears only while the reader is scrolled up during a run.
+struct JumpPill: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if count > 0 {
+                    Text("\(count)").font(.caption.weight(.bold)).foregroundStyle(.white)
+                        .frame(minWidth: 20, minHeight: 20).background(Color.accentColor, in: Circle())
+                }
+                Text(count > 0 ? "New · Jump to bottom" : "Jump to bottom").font(.subheadline.weight(.semibold))
+                Image(systemName: "arrow.down")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Platform.chipSurface, in: Capsule())
+            .overlay(Capsule().stroke(Color.accentColor.opacity(0.5), lineWidth: 1))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(count > 0 ? "\(count) new, jump to bottom" : "Jump to bottom")
+        .help("Scroll to the newest text and keep following")
     }
 }
 
@@ -329,29 +436,6 @@ struct PhaseBadge: View {
         case .cancelled: return .secondary
         case .failed: return .red
         case .uncertain: return .orange
-        }
-    }
-}
-
-struct ActivityList: View {
-    let steps: [ActivityStep]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(steps) { step in
-                HStack(spacing: 8) {
-                    if step.isRunning {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: step.failed ? "xmark.circle.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(step.failed ? Color.red : Color.green)
-                            .imageScale(.small)
-                    }
-                    Text(step.title).font(.callout)
-                    Spacer()
-                    Text(step.isRunning ? "running" : "settled").font(.caption).foregroundStyle(.secondary)
-                }
-            }
         }
     }
 }

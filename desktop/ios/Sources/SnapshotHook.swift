@@ -64,6 +64,10 @@ final class SnapshotDriver {
         case "status": model.showStatus = on; finish(after: 0.8)
         case "host": model.showHost = on; finish(after: 0.8)
         case "connect": model.showConnect = on; finish(after: 0.8)
+        case "scrollup": model.scrollAwayRequest += 1; finish(after: 0.8)
+        case "steps":
+            for entry in model.chat.entries.reversed() { if case .assistant(let turn) = entry { model.chat.toggleSteps(turn.turnID); break } }
+            finish(after: 0.6)
         case "stop": model.stop(); finish(after: 0.6)
         case "state":
             log("phase \(model.phase) entries \(model.chat.entries.count) hasOlder \(model.chat.hasOlder)")
