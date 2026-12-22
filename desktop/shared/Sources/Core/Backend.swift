@@ -28,6 +28,7 @@ private let messages: [String: String] = [
     "account_missing": "Account is unavailable.",
     "account_conflict": "Account conflicts with the selected provider.",
     "invalid_cursor": "History cursor expired. Run /history again.",
+    "not_found": "The agent no longer has this run, possibly after a restart. Check history or the workspace.",
     "history_unavailable": "History is currently unavailable.",
     "exchange_too_large": "Saved exchange is too large to display.",
     "prompt_too_large": "Message exceeds the backend prompt limit.",

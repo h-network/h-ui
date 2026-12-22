@@ -168,6 +168,7 @@ Run against a lab agent (`https://…:8765`, session `mac`, `claude` CLI, local 
 | History | Newest first, with the agent's fractional-second timestamps ![](screenshots/real-macos-history.png) |
 | Busy (409) | A run started from another client: *Not sent: the agent is busy.* plus a notice, no stuck card ![](screenshots/real-macos-busy.png) |
 | Uncertain | App killed mid-run, relaunched: *Unknown* card with **Check status**; the lookup says *still going*, then shows the finished answer ![](screenshots/real-macos-uncertain.png) |
+| Server restart while connected (kill -9, back after ~10 s) | The run in flight turns *Unknown* with its partial text and **Check status** ![](screenshots/real-macos-restart-unknown.png); the check says *The agent no longer has this run, possibly after a restart* ![](screenshots/real-macos-restart-lost-run.png); the next prompt works with no reconnect step ![](screenshots/real-macos-restart-recovered.png) |
 | Wrong token | *Token refused* ![](screenshots/real-macos-token-refused.png) |
 | Wrong pin | *Certificate does not match the pin* ![](screenshots/real-macos-pin-mismatch.png) |
 | No pin on a self-signed agent | *Certificate not trusted* ![](screenshots/real-macos-untrusted.png) |
@@ -180,4 +181,5 @@ Differences from the mock that this found and fixed:
 - Timestamps carry fractional seconds (`…20.448821Z`); they were shown raw and mis-dated.
 - A refused (busy or rejected) turn left a *Working…* card and could mark an old saved message as *Not sent*. Refused turns now drop the card and the refusal lands on the new message.
 - Narrow cards (iPhone): the Mermaid card header and the effort control no longer truncate. A flowchart with a loop-back edge ("No" returning to an earlier step) is laid out in order with the loop drawn as an arc.
-- Not testable from here: a server restart while the app is open (the listener is not ours to bounce), and a 503 on submit. Both are covered by the self-test's scripted backend (an uncertain submit is never retried), and *unreachable* is the state shown when the address is wrong.
+- A run the agent lost in a restart answered the status check with "Request rejected by the backend."; it now says the agent no longer has the run.
+- Not testable from here: a real 503 on submit. It is covered by the self-test's scripted backend (an uncertain submit is never retried), and *unreachable* is the state shown when the address is wrong.
