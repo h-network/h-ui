@@ -44,6 +44,7 @@ interface ContextPanelProps {
   activeTab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   mobileOpen: boolean;
+  desktopCollapsed?: boolean;
   onCloseMobile: () => void;
   latestActivitySteps: ActivityStep[];
   latestActivityPhase: TurnStatusPhase | null;
@@ -70,6 +71,28 @@ interface ContextPanelProps {
 }
 
 const TEN_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+function formatCounterLabel(key: string): string {
+  switch (key) {
+    case "input_tokens":
+      return "Input";
+    case "output_tokens":
+      return "Output";
+    case "cache_read_input_tokens":
+      return "Cache read";
+    case "cache_creation_input_tokens":
+      return "Cache write";
+    case "reasoning_tokens":
+      return "Reasoning";
+    case "total_tokens":
+      return "Total";
+    case "total_cost_usd":
+    case "cost_usd":
+      return "Cost USD";
+    default:
+      return key.replace(/_/g, " ");
+  }
+}
 
 function PillChamber(props: {
   filled: number;
@@ -217,6 +240,7 @@ export function ContextPanel(props: ContextPanelProps) {
     <aside
       id="context-panel"
       class={`context-panel ${props.mobileOpen ? "is-mobile-open" : ""}`}
+      aria-hidden={props.desktopCollapsed && !props.mobileOpen ? "true" : undefined}
       aria-label="Agent identity, session controls, live activity, usage and read-only settings"
     >
       <div class="panel-scroll">
@@ -638,7 +662,7 @@ export function ContextPanel(props: ContextPanelProps) {
                   }
                 >
                   <ol class="ledger-list">
-                    <For each={liveActivityWindow().items.slice(-6)}>
+                    <For each={liveActivityWindow().items}>
                       {(item) => {
                         const isDone = () => item.bucket === "settled";
                         const isFail = () => item.bucket === "failed";
@@ -699,7 +723,7 @@ export function ContextPanel(props: ContextPanelProps) {
                           <span />
                           <span />
                         </div>
-                        <For each={liveActivityWindow().running.slice(-2)}>
+                        <For each={liveActivityWindow().running}>
                           {(item) => (
                             <div class="bottle-pill is-falling">
                               <span class="bp-left">
@@ -740,7 +764,7 @@ export function ContextPanel(props: ContextPanelProps) {
                     </Show>
 
                     {/* Distinct red failed capsules */}
-                    <For each={liveActivityWindow().failed.slice(0, 3)}>
+                    <For each={liveActivityWindow().failed}>
                       {(item) => (
                         <div class="bottle-pill is-failed-capsule">
                           <span class="bp-left">
@@ -756,7 +780,7 @@ export function ContextPanel(props: ContextPanelProps) {
                     </For>
 
                     {/* Settled ticked capsules */}
-                    <For each={liveActivityWindow().settled.slice(0, 4)}>
+                    <For each={liveActivityWindow().settled}>
                       {(item) => (
                         <div class="bottle-pill is-settled">
                           <span class="bp-left">
@@ -868,8 +892,10 @@ export function ContextPanel(props: ContextPanelProps) {
                             </Show>
                             <For each={counterEntries()}>
                               {(c) => (
-                                <div class="stat-tile">
-                                  <span class="stat-k">{c.k}</span>
+                                <div class="stat-tile" title={c.k}>
+                                  <span class="stat-k">
+                                    {formatCounterLabel(c.k)}
+                                  </span>
                                   <span class="stat-v">
                                     {c.v.toLocaleString()}
                                   </span>
@@ -933,11 +959,25 @@ export function ContextPanel(props: ContextPanelProps) {
                                   {entry.provider}
                                 </span>
                                 <span class="mono-num">
-                                  {entry.pairs
-                                    .map((p) => `${p.key}=${p.val}`)
-                                    .join(", ") || "0"}
+                                  {entry.sum.toLocaleString()}
                                 </span>
                               </div>
+                              <Show when={entry.pairs.length > 0}>
+                                <div class="usage-kv-chips">
+                                  <For each={entry.pairs}>
+                                    {(p) => (
+                                      <span class="usage-kv-chip" title={p.key}>
+                                        <span class="ukv-k">
+                                          {formatCounterLabel(p.key)}
+                                        </span>
+                                        <span class="ukv-v">
+                                          {Number(p.val).toLocaleString()}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </For>
+                                </div>
+                              </Show>
                               <Show
                                 when={props.mascotStyle === "pill"}
                                 fallback={

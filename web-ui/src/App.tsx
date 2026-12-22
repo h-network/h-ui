@@ -2796,6 +2796,7 @@ export function App() {
         activeTab={inspectorTab()}
         onTabChange={handleTabChange}
         mobileOpen={mobilePanelOpen()}
+        desktopCollapsed={panelCollapsed()}
         onCloseMobile={() => setMobilePanelOpen(false)}
         latestActivitySteps={latestAssistantEntry()?.steps || []}
         latestActivityPhase={latestAssistantEntry()?.phase || null}
