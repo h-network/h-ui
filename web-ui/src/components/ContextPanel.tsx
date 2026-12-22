@@ -179,11 +179,20 @@ export function ContextPanel(props: ContextPanelProps) {
   const liveActivityWindow = createMemo(() => {
     const steps = props.latestActivitySteps || [];
     const startIdx = Math.max(0, steps.length - MAX_ACTIVITY_STEPS);
-    const items = steps.slice(startIdx).map((s, i) => ({
-      num: startIdx + i + 1,
-      label: s.kind === "input" ? "Input received" : s.name || s.kind || "tool",
-      state: s.state,
-    }));
+    const items = steps.slice(startIdx).map((s, i) => {
+      const normalizedState =
+        s.state === "completed" ||
+        s.state === "received" ||
+        (s.kind === "input" && s.state !== "failed")
+          ? "completed"
+          : s.state;
+      return {
+        num: startIdx + i + 1,
+        label:
+          s.kind === "input" ? "Input received" : s.name || s.kind || "tool",
+        state: normalizedState,
+      };
+    });
     const running = items.filter((x) => x.state !== "completed");
     const settled = items.filter((x) => x.state === "completed");
     return {
@@ -294,7 +303,14 @@ export function ContextPanel(props: ContextPanelProps) {
                         onChange={(e) => props.onApplyCli(e.currentTarget.value)}
                       >
                         <For each={usableProviders()}>
-                          {(p) => <option value={p.name}>{p.name}</option>}
+                          {(p) => (
+                            <option
+                              value={p.name}
+                              selected={p.name === snap().selected_provider}
+                            >
+                              {p.name}
+                            </option>
+                          )}
                         </For>
                       </select>
                     </label>
@@ -320,9 +336,18 @@ export function ContextPanel(props: ContextPanelProps) {
                               props.onApplyModel(e.currentTarget.value || null)
                             }
                           >
-                            <option value="">Service default</option>
+                            <option value="" selected={!snap().tuning?.model}>
+                              Service default
+                            </option>
                             <For each={modelChoices()}>
-                              {(m) => <option value={m}>{m}</option>}
+                              {(m) => (
+                                <option
+                                  value={m}
+                                  selected={snap().tuning?.model === m}
+                                >
+                                  {m}
+                                </option>
+                              )}
                             </For>
                           </select>
                         </Show>
@@ -390,12 +415,21 @@ export function ContextPanel(props: ContextPanelProps) {
                             );
                           }}
                         >
-                          <option value="__service_default__">
+                          <option
+                            value="__service_default__"
+                            selected={
+                              snap().tuning?.effort === null ||
+                              snap().tuning?.effort === undefined
+                            }
+                          >
                             Service default
                           </option>
                           <For each={efforts()}>
                             {(eff) => (
-                              <option value={eff}>
+                              <option
+                                value={eff}
+                                selected={snap().tuning?.effort === eff}
+                              >
                                 {eff === "" ? "CLI default" : eff}
                               </option>
                             )}
@@ -427,7 +461,14 @@ export function ContextPanel(props: ContextPanelProps) {
                           }}
                         >
                           <For each={memoryPresets()}>
-                            {(p) => <option value={p.val}>{p.label}</option>}
+                            {(p) => (
+                              <option
+                                value={p.val}
+                                selected={p.val === currentMemoryValue()}
+                              >
+                                {p.label}
+                              </option>
+                            )}
                           </For>
                         </select>
                       </label>

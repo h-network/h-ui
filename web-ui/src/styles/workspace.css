@@ -2517,6 +2517,12 @@ kbd, .kbd-chip {
 
 /* Frosted Quick Controls Popover */
 
+.popover-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
 .popover-scrim {
   position: fixed;
   inset: 0;
@@ -2524,9 +2530,9 @@ kbd, .kbd-chip {
 }
 
 .frosted-popover {
-  position: fixed;
-  top: 58px;
-  right: 18px;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
   width: min(336px, calc(100vw - 24px));
   background: var(--bg-popover);
   backdrop-filter: blur(18px);
@@ -2539,6 +2545,16 @@ kbd, .kbd-chip {
   flex-direction: column;
   gap: 11px;
   animation: pop-in 140ms var(--ease-out) both;
+}
+
+.stage-header {
+  position: relative;
+  z-index: 35;
+}
+
+.toast-stack {
+  bottom: 84px;
+  max-width: min(360px, calc(100vw - 24px));
 }
 
 @keyframes pop-in {

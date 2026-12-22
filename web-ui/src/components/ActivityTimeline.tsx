@@ -102,7 +102,11 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
           <div class="activity-grid" role="list">
             <For each={visibleSteps()}>
               {(step, idx) => {
-                const done = () => step.state === "completed";
+                const done = () =>
+                  step.state === "completed" ||
+                  step.state === "received" ||
+                  (step.kind === "input" && step.state !== "failed") ||
+                  (props.settled && step.state !== "failed");
                 const failed = () => step.state === "failed";
                 const label = () =>
                   step.kind === "input"

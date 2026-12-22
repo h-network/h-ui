@@ -191,10 +191,15 @@ export function App() {
   function pushToast(
     text: string,
     tone: ToastItem["tone"] = "info",
-    ms = 2600,
+    ms = 2200,
   ): void {
     const id = nextId("toast");
-    setToasts(produce((list) => list.push({ id, text, tone })));
+    setToasts(
+      produce((list) => {
+        list.push({ id, text, tone });
+        while (list.length > 2) list.shift();
+      }),
+    );
     window.setTimeout(() => {
       setToasts(
         produce((list) => {
@@ -471,6 +476,18 @@ export function App() {
         e.warningText = null;
         e.errorText = null;
         e.canCheckStatus = false;
+        e.steps.forEach((step) => {
+          if (step.state !== "completed" && step.state !== "failed") {
+            step.state =
+              outcome === "failed"
+                ? "failed"
+                : outcome === "completed"
+                  ? "completed"
+                  : step.kind === "input"
+                    ? "completed"
+                    : step.state;
+          }
+        });
 
         if (outcome === "completed") {
           e.phase = "completed";
@@ -1789,25 +1806,256 @@ export function App() {
           </div>
 
           <div class="header-right">
-            <button
-              id="quick-controls-btn"
-              type="button"
-              class={`model-effort-pill ${popoverOpen() ? "is-open" : ""}`}
-              aria-expanded={popoverOpen()}
-              aria-controls="quick-popover"
-              aria-label="Open quick session controls"
-              onClick={() => setPopoverOpen((v) => !v)}
-            >
-              <Sparkles size={13} class="pill-spark" />
-              <span class="pill-model">{modelEffortSummary().primary}</span>
-              <Show when={modelEffortSummary().effort}>
-                <span class="pill-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span class="pill-effort">{modelEffortSummary().effort}</span>
+            <div class="popover-anchor">
+              <button
+                id="quick-controls-btn"
+                type="button"
+                class={`model-effort-pill ${popoverOpen() ? "is-open" : ""}`}
+                aria-expanded={popoverOpen()}
+                aria-controls="quick-popover"
+                aria-label="Open quick session controls"
+                onClick={() => setPopoverOpen((v) => !v)}
+              >
+                <Sparkles size={13} class="pill-spark" />
+                <span class="pill-model">{modelEffortSummary().primary}</span>
+                <Show when={modelEffortSummary().effort}>
+                  <span class="pill-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span class="pill-effort">{modelEffortSummary().effort}</span>
+                </Show>
+                <ChevronDown size={13} class="pill-chev" />
+              </button>
+
+              {/* Frosted Quick Controls Popover anchored directly beneath the Model·Effort pill */}
+              <Show when={popoverOpen()}>
+                <div
+                  class="popover-scrim"
+                  onClick={() => setPopoverOpen(false)}
+                />
+                <section
+                  id="quick-popover"
+                  class="frosted-popover"
+                  role="dialog"
+                  aria-label="Quick session controls"
+                >
+                  <div class="pop-head">
+                    <span class="pop-title">
+                      Quick Controls · {snapshot()?.startup_session || "session"}
+                    </span>
+                    <span class={`chip-status chip-${statusTone()}`}>
+                      <span class="chip-dot" aria-hidden="true" />
+                      {statusLabel()}
+                    </span>
+                  </div>
+
+                  <Show when={snapshot()}>
+                    {(snap) => {
+                      const actions = new Set(snap().effective_actions || []);
+                      const usable = snap().providers.filter(
+                        (p) => p.installed && p.available,
+                      );
+                      const prov = snap().providers.find(
+                        (p) => p.name === snap().selected_provider,
+                      );
+                      const models = prov
+                        ? Array.isArray(prov.model_allowed)
+                          ? prov.model_allowed
+                          : prov.model_preferences || []
+                        : [];
+                      const efforts = prov?.efforts || [];
+                      const recallOn = snap().tuning?.history_turns !== 0;
+
+                      return (
+                        <div class="controls-stack">
+                          <Show when={usable.length > 0 && actions.has("cli")}>
+                            <label class="ctrl-row">
+                              <span class="ctrl-label">CLI</span>
+                              <select
+                                class="ctrl-select"
+                                aria-label="Quick CLI"
+                                disabled={
+                                  sessionExpired() || Boolean(activeTurnId())
+                                }
+                                value={snap().selected_provider || ""}
+                                onChange={(e) =>
+                                  void applySetting(
+                                    "cli",
+                                    e.currentTarget.value,
+                                    (s) =>
+                                      `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                                  )
+                                }
+                              >
+                                <For each={usable}>
+                                  {(p) => (
+                                    <option
+                                      value={p.name}
+                                      selected={
+                                        p.name === snap().selected_provider
+                                      }
+                                    >
+                                      {p.name}
+                                    </option>
+                                  )}
+                                </For>
+                              </select>
+                            </label>
+                          </Show>
+
+                          <Show
+                            when={prov && actions.has("model") && !prov.model_fixed}
+                          >
+                            <label class="ctrl-row">
+                              <span class="ctrl-label">Model</span>
+                              <select
+                                class="ctrl-select"
+                                aria-label="Quick model"
+                                disabled={
+                                  sessionExpired() || Boolean(activeTurnId())
+                                }
+                                value={snap().tuning?.model || ""}
+                                onChange={(e) =>
+                                  void applySetting(
+                                    "model",
+                                    e.currentTarget.value || null,
+                                  )
+                                }
+                              >
+                                <option
+                                  value=""
+                                  selected={!snap().tuning?.model}
+                                >
+                                  Service default
+                                </option>
+                                <For each={models}>
+                                  {(m) => (
+                                    <option
+                                      value={m}
+                                      selected={snap().tuning?.model === m}
+                                    >
+                                      {m}
+                                    </option>
+                                  )}
+                                </For>
+                              </select>
+                            </label>
+                          </Show>
+
+                          <Show when={efforts.length > 0 && actions.has("effort")}>
+                            <div class="ctrl-row">
+                              <span class="ctrl-label">Effort</span>
+                              <div class="seg-pills-3" role="group">
+                                <For each={efforts.slice(0, 3)}>
+                                  {(eff) => (
+                                    <button
+                                      type="button"
+                                      class={`seg-pill-btn ${snap().tuning?.effort === eff ? "is-active" : ""}`}
+                                      disabled={
+                                        sessionExpired() ||
+                                        Boolean(activeTurnId())
+                                      }
+                                      onClick={() =>
+                                        void applySetting("effort", eff)
+                                      }
+                                    >
+                                      {eff || "CLI"}
+                                    </button>
+                                  )}
+                                </For>
+                              </div>
+                            </div>
+                          </Show>
+
+                          <div class="toggle-grid">
+                            <Show
+                              when={
+                                (snap().history_limits?.turns_max || 0) > 0 &&
+                                actions.has("memory")
+                              }
+                            >
+                              <button
+                                type="button"
+                                class={`toggle-pill ${recallOn ? "is-on" : ""}`}
+                                disabled={
+                                  sessionExpired() || Boolean(activeTurnId())
+                                }
+                                onClick={() =>
+                                  void applySetting("memory", recallOn ? 0 : null)
+                                }
+                              >
+                                <span class="toggle-dot" aria-hidden="true" />
+                                <span>
+                                  {recallOn ? "Recall: On" : "Recall: Off"}
+                                </span>
+                              </button>
+                            </Show>
+                            <Show when={actions.has("activity")}>
+                              <button
+                                type="button"
+                                class={`toggle-pill ${snap().activity_enabled ? "is-on" : ""}`}
+                                disabled={sessionExpired()}
+                                onClick={() =>
+                                  void applySetting(
+                                    "activity",
+                                    !snap().activity_enabled,
+                                  )
+                                }
+                              >
+                                <Activity size={13} />
+                                <span>
+                                  {snap().activity_enabled
+                                    ? mascotStyle() === "pill"
+                                      ? "Bottle: On"
+                                      : "Activity: On"
+                                    : mascotStyle() === "pill"
+                                      ? "Bottle: Off"
+                                      : "Activity: Off"}
+                                </span>
+                              </button>
+                            </Show>
+                          </div>
+
+                          <div class="ctrl-row">
+                            <span class="ctrl-label">Mascot</span>
+                            <div class="seg-pills-2" role="group">
+                              <button
+                                type="button"
+                                class={`seg-pill-btn ${mascotStyle() === "pill" ? "is-active" : ""}`}
+                                onClick={() => setMascotStyle("pill")}
+                              >
+                                Pill
+                              </button>
+                              <button
+                                type="button"
+                                class={`seg-pill-btn ${mascotStyle() === "round" ? "is-active" : ""}`}
+                                onClick={() => setMascotStyle("round")}
+                              >
+                                Round
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </Show>
+
+                  <div class="pop-foot">
+                    <span>Applied on next prompt</span>
+                    <button
+                      type="button"
+                      class="pop-kbd-btn"
+                      onClick={() => {
+                        setPopoverOpen(false);
+                        setPaletteOpen(true);
+                      }}
+                    >
+                      ⌘K all actions
+                    </button>
+                  </div>
+                </section>
               </Show>
-              <ChevronDown size={13} class="pill-chev" />
-            </button>
+            </div>
 
             <button
               type="button"
@@ -2491,198 +2739,6 @@ export function App() {
           )
         }
       />
-
-      {/* Frosted Quick Controls Popover (anchored beneath top-right Model·Effort pill) */}
-      <Show when={popoverOpen()}>
-        <div
-          class="popover-scrim"
-          onClick={() => setPopoverOpen(false)}
-        />
-        <section
-          id="quick-popover"
-          class="frosted-popover"
-          role="dialog"
-          aria-label="Quick session controls"
-        >
-          <div class="pop-head">
-            <span class="pop-title">
-              Quick Controls · {snapshot()?.startup_session || "session"}
-            </span>
-            <span class={`chip-status chip-${statusTone()}`}>
-              <span class="chip-dot" aria-hidden="true" />
-              {statusLabel()}
-            </span>
-          </div>
-
-          <Show when={snapshot()}>
-            {(snap) => {
-              const actions = new Set(snap().effective_actions || []);
-              const usable = snap().providers.filter(
-                (p) => p.installed && p.available,
-              );
-              const prov = snap().providers.find(
-                (p) => p.name === snap().selected_provider,
-              );
-              const models = prov
-                ? Array.isArray(prov.model_allowed)
-                  ? prov.model_allowed
-                  : prov.model_preferences || []
-                : [];
-              const efforts = prov?.efforts || [];
-              const recallOn = snap().tuning?.history_turns !== 0;
-
-              return (
-                <div class="controls-stack">
-                  <Show when={usable.length > 0 && actions.has("cli")}>
-                    <label class="ctrl-row">
-                      <span class="ctrl-label">CLI</span>
-                      <select
-                        class="ctrl-select"
-                        aria-label="Quick CLI"
-                        disabled={sessionExpired() || Boolean(activeTurnId())}
-                        value={snap().selected_provider || ""}
-                        onChange={(e) =>
-                          void applySetting(
-                            "cli",
-                            e.currentTarget.value,
-                            (s) =>
-                              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
-                          )
-                        }
-                      >
-                        <For each={usable}>
-                          {(p) => <option value={p.name}>{p.name}</option>}
-                        </For>
-                      </select>
-                    </label>
-                  </Show>
-
-                  <Show when={prov && actions.has("model") && !prov.model_fixed}>
-                    <label class="ctrl-row">
-                      <span class="ctrl-label">Model</span>
-                      <select
-                        class="ctrl-select"
-                        aria-label="Quick model"
-                        disabled={sessionExpired() || Boolean(activeTurnId())}
-                        value={snap().tuning?.model || ""}
-                        onChange={(e) =>
-                          void applySetting("model", e.currentTarget.value || null)
-                        }
-                      >
-                        <option value="">Service default</option>
-                        <For each={models}>
-                          {(m) => <option value={m}>{m}</option>}
-                        </For>
-                      </select>
-                    </label>
-                  </Show>
-
-                  <Show when={efforts.length > 0 && actions.has("effort")}>
-                    <div class="ctrl-row">
-                      <span class="ctrl-label">Effort</span>
-                      <div class="seg-pills-3" role="group">
-                        <For each={efforts.slice(0, 3)}>
-                          {(eff) => (
-                            <button
-                              type="button"
-                              class={`seg-pill-btn ${snap().tuning?.effort === eff ? "is-active" : ""}`}
-                              disabled={
-                                sessionExpired() || Boolean(activeTurnId())
-                              }
-                              onClick={() => void applySetting("effort", eff)}
-                            >
-                              {eff || "CLI"}
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    </div>
-                  </Show>
-
-                  <div class="toggle-grid">
-                    <Show
-                      when={
-                        (snap().history_limits?.turns_max || 0) > 0 &&
-                        actions.has("memory")
-                      }
-                    >
-                      <button
-                        type="button"
-                        class={`toggle-pill ${recallOn ? "is-on" : ""}`}
-                        disabled={sessionExpired() || Boolean(activeTurnId())}
-                        onClick={() =>
-                          void applySetting("memory", recallOn ? 0 : null)
-                        }
-                      >
-                        <span class="toggle-dot" aria-hidden="true" />
-                        <span>{recallOn ? "Recall: On" : "Recall: Off"}</span>
-                      </button>
-                    </Show>
-                    <Show when={actions.has("activity")}>
-                      <button
-                        type="button"
-                        class={`toggle-pill ${snap().activity_enabled ? "is-on" : ""}`}
-                        disabled={sessionExpired()}
-                        onClick={() =>
-                          void applySetting(
-                            "activity",
-                            !snap().activity_enabled,
-                          )
-                        }
-                      >
-                        <Activity size={13} />
-                        <span>
-                          {snap().activity_enabled
-                            ? mascotStyle() === "pill"
-                              ? "Bottle: On"
-                              : "Activity: On"
-                            : mascotStyle() === "pill"
-                              ? "Bottle: Off"
-                              : "Activity: Off"}
-                        </span>
-                      </button>
-                    </Show>
-                  </div>
-
-                  <div class="ctrl-row">
-                    <span class="ctrl-label">Mascot</span>
-                    <div class="seg-pills-2" role="group">
-                      <button
-                        type="button"
-                        class={`seg-pill-btn ${mascotStyle() === "pill" ? "is-active" : ""}`}
-                        onClick={() => setMascotStyle("pill")}
-                      >
-                        Pill
-                      </button>
-                      <button
-                        type="button"
-                        class={`seg-pill-btn ${mascotStyle() === "round" ? "is-active" : ""}`}
-                        onClick={() => setMascotStyle("round")}
-                      >
-                        Round
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            }}
-          </Show>
-
-          <div class="pop-foot">
-            <span>Applied on next prompt</span>
-            <button
-              type="button"
-              class="pop-kbd-btn"
-              onClick={() => {
-                setPopoverOpen(false);
-                setPaletteOpen(true);
-              }}
-            >
-              ⌘K all actions
-            </button>
-          </div>
-        </section>
-      </Show>
 
       {/* Command Palette (Ctrl/Cmd-K) */}
       <CommandPalette
