@@ -772,15 +772,69 @@ textarea:focus-visible {
   align-items: center;
   gap: 7px;
   font-weight: 600;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.activity-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.activity-counts-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.act-count-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.act-count-chip.is-settled {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.act-count-chip.is-failed {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.act-count-chip.is-running {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.activity-collapse-hint {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .activity-chevron {
   transition: transform 160ms var(--ease-out);
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .activity-deck[data-open] .activity-chevron {
-  transform: rotate(90deg);
+  transform: rotate(-90deg);
 }
 
 .activity-dot-live {
@@ -823,38 +877,50 @@ textarea:focus-visible {
   overflow: hidden;
 }
 
+.activity-panel[hidden] {
+  display: none;
+}
+
 .activity-earlier-note {
-  padding: 0 12px 6px;
+  padding: 6px 12px;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
 }
 
-.activity-grid {
-  padding: 2px 10px 10px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 7px;
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
 }
 
-.activity-step-card {
+.activity-step-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 9px;
-  border-radius: 10px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-inset);
+  font-size: 12px;
+  min-width: 0;
 }
 
-.activity-step-card.is-running {
+.activity-step-row:last-child {
+  border-bottom: none;
+}
+
+.activity-step-row.is-running {
   background: var(--accent-soft);
-  border-color: var(--accent-border);
+}
+
+.activity-step-row.is-failed {
+  background: var(--danger-soft);
 }
 
 .step-glyph {
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -863,9 +929,71 @@ textarea:focus-visible {
   color: var(--ok-text);
 }
 
-.activity-step-card.is-running .step-glyph {
+.activity-step-row.is-running .step-glyph {
   background: transparent;
   color: var(--accent-text);
+}
+
+.activity-step-row.is-failed .step-glyph {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.step-row-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.step-row-ico {
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.step-row-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.step-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.step-row-state {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.activity-step-row.is-running .step-row-state {
+  color: var(--accent-text);
+}
+
+.activity-step-row.is-done .step-row-state {
+  color: var(--ok-text);
+}
+
+.activity-step-row.is-failed .step-row-state {
+  color: var(--danger-text);
+}
+
+.step-row-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-dim);
 }
 
 .step-icon-spin {
@@ -1207,26 +1335,79 @@ textarea:focus-visible {
   color: var(--danger-text);
 }
 
-/* ---- Jump to Latest ---- */
+/* ---- Chat Stage Wrapper & Floating Jump-to-Bottom Pill ---- */
 
-.jump-latest-btn {
+.chat-stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.jump-latest-anchor {
   position: absolute;
   left: 50%;
-  bottom: 94px;
+  bottom: 14px;
   transform: translateX(-50%);
+  z-index: 9;
+  pointer-events: none;
+}
+
+.jump-latest-btn {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px 0 10px;
   border-radius: var(--r-pill);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--accent-border);
   background: var(--bg-surface);
   color: var(--text-primary);
   box-shadow: var(--shadow-float);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  z-index: 8;
+  transition: transform 140ms var(--ease-out), background 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.jump-latest-btn:hover {
+  background: var(--bg-control-hover);
+  border-color: var(--accent);
+}
+
+.jump-latest-btn:active {
+  transform: translateY(1px);
+}
+
+.jump-latest-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.jump-unread-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jump-latest-btn,
+  .activity-panel,
+  .activity-chevron {
+    transition: none !important;
+  }
 }
 
 /* ---- Floating Capsule Composer ---- */
@@ -4022,6 +4203,7 @@ kbd, .kbd-chip {
 .native-mac-shell .activity-deck {
   width: fit-content;
   max-width: 100%;
+  margin-bottom: 10px;
   border-radius: 999px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -4031,11 +4213,17 @@ kbd, .kbd-chip {
 .native-mac-shell .activity-deck[data-open="true"] {
   width: 100%;
   border-radius: 10px;
+  border-color: var(--border-strong);
 }
 
 .native-mac-shell .activity-header {
   padding: 4px 11px;
   font-size: 12px;
+}
+
+.native-mac-shell .activity-deck[data-open="true"] .activity-header {
+  padding: 8px 12px;
+  background: var(--bg-surface);
 }
 
 .history-inspector .session-pill {

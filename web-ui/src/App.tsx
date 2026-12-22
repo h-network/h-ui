@@ -128,6 +128,16 @@ function nowClock(): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function nowStepClock(): string {
+  const d = new Date();
+  return d.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
 export function App() {
   const [connections, setConnections] = createSignal<ConnectionItem[]>([]);
   const [activeConnId, setActiveConnId] = createSignal<string | null>(null);
@@ -146,6 +156,7 @@ export function App() {
 
   const [draft, setDraft] = createSignal("");
   const [pinnedToBottom, setPinnedToBottom] = createSignal(true);
+  const [unreadStreamCount, setUnreadStreamCount] = createSignal(0);
   const [themeMode, setThemeMode] = createSignal<ThemeMode>("system");
   const [mascotStyle, setMascotStyle] = createSignal<MascotStyle>("pill");
   const [recentSuccess, setRecentSuccess] = createSignal(false);
@@ -249,7 +260,38 @@ export function App() {
         });
       }),
     );
+    noteStreamedItem();
     maybeAutoScroll();
+  }
+
+  function noteStreamedItem(): void {
+    if (!pinnedToBottom() && activeStageTabId() === "chat") {
+      setUnreadStreamCount((n) => n + 1);
+    }
+  }
+
+  function scrollToBottom(instant = false): void {
+    if (!scrollEl) return;
+    const reduced =
+      instant ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (typeof scrollEl.scrollTo === "function") {
+      scrollEl.scrollTo({
+        top: scrollEl.scrollHeight,
+        behavior: reduced ? "auto" : "smooth",
+      });
+    } else {
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+    }
+  }
+
+  function jumpToBottomAndFollow(): void {
+    setPinnedToBottom(true);
+    setUnreadStreamCount(0);
+    queueMicrotask(() => {
+      scrollToBottom(false);
+    });
   }
 
   function maybeAutoScroll(): void {
@@ -423,7 +465,7 @@ export function App() {
       segmentId: null,
       bodyText: "",
       steps: [],
-      activityOpen: true,
+      activityOpen: false,
       warningText: null,
       errorText: null,
       canCheckStatus: false,
@@ -435,7 +477,11 @@ export function App() {
     return entries.length - 1;
   }
 
-  function addActivityStep(turnId: string, step: ActivityStep): void {
+  function addActivityStep(
+    turnId: string,
+    step: ActivityStep,
+    fromLiveEvent = false,
+  ): void {
     const idx = findAssistantIndex(turnId);
     if (idx < 0) return;
     let map = stepIndexByTurn.get(turnId);
@@ -444,6 +490,7 @@ export function App() {
       stepIndexByTurn.set(turnId, map);
     }
     const callId = step.call_id || null;
+    const ts = fromLiveEvent ? nowStepClock() : step.updatedAt || null;
     setEntries(
       idx,
       produce((entry) => {
@@ -457,6 +504,7 @@ export function App() {
               kind: step.kind || prev.kind,
               name: step.name || prev.name,
               state: step.state || "completed",
+              updatedAt: ts || prev.updatedAt || null,
             };
             return;
           }
@@ -467,10 +515,12 @@ export function App() {
           kind: step.kind || "tool",
           name: step.name || null,
           state: step.state || "started",
+          updatedAt: ts,
         });
         if (callId) map!.set(callId, newIdx);
       }),
     );
+    if (fromLiveEvent) noteStreamedItem();
     maybeAutoScroll();
   }
 
@@ -493,9 +543,19 @@ export function App() {
     rafScheduled = true;
     window.requestAnimationFrame(() => {
       rafScheduled = false;
+      let changed = false;
       pendingDraftBuffers.forEach((buf, tid) => {
         const idx = findAssistantIndex(tid);
         if (idx >= 0) {
+          const prevEntry = entries[idx];
+          if (
+            prevEntry &&
+            prevEntry.kind === "assistant" &&
+            !prevEntry.settled &&
+            prevEntry.bodyText !== buf.text
+          ) {
+            changed = true;
+          }
           setEntries(
             idx,
             produce((e) => {
@@ -507,11 +567,16 @@ export function App() {
           );
         }
       });
+      if (changed) noteStreamedItem();
       maybeAutoScroll();
     });
   }
 
-  function settleTurn(turnId: string, terminal: TurnTerminalPayload): void {
+  function settleTurn(
+    turnId: string,
+    terminal: TurnTerminalPayload,
+    fromLiveEvent = false,
+  ): void {
     const idx = ensureAssistantTurn(turnId, snapshot()?.selected_provider);
     pendingDraftBuffers.delete(turnId);
     if (activeTurnId() === turnId) {
@@ -525,7 +590,6 @@ export function App() {
         if (e.kind !== "assistant") return;
         e.settled = true;
         e.stopping = false;
-        e.activityOpen = false;
         e.warningText = null;
         e.errorText = null;
         e.canCheckStatus = false;
@@ -585,6 +649,7 @@ export function App() {
         }
       }),
     );
+    if (fromLiveEvent) noteStreamedItem();
     maybeAutoScroll();
     if (snapshot()?.effective_actions.includes("usage")) {
       void loadUsage();
@@ -963,6 +1028,7 @@ export function App() {
             }
           }),
         );
+        noteStreamedItem();
       },
     );
 
@@ -1040,7 +1106,7 @@ export function App() {
     });
 
     bind<ActivityStep & { turn_id: string }>("TurnProgress", (ev) => {
-      addActivityStep(ev.turn_id, ev);
+      addActivityStep(ev.turn_id, ev, true);
     });
 
     bind<{ turn_id: string; segment_id?: string; delta?: string }>(
@@ -1081,7 +1147,7 @@ export function App() {
     );
 
     bind<TurnTerminalPayload & { turn_id: string }>("TurnTerminal", (ev) => {
-      settleTurn(ev.turn_id, ev);
+      settleTurn(ev.turn_id, ev, true);
     });
 
     bind("reset", async () => {
@@ -1476,6 +1542,7 @@ export function App() {
     pendingUserEntryId = userId;
     setDraft("");
     setPinnedToBottom(true);
+    setUnreadStreamCount(0);
     maybeAutoScroll();
 
     const removePendingUser = () => {
@@ -2498,7 +2565,8 @@ export function App() {
             </Show>
           }
         >
-        {/* Conversation Timeline */}
+        {/* Conversation Timeline + Floating Jump-to-Bottom Pill */}
+        <div class="chat-stage-wrap">
         <main
           id="chat"
           class="chat-stage"
@@ -2512,6 +2580,9 @@ export function App() {
                 scrollEl.clientHeight <
               52;
             setPinnedToBottom(near);
+            if (near && unreadStreamCount() > 0) {
+              setUnreadStreamCount(0);
+            }
             // Infinite scroll at top of chat: load older exchanges above while keeping stable scroll position
             if (
               scrollEl.scrollTop <= 18 &&
@@ -2861,6 +2932,7 @@ export function App() {
                           }
                         >
                           <ActivityTimeline
+                            turnId={entry.turnId}
                             provider={entry.provider}
                             mascotStyle={mascotStyle()}
                             steps={entry.steps}
@@ -2969,22 +3041,31 @@ export function App() {
           </div>
         </main>
 
-        {/* Floating Jump-to-Latest Button */}
-        <Show when={!pinnedToBottom() && entries.length > 0}>
-          <button
-            id="jump-latest"
-            type="button"
-            class="jump-latest-btn"
-            aria-label="Jump to latest message"
-            onClick={() => {
-              setPinnedToBottom(true);
-              maybeAutoScroll();
-            }}
+        {/* Floating Jump-to-Bottom Pill (only when scrolled up while new content streams) */}
+        <div class="jump-latest-anchor" role="status" aria-live="polite">
+          <Show
+            when={
+              !pinnedToBottom() &&
+              unreadStreamCount() > 0 &&
+              entries.length > 0
+            }
           >
-            <ArrowDown size={15} />
-            <span>Latest</span>
-          </button>
-        </Show>
+            <button
+              id="jump-latest"
+              type="button"
+              class="jump-latest-btn"
+              aria-label={`${unreadStreamCount()} new streamed ${unreadStreamCount() === 1 ? "item" : "items"}. Jump to bottom and resume following`}
+              onClick={() => jumpToBottomAndFollow()}
+            >
+              <ArrowDown size={14} aria-hidden="true" />
+              <span class="jump-unread-badge" aria-hidden="true">
+                {unreadStreamCount()}
+              </span>
+              <span>new · Jump to bottom</span>
+            </button>
+          </Show>
+        </div>
+        </div>
         </Show>
 
         {/* Tactile Floating Capsule Composer + Live Pill-Progress Strip */}
