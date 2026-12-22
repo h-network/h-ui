@@ -3,7 +3,6 @@ import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import {
   Activity,
   BarChart3,
-  Clock,
   HelpCircle,
   LogOut,
   RefreshCw,
@@ -11,14 +10,11 @@ import {
   X,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "./AgentAvatar";
-import { RichContent } from "./RichContent";
 import { classifyStep, stepDisplayName, summarizeSteps } from "../lib/activity";
 import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
 import type {
   ActivityStep,
   ChatSnapshot,
-  ExpandedBlockState,
-  HistoryExchange,
   MascotStyle,
   ProviderInfo,
   ThemeMode,
@@ -26,7 +22,7 @@ import type {
   UsagePayload,
 } from "../lib/types";
 
-export type InspectorTab = "settings" | "history" | "help";
+export type InspectorTab = "settings" | "help";
 
 interface ContextPanelProps {
   snapshot: ChatSnapshot | null;
@@ -53,12 +49,6 @@ interface ContextPanelProps {
   usageLoading: boolean;
   usageError: string | null;
   onRefreshUsage: () => void;
-  historyRows: HistoryExchange[];
-  historyHasMore: boolean;
-  historyLoading: boolean;
-  historyError: string | null;
-  historyCanReset: boolean;
-  onLoadHistory: (append: boolean) => void;
   onApplyCli: (value: string) => void;
   onApplyModel: (value: string | null) => void;
   onApplyEffort: (value: string | null) => void;
@@ -66,8 +56,6 @@ interface ContextPanelProps {
   onToggleRecall: () => void;
   onToggleActivity: () => void;
   onSignOut: () => void;
-  onExpandBlock: (b: ExpandedBlockState) => void;
-  onCopied: (ok: boolean) => void;
 }
 
 const TEN_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -1006,9 +994,9 @@ export function ContextPanel(props: ContextPanelProps) {
           </section>
         </Show>
 
-        {/* Tabbed Read-Only Settings / History / Help */}
+        {/* Tabbed Read-Only Settings / Help (History moved to left dock slide-over) */}
         <section class="panel-card">
-          <div class="inspector-tabs" role="tablist">
+          <div class="inspector-tabs inspector-tabs-2" role="tablist">
             <button
               id="settings-btn"
               type="button"
@@ -1020,19 +1008,6 @@ export function ContextPanel(props: ContextPanelProps) {
               <Settings size={13} />
               <span>Settings</span>
             </button>
-            <Show when={actions().has("history")}>
-              <button
-                id="history-btn"
-                type="button"
-                role="tab"
-                class={`ins-tab ${props.activeTab === "history" ? "is-active" : ""}`}
-                aria-selected={props.activeTab === "history"}
-                onClick={() => props.onTabChange("history")}
-              >
-                <Clock size={13} />
-                <span>History</span>
-              </button>
-            </Show>
             <button
               id="help-btn"
               type="button"
@@ -1152,73 +1127,6 @@ export function ContextPanel(props: ContextPanelProps) {
                   );
                 }}
               </Show>
-            </Match>
-
-            <Match when={props.activeTab === "history"}>
-              <div class="tab-body">
-                <Show
-                  when={props.historyLoading && props.historyRows.length === 0}
-                >
-                  <div class="skeleton-stack" aria-hidden="true">
-                    <div class="skeleton-line" />
-                    <div class="skeleton-line" />
-                    <div class="skeleton-line short" />
-                  </div>
-                </Show>
-                <Show when={props.historyError}>
-                  <p class="muted-note">{props.historyError}</p>
-                  <Show when={props.historyCanReset}>
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      onClick={() => props.onLoadHistory(false)}
-                    >
-                      Reload from page 1
-                    </button>
-                  </Show>
-                </Show>
-                <Show
-                  when={
-                    !props.historyLoading &&
-                    !props.historyError &&
-                    props.historyRows.length === 0
-                  }
-                >
-                  <p class="muted-note">
-                    No saved exchanges yet in{" "}
-                    {props.snapshot?.startup_session || "session"}.
-                  </p>
-                </Show>
-                <div class="history-list">
-                  <For each={props.historyRows}>
-                    {(row) => (
-                      <div class="history-card">
-                        <div class="history-ts">{row.completed_at || ""}</div>
-                        <div class="history-prompt">
-                          You: {row.prompt || ""}
-                        </div>
-                        <div class="history-reply">
-                          <RichContent
-                            text={row.response || ""}
-                            onExpand={props.onExpandBlock}
-                            onCopied={props.onCopied}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </For>
-                </div>
-                <Show when={props.historyHasMore}>
-                  <button
-                    type="button"
-                    class="btn btn-sm full-btn"
-                    disabled={props.historyLoading}
-                    onClick={() => props.onLoadHistory(true)}
-                  >
-                    {props.historyLoading ? "Loading…" : "Load older"}
-                  </button>
-                </Show>
-              </div>
             </Match>
 
             <Match when={props.activeTab === "help"}>

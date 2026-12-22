@@ -44,6 +44,11 @@ import {
   type PaletteCommand,
 } from "./components/CommandPalette";
 import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
+import { HistoryDrawer, PillLoader } from "./components/HistoryDrawer";
+import {
+  ExchangeStageTab,
+  HistoryTimelineTab,
+} from "./components/HistoryStageView";
 import {
   HighlightedCode,
   MermaidSvgView,
@@ -66,23 +71,27 @@ import {
   randomHex32,
 } from "./lib/gateway";
 import { parseMermaidFlowchart } from "./lib/markdown";
-import type {
-  ActivityStep,
-  AssistantTurnEntry,
-  BannerItem,
-  ChatSnapshot,
-  ConnectionItem,
-  ExpandedBlockState,
-  HistoryExchange,
-  MascotStyle,
-  SnapshotResponse,
-  StatusCheckResult,
-  ThemeMode,
-  TimelineEntry,
-  ToastItem,
-  TurnTerminalPayload,
-  UsagePayload,
+import {
+  historyExchangeKey,
+  type ActivityStep,
+  type AssistantTurnEntry,
+  type BannerItem,
+  type ChatSnapshot,
+  type ConnectionItem,
+  type ExpandedBlockState,
+  type HistoryExchange,
+  type MascotStyle,
+  type SnapshotResponse,
+  type StageTab,
+  type StatusCheckResult,
+  type ThemeMode,
+  type TimelineEntry,
+  type ToastItem,
+  type TurnTerminalPayload,
+  type UsagePayload,
 } from "./lib/types";
+
+const MAX_EXTRA_STAGE_TABS = 6;
 
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
@@ -171,6 +180,15 @@ export function App() {
   const [historyLoading, setHistoryLoading] = createSignal(false);
   const [historyError, setHistoryError] = createSignal<string | null>(null);
   const [historyCanReset, setHistoryCanReset] = createSignal(false);
+  const [historyLoadedOnce, setHistoryLoadedOnce] = createSignal(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = createSignal(false);
+  const [loadingOlderInChat, setLoadingOlderInChat] = createSignal(false);
+
+  const [stageTabs, setStageTabs] = createSignal<StageTab[]>([
+    { id: "chat", kind: "chat", title: "Chat" },
+  ]);
+  const [activeStageTabId, setActiveStageTabId] = createSignal<string>("chat");
+  const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
 
   const [copiedTurnId, setCopiedTurnId] = createSignal<string | null>(null);
 
@@ -1107,9 +1125,10 @@ export function App() {
     }
   }
 
-  async function loadHistory(append: boolean): Promise<void> {
+  async function loadHistory(append: boolean): Promise<HistoryExchange[]> {
     const connId = activeConnId();
-    if (!connId || sessionExpired()) return;
+    if (!connId || sessionExpired()) return [];
+    if (historyLoading()) return [];
     const cursor = append ? historyNextCursor() : null;
     setHistoryLoading(true);
     setHistoryError(null);
@@ -1121,16 +1140,256 @@ export function App() {
           res.data?.error?.message || "History unavailable.",
         );
         setHistoryCanReset(Boolean(cursor));
-        return;
+        return [];
       }
-      const rows = Array.isArray(res.data.exchanges) ? res.data.exchanges : [];
-      setHistoryRows(append ? [...historyRows(), ...rows] : rows);
+      const incoming = Array.isArray(res.data.exchanges)
+        ? res.data.exchanges
+        : [];
+      setHistoryLoadedOnce(true);
+      if (append) {
+        const seen = new Set(historyRows().map((r) => historyExchangeKey(r)));
+        const fresh = incoming.filter((r) => {
+          const k = historyExchangeKey(r);
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+        setHistoryRows([...historyRows(), ...fresh]);
+        setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
+        setHistoryNextCursor(res.data.next_cursor || null);
+        return fresh;
+      }
+      const seen = new Set<string>();
+      const deduped = incoming.filter((r) => {
+        const k = historyExchangeKey(r);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      setHistoryRows(deduped);
       setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
       setHistoryNextCursor(res.data.next_cursor || null);
+      return deduped;
     } catch {
       setHistoryError("Could not load history.");
+      return [];
     } finally {
       setHistoryLoading(false);
+    }
+  }
+
+  // Track which history exchanges are already rendered in the live Chat timeline
+  const loadedChatKeys = createMemo(() => {
+    const set = new Set<string>();
+    const livePairs = new Set<string>();
+    let lastUserPrompt = "";
+    for (const e of entries) {
+      if (e.kind === "user") {
+        if (e.historyKey) set.add(e.historyKey);
+        lastUserPrompt = (e.text || "").trim().slice(0, 160);
+      } else if (e.kind === "assistant") {
+        if (e.historyKey) set.add(e.historyKey);
+        if (e.settled && e.bodyText.trim()) {
+          const resp = e.bodyText.trim().slice(0, 160);
+          livePairs.add(`${lastUserPrompt}::${resp}`);
+        }
+      }
+    }
+    for (const row of historyRows()) {
+      const k = historyExchangeKey(row);
+      const pairKey = `${(row.prompt || "").trim().slice(0, 160)}::${(row.response || "").trim().slice(0, 160)}`;
+      if (set.has(k) || livePairs.has(pairKey)) {
+        set.add(k);
+      }
+    }
+    return set;
+  });
+
+  async function prependOlderIntoChat(): Promise<void> {
+    const snap = snapshot();
+    if (
+      !snap?.effective_actions.includes("history") ||
+      sessionExpired() ||
+      loadingOlderInChat() ||
+      historyLoading()
+    ) {
+      return;
+    }
+    if (historyLoadedOnce() && !historyHasMore()) return;
+
+    setLoadingOlderInChat(true);
+    const prevHeight = scrollEl ? scrollEl.scrollHeight : 0;
+    const prevTop = scrollEl ? scrollEl.scrollTop : 0;
+    try {
+      const batch = await loadHistory(historyLoadedOnce());
+      if (batch.length === 0) return;
+
+      const existingKeys = new Set(loadedChatKeys());
+      // Reverse newest-first page into chronological oldest-first order for chat prepend
+      const toPrepend: TimelineEntry[] = [];
+      for (const ex of [...batch].reverse()) {
+        const key = historyExchangeKey(ex);
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        const ts = ex.completed_at || "";
+        toPrepend.push(
+          {
+            id: nextId("huser"),
+            kind: "user",
+            turnId: null,
+            historyKey: key,
+            text: ex.prompt || "",
+            timestamp: ts,
+            accepted: true,
+          },
+          {
+            id: nextId("hasst"),
+            kind: "assistant",
+            turnId: nextId("hturn"),
+            historyKey: key,
+            provider: snap.selected_provider || "history",
+            phase: "completed",
+            cancellable: false,
+            stopping: false,
+            settled: true,
+            timestamp: ts,
+            segmentId: null,
+            bodyText: ex.response || "",
+            steps: [],
+            activityOpen: false,
+            warningText: null,
+            errorText: null,
+            canCheckStatus: false,
+            checkInFlight: false,
+            recoveredNote: null,
+          },
+        );
+      }
+      if (toPrepend.length > 0) {
+        setEntries(
+          produce((list) => {
+            list.unshift(...toPrepend);
+          }),
+        );
+        // Preserve stable viewport position after prepending older exchanges
+        window.requestAnimationFrame(() => {
+          if (!scrollEl) return;
+          const delta = scrollEl.scrollHeight - prevHeight;
+          if (delta > 0) {
+            scrollEl.scrollTop = prevTop + delta;
+          }
+        });
+      }
+    } finally {
+      setLoadingOlderInChat(false);
+    }
+  }
+
+  function openHistoryDrawer(): void {
+    setPopoverOpen(false);
+    setHistoryDrawerOpen(true);
+    if (!historyLoadedOnce() && !historyLoading()) {
+      void loadHistory(false);
+    }
+  }
+
+  function addOrFocusStageTab(newTab: StageTab): void {
+    const existing = stageTabs().find((t) => {
+      if (t.id === newTab.id) return true;
+      if (
+        t.kind === "exchange" &&
+        newTab.kind === "exchange" &&
+        t.exchangeKey === newTab.exchangeKey
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (existing) {
+      setActiveStageTabId(existing.id);
+      return;
+    }
+    const current = stageTabs();
+    const chatTab = current[0];
+    const extras = current.slice(1);
+    if (extras.length >= MAX_EXTRA_STAGE_TABS) {
+      extras.shift();
+      pushToast(`Tab limit (${MAX_EXTRA_STAGE_TABS}) reached; replaced oldest tab.`, "info", 2000);
+    }
+    setStageTabs([chatTab, ...extras, newTab]);
+    setActiveStageTabId(newTab.id);
+  }
+
+  function closeStageTab(tabId: string): void {
+    if (tabId === "chat") return;
+    const current = stageTabs();
+    const idx = current.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    const next = current.filter((t) => t.id !== tabId);
+    setStageTabs(next);
+    if (activeStageTabId() === tabId) {
+      const fallback = next[Math.max(0, idx - 1)] || next[0];
+      setActiveStageTabId(fallback.id);
+    }
+  }
+
+  function openHistoryTimelineTab(): void {
+    setHistoryDrawerOpen(false);
+    if (!historyLoadedOnce() && !historyLoading()) {
+      void loadHistory(false);
+    }
+    addOrFocusStageTab({
+      id: "history-all",
+      kind: "history-all",
+      title: "History",
+    });
+  }
+
+  function openExchangeAsTab(ex: HistoryExchange): void {
+    setHistoryDrawerOpen(false);
+    const key = historyExchangeKey(ex);
+    const rawTitle = (ex.prompt || "Saved exchange").replace(/\s+/g, " ").trim();
+    const title =
+      rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle || "Saved exchange";
+    addOrFocusStageTab({
+      id: nextId("extab"),
+      kind: "exchange",
+      title,
+      exchangeKey: key,
+      exchange: ex,
+    });
+  }
+
+  function jumpToExchangeInChat(ex: HistoryExchange): void {
+    const key = historyExchangeKey(ex);
+    setActiveStageTabId("chat");
+    setHistoryDrawerOpen(false);
+    setHighlightedKey(key);
+    queueMicrotask(() => {
+      const target = scrollEl?.querySelector(`[data-history-key="${CSS.escape(key)}"]`);
+      if (target && "scrollIntoView" in target) {
+        (target as HTMLElement).scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+    window.setTimeout(() => {
+      if (highlightedKey() === key) setHighlightedKey(null);
+    }, 2200);
+  }
+
+  function onStageTabKeyDown(ev: KeyboardEvent, idx: number): void {
+    const tabs = stageTabs();
+    if (ev.key === "ArrowRight") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[(idx + 1) % tabs.length].id);
+    } else if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[(idx - 1 + tabs.length) % tabs.length].id);
+    } else if (ev.key === "Home") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[0].id);
+    } else if (ev.key === "End") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[tabs.length - 1].id);
     }
   }
 
@@ -1326,9 +1585,6 @@ export function App() {
 
   function handleTabChange(tab: InspectorTab): void {
     setInspectorTab(tab);
-    if (tab === "history" && historyRows().length === 0 && !historyLoading()) {
-      void loadHistory(false);
-    }
   }
 
   function openPanelTo(tab?: InspectorTab): void {
@@ -1524,10 +1780,19 @@ export function App() {
       },
       {
         id: "open-history",
-        group: "Inspect",
-        label: "Open Saved History",
+        group: "History",
+        label: "Open History (left panel)",
+        hint: "Slide-over",
         disabled: !actions.has("history"),
-        run: () => openPanelTo("history"),
+        run: () => openHistoryDrawer(),
+      },
+      {
+        id: "open-history-tab",
+        group: "History",
+        label: "Open History as tab (with search)",
+        hint: "Stage tab",
+        disabled: !actions.has("history"),
+        run: () => openHistoryTimelineTab(),
       },
       {
         id: "sign-out",
@@ -1560,6 +1825,9 @@ export function App() {
         } else if (popoverOpen()) {
           ev.preventDefault();
           setPopoverOpen(false);
+        } else if (historyDrawerOpen()) {
+          ev.preventDefault();
+          setHistoryDrawerOpen(false);
         } else if (mobilePanelOpen()) {
           ev.preventDefault();
           setMobilePanelOpen(false);
@@ -1636,10 +1904,14 @@ export function App() {
 
           <button
             type="button"
-            class="dock-btn is-active"
+            class={`dock-btn ${activeStageTabId() === "chat" && !historyDrawerOpen() ? "is-active" : ""}`}
             aria-label="Conversation"
             title="Conversation"
-            onClick={() => promptEl?.focus()}
+            onClick={() => {
+              setActiveStageTabId("chat");
+              setHistoryDrawerOpen(false);
+              promptEl?.focus();
+            }}
           >
             <MessageSquare size={18} />
           </button>
@@ -1683,11 +1955,20 @@ export function App() {
 
           <Show when={snapshot()?.effective_actions.includes("history")}>
             <button
+              id="history-btn"
               type="button"
-              class={`dock-btn ${inspectorTab() === "history" && !panelCollapsed() ? "is-accent" : ""}`}
+              class={`dock-btn ${historyDrawerOpen() || activeStageTabId() === "history-all" ? "is-active" : ""}`}
+              aria-expanded={historyDrawerOpen()}
+              aria-controls="history-drawer"
               aria-label="History"
-              title="History (read-only)"
-              onClick={() => openPanelTo("history")}
+              title="History (slide-over panel)"
+              onClick={() => {
+                if (historyDrawerOpen()) {
+                  setHistoryDrawerOpen(false);
+                } else {
+                  openHistoryDrawer();
+                }
+              }}
             >
               <Clock size={18} />
             </button>
@@ -2096,6 +2377,27 @@ export function App() {
               </Show>
             </div>
 
+            <Show when={snapshot()?.effective_actions.includes("history")}>
+              <button
+                id="mobile-history-btn"
+                type="button"
+                class={`icon-btn mobile-history-btn ${historyDrawerOpen() ? "is-active" : ""}`}
+                aria-expanded={historyDrawerOpen()}
+                aria-controls="history-drawer"
+                aria-label="Open history panel"
+                title="History"
+                onClick={() => {
+                  if (historyDrawerOpen()) {
+                    setHistoryDrawerOpen(false);
+                  } else {
+                    openHistoryDrawer();
+                  }
+                }}
+              >
+                <Clock size={16} />
+              </button>
+            </Show>
+
             <button
               type="button"
               class="icon-btn theme-header-btn"
@@ -2136,6 +2438,53 @@ export function App() {
           </div>
         </header>
 
+        {/* Main-Stage Tabs (Chat | History / saved exchange tabs, up to 6 closable) */}
+        <Show when={stageTabs().length > 1}>
+          <div
+            id="stage-tab-bar"
+            class="stage-tab-bar"
+            role="tablist"
+            aria-label="Workspace stage tabs"
+          >
+            <For each={stageTabs()}>
+              {(tab, idx) => {
+                const isActive = () => activeStageTabId() === tab.id;
+                return (
+                  <div class={`stage-tab-wrap ${isActive() ? "is-active" : ""}`}>
+                    <button
+                      type="button"
+                      role="tab"
+                      class="stage-tab-btn"
+                      aria-selected={isActive()}
+                      tabIndex={isActive() ? 0 : -1}
+                      onKeyDown={(ev) => onStageTabKeyDown(ev, idx())}
+                      onClick={() => setActiveStageTabId(tab.id)}
+                    >
+                      <Show when={tab.kind === "chat" && activeTurnId()}>
+                        <span class="st-live-dot" aria-hidden="true" />
+                      </Show>
+                      <Show when={tab.kind === "history-all"}>
+                        <Clock size={12} />
+                      </Show>
+                      <span class="st-label">{tab.title}</span>
+                    </button>
+                    <Show when={tab.kind !== "chat"}>
+                      <button
+                        type="button"
+                        class="stage-tab-close"
+                        aria-label={`Close ${tab.title} tab`}
+                        onClick={() => closeStageTab(tab.id)}
+                      >
+                        <X size={11} />
+                      </button>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+
         {/* Top Banner Region */}
         <div id="banner-region" class="banner-region" aria-live="polite">
           <For each={banners}>
@@ -2159,6 +2508,63 @@ export function App() {
           </For>
         </div>
 
+        {/* Main Stage Body: Chat OR Open History Timeline Tab OR Saved Exchange Tab */}
+        <Show
+          when={activeStageTabId() === "chat"}
+          fallback={
+            <Show
+              when={stageTabs().find((t) => t.id === activeStageTabId())}
+              keyed
+            >
+              {(current) =>
+                current.kind === "history-all" ? (
+                  <HistoryTimelineTab
+                    sessionName={snapshot()?.startup_session || "session"}
+                    rows={historyRows()}
+                    hasMore={historyHasMore()}
+                    loading={historyLoading()}
+                    error={historyError()}
+                    canReset={historyCanReset()}
+                    onLoadOlder={() => void loadHistory(true)}
+                    onReloadPage1={() => void loadHistory(false)}
+                    onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+                    onBackToChat={() => setActiveStageTabId("chat")}
+                    onExpandBlock={(b) => {
+                      setExpandedMode(b.kind === "code" ? "code" : "preview");
+                      setExpandedBlock(b);
+                    }}
+                    onCopied={(ok) =>
+                      pushToast(
+                        ok ? "Copied to clipboard" : "Copy failed",
+                        ok ? "ok" : "error",
+                        1600,
+                      )
+                    }
+                  />
+                ) : current.kind === "exchange" ? (
+                  <ExchangeStageTab
+                    sessionName={snapshot()?.startup_session || "session"}
+                    exchange={current.exchange}
+                    inChat={loadedChatKeys().has(current.exchangeKey)}
+                    onJumpToChat={() => jumpToExchangeInChat(current.exchange)}
+                    onBackToChat={() => setActiveStageTabId("chat")}
+                    onExpandBlock={(b) => {
+                      setExpandedMode(b.kind === "code" ? "code" : "preview");
+                      setExpandedBlock(b);
+                    }}
+                    onCopied={(ok) =>
+                      pushToast(
+                        ok ? "Copied to clipboard" : "Copy failed",
+                        ok ? "ok" : "error",
+                        1600,
+                      )
+                    }
+                  />
+                ) : null
+              }
+            </Show>
+          }
+        >
         {/* Conversation Timeline */}
         <main
           id="chat"
@@ -2173,9 +2579,44 @@ export function App() {
                 scrollEl.clientHeight <
               52;
             setPinnedToBottom(near);
+            // Infinite scroll at top of chat: load older exchanges above while keeping stable scroll position
+            if (
+              scrollEl.scrollTop <= 18 &&
+              scrollEl.scrollHeight > scrollEl.clientHeight + 24 &&
+              snapshot()?.effective_actions.includes("history") &&
+              !loadingOlderInChat() &&
+              !historyLoading() &&
+              (!historyLoadedOnce() || historyHasMore())
+            ) {
+              void prependOlderIntoChat();
+            }
           }}
         >
           <div class="chat-measure">
+            <Show
+              when={
+                entries.length > 0 &&
+                snapshot()?.effective_actions.includes("history") &&
+                (loadingOlderInChat() || historyHasMore() || !historyLoadedOnce())
+              }
+            >
+              <div id="chat-top-history" class="chat-top-history">
+                <Show
+                  when={!loadingOlderInChat()}
+                  fallback={<PillLoader label="Loading older exchanges…" />}
+                >
+                  <button
+                    id="chat-load-older-btn"
+                    type="button"
+                    class="chat-older-pill-btn"
+                    onClick={() => void prependOlderIntoChat()}
+                  >
+                    <Clock size={12} />
+                    <span>Load older exchanges above</span>
+                  </button>
+                </Show>
+              </div>
+            </Show>
             <Show
               when={entries.length > 0}
               fallback={
@@ -2281,9 +2722,15 @@ export function App() {
                     }
 
                     if (entry.kind === "user") {
+                      const isHl = () =>
+                        Boolean(
+                          entry.historyKey &&
+                            highlightedKey() === entry.historyKey,
+                        );
                       return (
                         <article
-                          class={`turn-user-wrap ${entry.accepted ? "has-receipt" : ""}`}
+                          data-history-key={entry.historyKey}
+                          class={`turn-user-wrap ${entry.accepted ? "has-receipt" : ""} ${isHl() ? "is-jump-highlight" : ""}`}
                         >
                           <div class="turn-user-bubble-box">
                             <div class="turn-user-pill">
@@ -2398,7 +2845,8 @@ export function App() {
 
                     return (
                       <article
-                        class={`turn-assistant-card ${entry.phase === "failed" && !entry.bodyText.trim() ? "is-error-card" : ""}`}
+                        data-history-key={entry.historyKey}
+                        class={`turn-assistant-card ${entry.phase === "failed" && !entry.bodyText.trim() ? "is-error-card" : ""} ${entry.historyKey && highlightedKey() === entry.historyKey ? "is-jump-highlight" : ""}`}
                       >
                         <div class="assistant-head">
                           <div class="assistant-who">
@@ -2604,6 +3052,7 @@ export function App() {
             <span>Latest</span>
           </button>
         </Show>
+        </Show>
 
         {/* Tactile Floating Capsule Composer + Live Pill-Progress Strip */}
         <footer class="composer-dock">
@@ -2805,12 +3254,6 @@ export function App() {
         usageLoading={usageLoading()}
         usageError={usageError()}
         onRefreshUsage={() => void loadUsage()}
-        historyRows={historyRows()}
-        historyHasMore={historyHasMore()}
-        historyLoading={historyLoading()}
-        historyError={historyError()}
-        historyCanReset={historyCanReset()}
-        onLoadHistory={(append) => void loadHistory(append)}
         onApplyCli={(val) =>
           void applySetting(
             "cli",
@@ -2830,6 +3273,24 @@ export function App() {
           void applySetting("activity", !snapshot()?.activity_enabled)
         }
         onSignOut={() => void handleSignOut()}
+      />
+
+      {/* Left Slide-Over History Panel (anchored right of left dock on desktop; full-height sheet on mobile) */}
+      <HistoryDrawer
+        open={historyDrawerOpen()}
+        sessionName={snapshot()?.startup_session || "session"}
+        rows={historyRows()}
+        hasMore={historyHasMore()}
+        loading={historyLoading()}
+        error={historyError()}
+        canReset={historyCanReset()}
+        loadedChatKeys={loadedChatKeys()}
+        onClose={() => setHistoryDrawerOpen(false)}
+        onLoadOlder={() => void loadHistory(true)}
+        onReloadPage1={() => void loadHistory(false)}
+        onJumpToChat={(ex) => jumpToExchangeInChat(ex)}
+        onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+        onOpenTimelineTab={() => openHistoryTimelineTab()}
         onExpandBlock={(b) => {
           setExpandedMode(b.kind === "code" ? "code" : "preview");
           setExpandedBlock(b);

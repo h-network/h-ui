@@ -154,6 +154,7 @@ export interface UserMessageEntry {
   id: string;
   kind: "user";
   turnId: string | null;
+  historyKey?: string;
   text: string;
   timestamp: string;
   accepted: boolean;
@@ -163,6 +164,7 @@ export interface AssistantTurnEntry {
   id: string;
   kind: "assistant";
   turnId: string;
+  historyKey?: string;
   provider: string;
   phase: TurnStatusPhase;
   cancellable: boolean;
@@ -212,4 +214,22 @@ export interface ExpandedBlockState {
   raw: string;
   tableHeaders?: string[];
   tableRows?: string[][];
+}
+
+export type StageTab =
+  | { id: "chat"; kind: "chat"; title: string }
+  | { id: "history-all"; kind: "history-all"; title: string }
+  | {
+      id: string;
+      kind: "exchange";
+      title: string;
+      exchangeKey: string;
+      exchange: HistoryExchange;
+    };
+
+export function historyExchangeKey(ex: HistoryExchange): string {
+  const ts = (ex.completed_at || "").trim();
+  const pr = (ex.prompt || "").trim().slice(0, 160);
+  const re = (ex.response || "").trim().slice(0, 160);
+  return `${ts}::${pr}::${re}`;
 }
