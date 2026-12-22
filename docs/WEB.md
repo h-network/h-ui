@@ -11,7 +11,7 @@ export H_UI_AGENT_SOURCE=/path/to/h-agent-6507f4a
 python3 -s tools/demo_web.py
 ```
 
-Open the private link printed once by the tool within 120 seconds. Avoid logging or forwarding the link. The demo displays a scripted-replies banner. Use only disposable prompts. Stop with Ctrl-C or SIGTERM. The default lifetime is 120 minutes, measured from readiness. A new run generates independent credentials and starts with empty state. Use `--bind 127.0.0.1:8787` for a fixed loopback port.
+Open the private link printed once by the tool within **30 minutes** of readiness or before the demo stops, whichever comes first. The link works once. Avoid logging or forwarding the link. The demo displays a scripted-replies banner. Use only disposable prompts. Stop with Ctrl-C or SIGTERM. The default lifetime is 120 minutes, measured from readiness. A new run generates independent credentials and starts with empty state. Use `--bind 127.0.0.1:8787` for a fixed loopback port.
 
 ### Temporary LAN demo
 
@@ -21,17 +21,18 @@ On the designated demo VM, with access restricted to the approved LAN, use the s
 python3 -s tools/demo_web.py --demo-bind 172.16.1.79:8787 --tls --max-minutes 30
 ```
 
+**LAN demos require `--tls`.** The scripted demo serves HTTPS directly and needs no external TLS forwarder. A non-loopback `--demo-bind` without `--tls` fails before the backend starts. Plain HTTP remains available on loopback. On plain HTTP LAN pages a browser can omit both Origin and Fetch Metadata on same-origin GETs, so protected reads fail. The gateway still requires an exact Origin or, for reads without Origin, `Sec-Fetch-Site: same-origin`.
+
 Only `--demo-bind` permits a LAN listener. The tool checks a literal IPv4 host on `172.16.0.0/23` and port 8000–8999, and accepts LAN peers only within that subnet. Wildcards, network and broadcast addresses, names and other networks fail. Loopback literals remain available for local verification. The backend always stays on loopback. Use the exact printed address. Proxies and alternate names fail Host or Origin validation.
 
-- Prefer `--tls`. The demo invokes `openssl req` with an IP subject alternative name in a mode-0700 temporary directory. It loads the self-signed certificate and key into memory, removes the files and sets a Secure cookie. The browser will warn about a self-signed certificate. Verify the endpoint independently before trusting it. Do not install the demo certificate as a permanent trust anchor.
-- Omitting `--tls` selects **plain HTTP**. Anyone able to observe or modify traffic can capture the login exchange, cookie or content. Use only on a trusted isolated network with disposable data. The startup banner names the transport. Some browsers omit Origin and Fetch Metadata on plain HTTP GETs. In that case only the LAN demo accepts the exact shell URL as a same-origin Referer, with a same-origin referrer policy. Writes always require the exact Origin. No CORS is enabled.
+- With `--tls` the demo invokes `openssl req` with an IP subject alternative name in a mode-0700 temporary directory. It loads the self-signed certificate and key into memory, removes the files and sets a Secure cookie. The browser will warn about a self-signed certificate. Verify the endpoint independently before trusting it. Do not install the demo certificate as a permanent trust anchor.
 - The demo supervisor accepts no backend, bearer or launch-secret arguments. Set a positive finite `--max-minutes`. On normal exit it stops both children and removes temporary state. Do not publish the listener or leave the demo running unattended.
 
-**Code boundary.** Only the checkout tools import `tools.web_demo_server.DemoServer`. The shared seam is `Config.for_listener` for backend and secret validation after address validation, plus overridable server peer/read checks, scheme, security headers and cookie attributes. The subclass supplies demo-only policy, adds the banner at the packaged placeholder and wraps accepted sockets for TLS. The installed entry point always calls `Config.load` with the loopback parser and constructs the ordinary `Server`. No argument or environment variable enables LAN or TLS there. The distribution contains only `h_ui` packages and their static assets.
+**Code boundary.** Only the checkout tools import `tools.web_demo_server.DemoServer`. The shared seam is `Config.for_listener` for backend and secret validation after address validation, plus the server's launch window, peer check, scheme and cookie attributes. The subclass supplies demo-only policy, adds the banner at the packaged placeholder and wraps accepted sockets for TLS. The installed entry point always calls `Config.load` with the loopback parser and constructs the ordinary `Server`. No argument or environment variable enables LAN or TLS there. The distribution contains only `h_ui` packages and their static assets.
 
 ## Run the installed gateway by hand
 
-Use a private environment with the package installed and a separately running scripted h-agent backend. This branch adds no launcher integration. Set the following four values through a trusted parent process. Keep secrets out of shell history, URLs sent to the server, logs and process arguments.
+Use a private environment with the package installed and a separately running loopback h-agent backend. This branch adds no launcher integration. Set the following four values through a trusted parent process. Keep secrets out of shell history, URLs sent to the server, logs and process arguments.
 
 | Variable | Required value |
 | --- | --- |
@@ -46,13 +47,49 @@ Use an absolute private `XDG_STATE_HOME` or a private `HOME` with the usual `.lo
 python3 -I -m h_ui.surfaces.web
 ```
 
-Wait for the exact stdout line `READY` after discovery, controller initialization and bind. Only then may the parent offer `http://<bind>/#launch=<launch-token>` privately. The gateway prints no link or request logs. On bind failure never send the link to the occupied address.
+Wait for the exact stdout line `READY` after discovery, controller initialization and bind. Only then may the parent offer `http://<bind>/#launch=<launch-token>` privately. The product link is single-use and expires **120 seconds** after readiness. The gateway prints no link or request logs. On bind failure never send the link to the occupied address.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Normal SIGINT or SIGTERM shutdown. Revoke browser access, close streams and ask core to cancel its own pending turn with a three-second shutdown budget. |
 | 2 | Invalid configuration, initial backend discovery or authentication failure, incompatible capabilities or unsafe private state. |
-| 1 | Bind failure, missing assets or fatal runtime failure. No automatic port change or restart. |
+| 1 | Bind failure, missing assets or fatal runtime failure. An occupied port prints `Web UI port in use.` on stderr. No automatic port change or restart. |
+
+The listener sets `SO_REUSEADDR` for immediate restart after a closed connection enters TIME_WAIT. It never sets `SO_REUSEPORT`. A running listener still owns its port exclusively.
+
+### Manual VM recipe with a local model
+
+This records the operator's separate real-agent trial on `h-ui-demo`. The scripted demo above is the supported LAN path. The following commands run real inference and are outside the automated tests.
+
+1. As an unprivileged user on the prepared VM, install h-agent with `H_AGENT_VERSION=develop` and `H_AGENT_INSTALL_UI=0` using its installer. With the Claude CLI available, save the local profile and start the agent in a dedicated workspace. The lab provider takes a root URL without a `/v1` suffix and requires no provider token.
+
+   ```sh
+   export PATH="$HOME/.local/bin:$PATH"
+   unset AGENT_ACCOUNT AGENT_PROVIDER_URL AGENT_PROVIDER_MODEL AGENT_PROVIDER_TOKEN AGENT_LAUNCH_PROFILE
+   h-agent probeProvider --cli claude http://172.16.0.11:8000 qwen4-35b-a3b-obliterated --save-profile local-35b
+   export AGENT_LAUNCH_PROFILE=local-35b AGENT_CLI=claude
+   mkdir -p ws && cd ws
+   h-agent serve --port 8793 demo
+   ```
+
+2. In a separate Bash shell on the same VM, start in the trusted h-ui checkout. Supply the exact mode-0600 bearer file path reported by the agent on stderr. Keep tracing disabled. The private parent shell retains the launch secret for the one-time link. Pass the four Web variables only to the client.
+
+   ```bash
+   set +x
+   set -e
+   umask 077
+   read -r -p 'Agent bearer file path? ' bearer_file
+   state_dir=$(mktemp -d)
+   launch=$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')
+   BACKEND_URL=http://127.0.0.1:8793 BACKEND_TOKEN="$(<"$bearer_file")" \
+   H_UI_WEB_BIND=127.0.0.1:8787 H_UI_WEB_LAUNCH_TOKEN="$launch" XDG_STATE_HOME="$state_dir" \
+   python3 -I -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_module("h_ui.surfaces.web", run_name="__main__")' "$PWD" &
+   web_pid=$!
+   ```
+
+3. Wait for `READY` before using the fragment link. Use a private channel for the link containing the value of `$launch`. Keep it out of logs. Stop the client with `kill -TERM "$web_pid"` and clear the shell variable with `unset launch`.
+
+   The VM trial used a separate, demo-only TLS forwarder at `https://172.16.1.79:8800/` and the link form `https://172.16.1.79:8800/#launch=<launch-token>`. That forwarder is outside this repository. It used a fresh loopback connection per request because the product closes each response. It presented the exact loopback Host and Origin to the gateway. Such a forwarder must itself enforce the external origin and access policy before rewriting headers. The product binds only to loopback and retains its original checks. The trial's VM-local extension to 1,800 seconds is absent from the product. Only the scripted demo gets that longer window.
 
 ## Using the client
 

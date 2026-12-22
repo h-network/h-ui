@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.web_fixture import scripted_agent
-from tools.web_demo_server import demo_address
+from tools.web_demo_server import DEMO_LAUNCH_WINDOW_S, TLSRequired, demo_address
 from h_ui.surfaces.web.policy import address
 
 
@@ -68,7 +68,7 @@ def launch_web_demo(*, bind=None, demo_bind=None, tls=False, ready_timeout_s=20.
         if demo_bind is not None:
             raise ValueError("Choose one bind")
     if demo_bind is not None:
-        demo_address(demo_bind)
+        demo_address(demo_bind, tls=tls)
     chosen_bind = demo_bind or bind or f"127.0.0.1:{_pick_loopback_port()}"
     with scripted_agent() as backend, tempfile.TemporaryDirectory() as state_root:
         launch_token = _new_launch_token(backend.token)
@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the offline embedded Web UI PoC against scripted single-serve.")
     addresses = parser.add_mutually_exclusive_group()
     addresses.add_argument("--bind", help="Explicit loopback bind.")
-    addresses.add_argument("--demo-bind", help="Literal demo LAN address and port, or loopback for local checks.")
+    addresses.add_argument("--demo-bind", help="Literal LAN address and port (requires --tls), or loopback for local checks.")
     parser.add_argument("--tls", action="store_true", help="Generate an ephemeral self-signed certificate with openssl.")
     parser.add_argument("--max-minutes", type=float, default=120, help="Lifetime in minutes (default 120).")
     args = parser.parse_args(argv)
@@ -148,12 +148,15 @@ def main(argv: list[str] | None = None) -> int:
             deadline = time.monotonic() + 60 * args.max_minutes
             mode = "HTTPS (self-signed certificate)" if args.tls else "plain HTTP (unencrypted)"
             print(f"DEMO / {mode} / scripted replies only / no inference or tools.", flush=True)
-            print(f"Open privately within 120s: {session.launch_url}", flush=True)
+            window = min(args.max_minutes, DEMO_LAUNCH_WINDOW_S / 60)
+            print(f"Open privately within {window:g} minutes: {session.launch_url}", flush=True)
             print(f"Stops in {args.max_minutes:g} minutes or on Ctrl-C.", flush=True)
             while not stop and time.monotonic() < deadline:
                 if session.process.poll() is not None:
                     return 1
                 time.sleep(.2)
+    except TLSRequired as exc:
+        parser.error(str(exc))
     except KeyboardInterrupt:
         return 0
     except Exception:

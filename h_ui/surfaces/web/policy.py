@@ -63,16 +63,19 @@ class Config:
 
 
 class Session:
-    def __init__(self, launch, clock=time.monotonic):
+    DEFAULT_LAUNCH_WINDOW_S = 120
+
+    def __init__(self, launch, clock=time.monotonic, *, launch_window_s=DEFAULT_LAUNCH_WINDOW_S):
         self.clock = clock
         self.lock = threading.RLock()
         self.launch = launch
+        self.launch_window_s = launch_window_s
         self.deadline = 0
         self.sid = self.csrf = None
         self.hits = {k: deque() for k in ("login", "read", "write")}
 
     def ready(self):
-        self.deadline = self.clock() + 120
+        self.deadline = self.clock() + self.launch_window_s
 
     def _limit(self, bucket, count):
         now = self.clock()

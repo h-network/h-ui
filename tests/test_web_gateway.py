@@ -20,10 +20,11 @@ from urllib.request import Request
 
 from h_ui import core
 from h_ui.surfaces.web.gateway import BASE
-from h_ui.surfaces.web.policy import Config
+from h_ui.surfaces.web.policy import Config, Problem
 from h_ui.surfaces.web.server import Server
 from tests.test_telegram_surface import _ConfigurableExpandedServer, BACKEND_TOKEN
 from tools.web_fixture import scripted_agent
+from tools.web_demo_server import DemoServer
 
 SESSION = "/api/session"
 ROOT = Path(__file__).resolve().parents[1]
@@ -208,8 +209,29 @@ class Gateway(unittest.TestCase):
             self.assertEqual((r.status, r.headers["Retry-After"]), (429, "60"))
 
     def test_launch_deadline(self):
-        self.s.session.deadline = 0
+        session = self.s.session
+        session.clock = lambda: 10
+        session.ready()
+        self.assertEqual(session.deadline, 130)
+        session.clock = lambda: 130
         self.b.call(SESSION, {"launch_token": self.token}, status=401)
+
+    def test_demo_launch_window_is_longer_and_single_use(self):
+        for elapsed in (1799, 1800):
+            env = dict(self.env, H_UI_WEB_BIND=bind())
+            demo = DemoServer(Config.load(env), tls=None)
+            try:
+                session = demo.session
+                session.clock = lambda: 10
+                session.ready()
+                session.clock = lambda: 10 + elapsed
+                if elapsed < 1800:
+                    session.login(self.token)
+                with self.assertRaises(Problem) as denied:
+                    session.login(self.token)
+                self.assertEqual(denied.exception.status, 401)
+            finally:
+                demo.close()
 
     def test_idle_and_absolute_expiry_close_streams(self):
         self.b.login(self.token)
@@ -520,7 +542,25 @@ class Gateway(unittest.TestCase):
         for env, status in (({}, 2), (dict(self.env, BACKEND_TOKEN="invalid"), 2), (self.env, 1)):
             proc = child(env)
             self.assertEqual(proc.returncode, status)
-            self.assertTrue(not proc.stdout and not proc.stderr)
+            self.assertFalse(proc.stdout)
+            self.assertEqual(proc.stderr, b"Web UI port in use.\n" if status == 1 else b"")
+
+    def test_restart_after_server_closes_first(self):
+        env = dict(self.env, H_UI_WEB_BIND=bind())
+        with serve(env) as first:
+            self.assertTrue(first.socket.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR))
+            if hasattr(socket, "SO_REUSEPORT"):
+                self.assertFalse(first.socket.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT))
+            # Read through EOF so TIME_WAIT belongs to the server port.
+            with socket.create_connection(first.server_address, timeout=3) as client:
+                client.sendall(f"GET / HTTP/1.1\r\nHost: {env['H_UI_WEB_BIND']}\r\n\r\n".encode())
+                self.assertIn(b"200 OK", client.recv(4096))
+                while client.recv(4096):
+                    pass
+        with serve(env):
+            tab = Browser(env["H_UI_WEB_BIND"])
+            tab.login(self.token)
+            self.assertEqual(tab.snapshot()["snapshot"]["startup_session"], "research")
 
     def test_ipv6_literal_if_available(self):
         try:

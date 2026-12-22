@@ -1,4 +1,5 @@
 """Env-only embedded launch. No launch URL, request logging or CLI overrides."""
+import errno
 import os
 import signal
 import sys
@@ -20,6 +21,10 @@ def main():
                 os.environ.pop(name, None)
             server = Server(config)
             del config
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE:
+                print("Web UI port in use.", file=sys.stderr)
+            return 1
         except (KeyError, ValueError, ControllerError):
             return 2
         try:

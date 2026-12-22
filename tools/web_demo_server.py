@@ -10,12 +10,20 @@ import tempfile
 import threading
 
 from h_ui.surfaces.web.policy import Config, address
-from h_ui.surfaces.web.server import COOKIE, SECURITY, Server
+from h_ui.surfaces.web.server import COOKIE, Server
 
 LAN = ipaddress.ip_network("172.16.0.0/23")
+DEMO_LAUNCH_WINDOW_S = 30 * 60
 
 
-def demo_address(value):
+class TLSRequired(ValueError):
+    """The browser needs a secure context on the LAN."""
+
+    def __init__(self):
+        super().__init__("Non-loopback --demo-bind requires --tls.")
+
+
+def demo_address(value, *, tls=False):
     """Loopback for local checks, or an explicit host in the approved demo LAN."""
     try:
         return address(value)
@@ -25,6 +33,8 @@ def demo_address(value):
     if match:
         host = ipaddress.IPv4Address(match[1])
         if host in LAN and host not in (LAN.network_address, LAN.broadcast_address):
+            if not tls:
+                raise TLSRequired()
             return str(host), int(match[2])
     raise ValueError("Invalid demo bind")
 
@@ -50,10 +60,8 @@ class DemoServer(Server):
             self.scheme = "https"
             self.cookie = COOKIE + "; Secure"
         elif self.lan:
-            # Plain HTTP LAN browsers can omit both Origin and Fetch Metadata
-            # on GET. Only the exact shell URL can supply this GET fallback.
-            self.security = {**SECURITY, "Referrer-Policy": "same-origin"}
-        super().__init__(config)
+            raise TLSRequired()
+        super().__init__(config, launch_window_s=DEMO_LAUNCH_WINDOW_S)
         page, mime = self.assets["/"]
         banner = (b'<div class="demo-banner" role="note"><strong>Demo</strong> &middot; '
                   b'Scripted replies only. No inference or tools. Do not enter sensitive data.</div>')
@@ -63,10 +71,6 @@ class DemoServer(Server):
         if self.lan:
             return ipaddress.ip_address(address) in LAN
         return super().allowed_peer(address)
-
-    def same_origin_read(self, site, handler):
-        return super().same_origin_read(site, handler) or (
-            self.lan and not self.tls and site is None and handler._one("Referer") == self.origin + "/")
 
     def get_request(self):
         conn, peer = super().get_request()
@@ -82,7 +86,7 @@ def serve(bind, tls):
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stopping.set())
     try:
-        config = Config.for_listener(os.environ, demo_address(bind))
+        config = Config.for_listener(os.environ, demo_address(bind, tls=tls))
         for name in ("BACKEND_TOKEN", "H_UI_WEB_LAUNCH_TOKEN"):
             os.environ.pop(name, None)
         context = tls_context(config.bind[0], os.environ["XDG_STATE_HOME"]) if tls else None

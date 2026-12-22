@@ -251,7 +251,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
-    allow_reuse_address = False
+    allow_reuse_address = True
+    allow_reuse_port = False
     request_queue_size = 16
 
     scheme = "http"
@@ -264,8 +265,8 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
     def same_origin_read(self, site, handler):
         return site == "same-origin"
 
-    def __init__(self, config):
-        self.session = Session(config.launch)
+    def __init__(self, config, *, launch_window_s=Session.DEFAULT_LAUNCH_WINDOW_S):
+        self.session = Session(config.launch, launch_window_s=launch_window_s)
         self.assets = assets()
         self.handlers = threading.BoundedSemaphore(16)
         self.streams = threading.BoundedSemaphore(4)

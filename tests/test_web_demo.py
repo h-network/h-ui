@@ -14,7 +14,7 @@ import unittest
 from h_ui.surfaces.web.policy import Config
 from tests.test_web_gateway import ROOT, SESSION, bind, environment
 from tools.demo_web import launch_web_demo
-from tools.web_demo_server import DemoServer, demo_address
+from tools.web_demo_server import DemoServer, TLSRequired, demo_address
 
 LAN_BIND = "172.16.1.79:8787"
 
@@ -28,7 +28,7 @@ class DemoPolicy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with launch_web_demo(demo_bind=bad):
                     self.fail("unsafe bind")
-        self.assertEqual(demo_address(LAN_BIND), ("172.16.1.79", 8787))
+        self.assertEqual(demo_address(LAN_BIND, tls=True), ("172.16.1.79", 8787))
         self.assertEqual(demo_address("[::1]:8000"), ("::1", 8000))
         env = environment("/tmp", "http://127.0.0.1:8765", "test-token")
         env["H_UI_WEB_BIND"] = LAN_BIND
@@ -51,26 +51,26 @@ class DemoPolicy(unittest.TestCase):
                     else:
                         env[name] = bad
                     with self.assertRaises((ValueError, KeyError)):
-                        Config.for_listener(env, demo_address(LAN_BIND))
+                        Config.for_listener(env, demo_address(LAN_BIND, tls=True))
 
-    def test_demo_peer_and_exact_plain_http_read_policy(self):
-        # Exercise the LAN policy without opening any remote socket.
+    def test_lan_requires_tls_before_starting_fixture(self):
+        with self.assertRaises(TLSRequired):
+            with launch_web_demo(demo_bind=LAN_BIND):
+                self.fail("plaintext LAN listener")
+        result = subprocess.run([sys.executable, "-s", "tools/demo_web.py", "--demo-bind", LAN_BIND],
+                                cwd=ROOT, env={}, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(result.stdout)
+        self.assertIn(b"Non-loopback --demo-bind requires --tls", result.stderr)
+
+    def test_demo_peer_and_read_policy(self):
         server = object.__new__(DemoServer)
-        server.lan, server.tls = True, None
-        server.origin = "http://" + LAN_BIND
+        server.lan = True
         self.assertTrue(server.allowed_peer("172.16.0.2"))
         self.assertFalse(server.allowed_peer("172.16.2.1"))
         self.assertFalse(server.allowed_peer("::1"))
-        class Read:
-            def _one(self, header):
-                return self.referrer if header == "Referer" else None
-        req = Read()
-        for req.referrer in (None, "http://localhost/", server.origin + "/extra", server.origin + ".invalid/"):
-            self.assertFalse(server.same_origin_read(None, req))
-        req.referrer = server.origin + "/"
-        self.assertTrue(server.same_origin_read(None, req))
-        server.tls = True
-        self.assertFalse(server.same_origin_read(None, req))
+        self.assertFalse(server.same_origin_read(None, None))
+        self.assertTrue(server.same_origin_read("same-origin", None))
 
 
 @unittest.skipUnless(os.environ.get("H_UI_AGENT_SOURCE"), "requires scripted single-serve")
