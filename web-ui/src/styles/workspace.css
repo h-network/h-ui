@@ -3556,6 +3556,817 @@ kbd, .kbd-chip {
   .pill-sep, .pill-effort { display: none; }
 }
 
+/* ==========================================================================
+   NATIVE MACOS SEQUOIA & IOS 18 RESTYLE LAYER (mirrors macos-main / iphone-chat)
+   ========================================================================== */
+
+/* Thin Native Overlay-Style Scrollbars */
+.chat-stage,
+.panel-scroll,
+.hd-scroll,
+.rich-code,
+.table-wrap,
+.expand-dialog-body,
+.palette-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.chat-stage::-webkit-scrollbar,
+.panel-scroll::-webkit-scrollbar,
+.hd-scroll::-webkit-scrollbar,
+.rich-code::-webkit-scrollbar,
+.table-wrap::-webkit-scrollbar,
+.expand-dialog-body::-webkit-scrollbar,
+.palette-list::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.chat-stage::-webkit-scrollbar-track,
+.panel-scroll::-webkit-scrollbar-track,
+.hd-scroll::-webkit-scrollbar-track,
+.rich-code::-webkit-scrollbar-track,
+.table-wrap::-webkit-scrollbar-track,
+.expand-dialog-body::-webkit-scrollbar-track,
+.palette-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-stage::-webkit-scrollbar-thumb,
+.panel-scroll::-webkit-scrollbar-thumb,
+.hd-scroll::-webkit-scrollbar-thumb,
+.rich-code::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb,
+.expand-dialog-body::-webkit-scrollbar-thumb,
+.palette-list::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 99px;
+  border: 1.5px solid transparent;
+  background-clip: content-box;
+}
+
+.chat-stage::-webkit-scrollbar-thumb:hover,
+.panel-scroll::-webkit-scrollbar-thumb:hover,
+.hd-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  background-clip: content-box;
+}
+
+/* SwiftUI NavigationSplitView Shell: Left Vibrancy Sidebar | Center Stage | Trailing History Inspector */
+.workspace-shell.native-mac-shell {
+  --panel-w: 274px;
+  grid-template-columns: var(--panel-w) 4px minmax(0, 1fr);
+  background: var(--bg-canvas);
+}
+
+.workspace-shell.native-mac-shell.panel-w-sm { --panel-w: 252px; }
+.workspace-shell.native-mac-shell.panel-w-md { --panel-w: 274px; }
+.workspace-shell.native-mac-shell.panel-w-lg { --panel-w: 312px; }
+
+.workspace-shell.native-mac-shell.is-history-open {
+  grid-template-columns: var(--panel-w) 4px minmax(0, 1fr) 308px;
+}
+
+.workspace-shell.native-mac-shell.is-panel-collapsed {
+  grid-template-columns: 0px 0px minmax(0, 1fr);
+}
+
+.workspace-shell.native-mac-shell.is-panel-collapsed.is-history-open {
+  grid-template-columns: 0px 0px minmax(0, 1fr) 308px;
+}
+
+.workspace-shell.native-mac-shell.is-panel-collapsed .mac-left-sidebar {
+  opacity: 0;
+  visibility: hidden;
+  border-inline-end-width: 0;
+  pointer-events: none;
+}
+
+/* Left Translucent Vibrancy Sidebar */
+.context-panel.mac-left-sidebar {
+  background: var(--bg-rail);
+  backdrop-filter: blur(36px) saturate(165%);
+  border-inline-start: none;
+  border-inline-end: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebar-top-chrome {
+  height: 52px;
+  padding: 0 12px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  border-bottom: 1px solid transparent;
+}
+
+.sidebar-brand-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sidebar-brand-mini svg {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.sidebar-app-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.sidebar-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mac-left-sidebar .desktop-sidebar-toggle {
+  width: 28px;
+  height: 28px;
+  border-radius: 99px;
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.mac-left-sidebar .desktop-sidebar-toggle:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-primary);
+}
+
+.mac-left-sidebar .hero-row .mobile-close-btn {
+  display: none;
+}
+
+.mac-left-sidebar .panel-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 12px 14px;
+  gap: 11px;
+}
+
+.mac-left-sidebar .panel-card {
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  padding: 11px 12px;
+}
+
+.mac-left-sidebar .hero-card {
+  background: var(--bg-surface);
+  padding: 11px 12px;
+}
+
+.mac-left-sidebar .card-kicker {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.mac-left-sidebar .pill-bottle-shell {
+  border-radius: 9px;
+  background: var(--bg-inset);
+  border-color: var(--border);
+}
+
+.mac-left-sidebar .stat-tile {
+  border-radius: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  padding: 7px 9px;
+}
+
+.sidebar-bottom-bar {
+  height: 40px;
+  padding: 0 13px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sidebar-hnet-logo {
+  height: 14px;
+  width: auto;
+  color: var(--text-dim);
+  opacity: 0.72;
+}
+
+.sidebar-cmd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.sidebar-cmd-btn:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-primary);
+}
+
+/* Unified macOS Top Toolbar */
+.stage-header.mac-unified-toolbar {
+  height: 52px;
+  padding-inline: 16px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(28px) saturate(160%);
+  border-bottom: 1px solid var(--border);
+}
+
+.toolbar-sidebar-btn {
+  display: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 99px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.toolbar-sidebar-btn.is-desktop-visible {
+  display: inline-grid;
+}
+
+.toolbar-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.toolbar-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mobile-nav-mascot {
+  display: none;
+}
+
+.mac-unified-toolbar .conn-badge {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.mac-unified-toolbar .session-pill {
+  font-size: 10.5px;
+  font-weight: 550;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.toolbar-subtitle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.mac-unified-toolbar .status-pill {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 500;
+  gap: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.mac-unified-toolbar .status-pill.status-ready .status-dot {
+  background: var(--ok);
+}
+
+.mac-unified-toolbar .status-pill.is-working-pill {
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.tb-sub-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Native macOS CLI Picker Pill + Grouped Toolbar Capsule */
+.mac-cli-picker {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 550;
+  gap: 7px;
+}
+
+.mac-cli-picker:hover,
+.mac-cli-picker.is-open {
+  background: var(--bg-control-hover);
+  border-color: var(--border-hover);
+}
+
+.cli-dot-badge {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cli-accent);
+  flex-shrink: 0;
+}
+
+.mac-tb-pill-group {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+
+.mac-tb-icon-btn {
+  width: 28px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+
+.mac-tb-icon-btn:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-primary);
+}
+
+.mac-tb-icon-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.mac-tb-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Stage Tab Bar (native subtle segmented tabs) */
+.native-mac-shell .stage-tab-bar {
+  background: var(--bg-glass);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 16px;
+}
+
+.native-mac-shell .stage-tab-wrap {
+  border-radius: 7px;
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+}
+
+.native-mac-shell .stage-tab-wrap.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+/* Open Native Transcript & Native Cards (mirrors macos-main.png) */
+.native-mac-shell .chat-measure {
+  max-width: 860px;
+  padding: 20px 26px 24px;
+}
+
+.native-mac-shell .user-bubble {
+  background: var(--bg-user);
+  color: var(--text-user);
+  border: none;
+  border-radius: 18px 18px 5px 18px;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 450;
+  box-shadow: none;
+}
+
+.native-mac-shell .assistant-card {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 4px 0 8px;
+}
+
+.native-mac-shell .assistant-card::before {
+  display: none;
+}
+
+.native-mac-shell .assistant-head {
+  margin-bottom: 8px;
+}
+
+.native-mac-shell .rich-block {
+  border-radius: 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+
+.native-mac-shell .rich-head {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  padding: 7px 11px;
+}
+
+.native-mac-shell .rich-code {
+  background: var(--bg-inset);
+}
+
+.native-mac-shell .md-table th {
+  background: var(--bg-surface);
+}
+
+.native-mac-shell .md-table tbody tr:nth-child(even) td {
+  background: rgba(128, 128, 138, 0.05);
+}
+
+/* Docked Native macOS Bottom Composer Bar */
+.native-mac-shell .composer-dock {
+  background: var(--bg-glass);
+  backdrop-filter: blur(24px);
+  border-top: 1px solid var(--border);
+  padding: 8px 20px 12px;
+}
+
+.native-mac-shell .composer-measure {
+  max-width: 860px;
+  gap: 6px;
+}
+
+.native-mac-shell .composer-capsule {
+  border-radius: 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+  padding: 4px 6px 4px 8px;
+  min-height: 40px;
+}
+
+.native-mac-shell .composer-capsule:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.native-mac-shell .composer-plus-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+}
+
+.native-mac-shell .composer-plus-btn:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-primary);
+}
+
+.composer-cli-tag {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-dim);
+  padding-inline: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.native-mac-shell .composer-send-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.native-mac-shell .composer-send-btn:disabled {
+  background: var(--bg-control-hover);
+  color: var(--text-dim);
+  opacity: 0.7;
+}
+
+.native-mac-shell .composer-hint {
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-dim);
+  padding-top: 0;
+}
+
+/* Trailing Native macOS History Inspector (right column on desktop) */
+.native-mac-shell .history-drawer-scrim {
+  display: none;
+}
+
+.native-mac-shell .history-drawer.history-inspector {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: 308px;
+  height: 100%;
+  z-index: 4;
+  background: var(--bg-rail);
+  backdrop-filter: blur(36px) saturate(165%);
+  border-inline-end: none;
+  border-inline-start: 1px solid var(--border);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ios-sheet-grabber {
+  display: none;
+}
+
+.history-inspector .hd-head {
+  height: 52px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.hd-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 12px 4px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+}
+
+.hd-search-bar:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.hd-search-ico {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.hd-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.hd-search-input:focus,
+.hd-search-input:focus-visible {
+  outline: none;
+}
+
+.history-inspector .hd-item {
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.history-inspector .hd-item:hover {
+  border-color: var(--border-hover);
+}
+
+/* Native macOS Sheet Style for Dialogs & Popovers */
+.native-mac-shell .palette-dialog,
+.native-mac-shell .expand-dialog,
+.native-mac-shell .frosted-popover {
+  border-radius: 14px;
+  background: var(--bg-palette);
+  backdrop-filter: blur(40px) saturate(180%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-dialog);
+}
+
+/* ==========================================================================
+   IOS 18 MOBILE SHELL (<= 1024px, mirrors iphone-chat-dark / iphone-chat-light)
+   ========================================================================== */
+
+@media (max-width: 1024px) {
+  .workspace-shell.native-mac-shell,
+  .workspace-shell.native-mac-shell.is-history-open,
+  .workspace-shell.native-mac-shell.is-panel-collapsed,
+  .workspace-shell.native-mac-shell.is-panel-collapsed.is-history-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panel-resizer,
+  .mac-left-sidebar .desktop-sidebar-toggle,
+  .mac-cli-picker,
+  .mac-tb-pill-group .mac-tb-icon-btn:not(.toolbar-history-btn),
+  .tb-sub-meta {
+    display: none !important;
+  }
+
+  .stage-header.mac-unified-toolbar {
+    height: 54px;
+    padding-inline: 12px;
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mac-unified-toolbar .header-left {
+    display: contents;
+  }
+
+  .toolbar-sidebar-btn {
+    display: inline-grid !important;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  .toolbar-title-stack {
+    align-items: center;
+    text-align: center;
+  }
+
+  .mobile-nav-mascot {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .mobile-nav-mascot .mascot-size-xs {
+    width: 24px;
+    height: 16px;
+  }
+
+  .mac-unified-toolbar .session-pill {
+    display: none;
+  }
+
+  .toolbar-subtitle-row {
+    justify-content: center;
+  }
+
+  .mac-unified-toolbar .status-pill {
+    display: inline-flex !important;
+    font-size: 11px;
+  }
+
+  .mac-tb-pill-group {
+    height: 36px;
+    width: 36px;
+    padding: 0;
+    border-radius: 50%;
+    justify-content: center;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+  }
+
+  .mac-tb-pill-group .toolbar-history-btn {
+    width: 34px;
+    height: 34px;
+    color: var(--text-primary);
+  }
+
+  /* Left Sidebar slides up as a native iOS Sheet on Mobile */
+  .context-panel.mac-left-sidebar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    height: min(88dvh, 760px);
+    z-index: 48;
+    border-radius: 20px 20px 0 0;
+    border-inline-end: none;
+    border-top: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-dialog);
+    transform: translateY(105%);
+    transition: transform 220ms var(--ease-out);
+    opacity: 1;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .context-panel.mac-left-sidebar.is-mobile-open {
+    transform: translateY(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .mac-left-sidebar .mobile-close-btn {
+    display: inline-grid;
+  }
+
+  /* History Inspector slides up as a native iOS Sheet on Mobile */
+  .native-mac-shell .history-drawer-scrim {
+    display: block;
+    z-index: 47;
+  }
+
+  .native-mac-shell .history-drawer.history-inspector {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    height: min(88dvh, 760px);
+    z-index: 49;
+    border-radius: 20px 20px 0 0;
+    border-inline-start: none;
+    border-top: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  .ios-sheet-grabber {
+    display: block;
+    width: 36px;
+    height: 5px;
+    border-radius: 99px;
+    background: var(--text-dim);
+    margin: 8px auto 2px;
+    opacity: 0.65;
+    flex-shrink: 0;
+  }
+
+  .native-mac-shell .chat-measure {
+    padding: 12px 14px 18px;
+  }
+
+  .native-mac-shell .composer-dock {
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 768px) {
+  :root:not([data-theme="light"]) .workspace-shell.native-mac-shell,
+  :root[data-theme="dark"] .workspace-shell.native-mac-shell {
+    --bg-canvas: #000000;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;

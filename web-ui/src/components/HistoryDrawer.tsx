@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   ArrowUpRight,
   Check,
@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   RefreshCw,
+  Search,
   X,
 } from "lucide-solid";
 import { RichContent } from "./RichContent";
@@ -57,7 +58,19 @@ function previewSnippet(text?: string | null, max = 140): string {
 export function HistoryDrawer(props: HistoryDrawerProps) {
   const [expandedKey, setExpandedKey] = createSignal<string | null>(null);
   const [copiedKey, setCopiedKey] = createSignal<string | null>(null);
+  const [filterQuery, setFilterQuery] = createSignal("");
   let closeBtnRef: HTMLButtonElement | undefined;
+
+  const filteredRows = createMemo(() => {
+    const q = filterQuery().trim().toLowerCase();
+    if (!q) return props.rows;
+    return props.rows.filter(
+      (r) =>
+        (r.prompt || "").toLowerCase().includes(q) ||
+        (r.response || "").toLowerCase().includes(q) ||
+        (r.completed_at || "").toLowerCase().includes(q),
+    );
+  });
 
   createEffect(() => {
     if (props.open) {
@@ -84,15 +97,15 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
       />
       <aside
         id="history-drawer"
-        class="history-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Conversation history"
+        class="history-drawer history-inspector"
+        role="complementary"
+        aria-label="Conversation history inspector"
       >
+        <div class="ios-sheet-grabber" aria-hidden="true" />
         <header class="hd-head">
           <div class="hd-title-row">
             <span class="hd-title">
-              <Clock size={15} />
+              <Clock size={14} />
               <span>History</span>
             </span>
             <span class="session-pill">{props.sessionName}</span>
@@ -113,7 +126,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
               id="close-history-drawer-btn"
               type="button"
               class="icon-btn icon-btn-xs"
-              aria-label="Close history panel"
+              aria-label="Close history inspector"
               onClick={() => props.onClose()}
             >
               <X size={15} />
@@ -121,8 +134,34 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
           </div>
         </header>
 
+        <div class="hd-search-bar">
+          <Search size={13} class="hd-search-ico" />
+          <input
+            type="text"
+            class="hd-search-input"
+            placeholder="Search loaded history"
+            aria-label="Search loaded history"
+            value={filterQuery()}
+            onInput={(e) => setFilterQuery(e.currentTarget.value)}
+          />
+          <Show when={filterQuery().length > 0}>
+            <button
+              type="button"
+              class="icon-btn icon-btn-xs"
+              aria-label="Clear filter"
+              onClick={() => setFilterQuery("")}
+            >
+              <X size={12} />
+            </button>
+          </Show>
+        </div>
+
         <div class="hd-subbar">
-          <span>Past exchanges · newest first</span>
+          <span>
+            {filterQuery().trim()
+              ? `${filteredRows().length} of ${props.rows.length} loaded`
+              : "Past exchanges · newest first"}
+          </span>
           <button
             type="button"
             class="hd-refresh-btn"
@@ -176,7 +215,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
           </Show>
 
           <div class="hd-list" role="list">
-            <For each={props.rows}>
+            <For each={filteredRows()}>
               {(row) => {
                 const key = () => historyExchangeKey(row);
                 const inChat = () => props.loadedChatKeys.has(key());

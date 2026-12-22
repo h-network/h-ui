@@ -13,21 +13,16 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
-  BarChart3,
   Check,
   ChevronDown,
   Clock,
-  Command,
   Copy,
-  HelpCircle,
-  MessageSquare,
   Monitor,
   Moon,
-  PanelRight,
+  PanelLeft,
   Plus,
   RotateCw,
-  Settings,
-  Sparkles,
+  SlidersHorizontal,
   Square,
   Sun,
   X,
@@ -38,7 +33,7 @@ import {
   SplitPillMascot,
   type AvatarMood,
 } from "./components/AgentAvatar";
-import { HNetworkDockGlyph, HNetworkPillLogo } from "./components/BrandMarks";
+import { HNetworkPillLogo } from "./components/BrandMarks";
 import {
   CommandPalette,
   type PaletteCommand,
@@ -1781,8 +1776,8 @@ export function App() {
       {
         id: "open-history",
         group: "History",
-        label: "Open History (left panel)",
-        hint: "Slide-over",
+        label: "Open History (trailing inspector)",
+        hint: "Inspector",
         disabled: !actions.has("history"),
         run: () => openHistoryDrawer(),
       },
@@ -1891,193 +1886,120 @@ export function App() {
   return (
     <div
       id="app"
-      class={`workspace-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""}`}
+      class={`workspace-shell native-mac-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""} ${historyDrawerOpen() ? "is-history-open" : ""}`}
       data-provider={snapshot()?.selected_provider || "default"}
       data-mascot={mascotStyle()}
     >
-      {/* Far-Left Slim Utility Dock (H-Network 'H' mark + single-agent views) */}
-      <nav class="icon-dock" aria-label="Workspace navigation">
-        <div class="dock-group">
-          <div class="dock-h-mark" title="H-Network · h-ui">
-            <HNetworkDockGlyph />
-          </div>
+      {/* Mobile Backdrop for Left Sidebar Sheet */}
+      <Show when={mobilePanelOpen()}>
+        <div
+          class="overlay-backdrop mobile-panel-backdrop"
+          onClick={() => setMobilePanelOpen(false)}
+        />
+      </Show>
 
-          <button
-            type="button"
-            class={`dock-btn ${activeStageTabId() === "chat" && !historyDrawerOpen() ? "is-active" : ""}`}
-            aria-label="Conversation"
-            title="Conversation"
-            onClick={() => {
-              setActiveStageTabId("chat");
-              setHistoryDrawerOpen(false);
-              promptEl?.focus();
-            }}
-          >
-            <MessageSquare size={18} />
-          </button>
+      {/* Native Left Translucent Vibrancy Sidebar (mirrors macos-main.png) */}
+      <ContextPanel
+        snapshot={snapshot()}
+        connectionLabel={activeConnLabel()}
+        statusLabel={statusLabel()}
+        statusTone={statusTone()}
+        avatarMood={avatarMood()}
+        mascotStyle={mascotStyle()}
+        onMascotChange={(s) => {
+          setMascotStyle(s);
+          pushToast(
+            s === "pill"
+              ? "Mascot: Pill + Activity Bottle"
+              : "Mascot: Round + Activity Ledger",
+            "info",
+            1800,
+          );
+        }}
+        themeMode={themeMode()}
+        onThemeChange={(m) => setThemeMode(m)}
+        busy={Boolean(activeTurnId())}
+        externalBusy={hasExternalBusy()}
+        sessionExpired={sessionExpired()}
+        activeTab={inspectorTab()}
+        onTabChange={handleTabChange}
+        mobileOpen={mobilePanelOpen()}
+        desktopCollapsed={panelCollapsed()}
+        onCloseMobile={() => setMobilePanelOpen(false)}
+        onToggleDesktopSidebar={() => setPanelCollapsed((v) => !v)}
+        onOpenPalette={() => setPaletteOpen(true)}
+        latestActivitySteps={latestAssistantEntry()?.steps || []}
+        latestActivityPhase={latestAssistantEntry()?.phase || null}
+        latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
+        usage={usage()}
+        usageLoading={usageLoading()}
+        usageError={usageError()}
+        onRefreshUsage={() => void loadUsage()}
+        onApplyCli={(val) =>
+          void applySetting(
+            "cli",
+            val,
+            (s) =>
+              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+          )
+        }
+        onApplyModel={(val) => void applySetting("model", val)}
+        onApplyEffort={(val) => void applySetting("effort", val)}
+        onApplyMemory={(val) => void applySetting("memory", val)}
+        onToggleRecall={() => {
+          const cur = snapshot()?.tuning?.history_turns;
+          void applySetting("memory", cur === 0 ? null : 0);
+        }}
+        onToggleActivity={() =>
+          void applySetting("activity", !snapshot()?.activity_enabled)
+        }
+        onSignOut={() => void handleSignOut()}
+      />
 
-          <Show when={snapshot()?.activity_enabled}>
+      {/* Desktop Sidebar Resize Handle */}
+      <Show when={!panelCollapsed()}>
+        <button
+          type="button"
+          class="panel-resizer"
+          aria-label="Cycle sidebar width"
+          title="Click to cycle sidebar width"
+          onClick={cyclePanelWidth}
+        />
+      </Show>
+
+      {/* Main Conversation Detail Pane */}
+      <div class="stage-column">
+        <header class="stage-header mac-unified-toolbar">
+          <div class="header-left">
             <button
+              id="mobile-controls-btn"
               type="button"
-              class="dock-btn"
-              aria-label={
-                mascotStyle() === "pill" ? "Activity Bottle" : "Live Activity"
-              }
-              title={
-                mascotStyle() === "pill"
-                  ? "Activity Bottle (12-step window)"
-                  : "Live Activity (12-step ledger)"
-              }
-              onClick={() => openPanelTo()}
-            >
-              <Activity size={18} />
-              <Show when={activeTurnId()}>
-                <span class="dock-live-dot" aria-hidden="true" />
-              </Show>
-            </button>
-          </Show>
-
-          <Show when={snapshot()?.effective_actions.includes("usage")}>
-            <button
-              id="usage-btn"
-              type="button"
-              class="dock-btn"
-              aria-label="Usage"
-              title="Usage"
+              class={`icon-btn toolbar-sidebar-btn ${panelCollapsed() ? "is-desktop-visible" : ""}`}
+              aria-expanded={!panelCollapsed() || mobilePanelOpen()}
+              aria-controls="context-panel"
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar"
               onClick={() => {
-                openPanelTo();
-                void loadUsage();
-              }}
-            >
-              <BarChart3 size={18} />
-            </button>
-          </Show>
-
-          <Show when={snapshot()?.effective_actions.includes("history")}>
-            <button
-              id="history-btn"
-              type="button"
-              class={`dock-btn ${historyDrawerOpen() || activeStageTabId() === "history-all" ? "is-active" : ""}`}
-              aria-expanded={historyDrawerOpen()}
-              aria-controls="history-drawer"
-              aria-label="History"
-              title="History (slide-over panel)"
-              onClick={() => {
-                if (historyDrawerOpen()) {
-                  setHistoryDrawerOpen(false);
+                if (window.matchMedia("(max-width: 1024px)").matches) {
+                  setMobilePanelOpen((v) => !v);
                 } else {
-                  openHistoryDrawer();
+                  setPanelCollapsed((v) => !v);
                 }
               }}
             >
-              <Clock size={18} />
+              <PanelLeft size={16} />
             </button>
-          </Show>
 
-          <button
-            type="button"
-            class={`dock-btn ${inspectorTab() === "settings" && !panelCollapsed() ? "is-accent" : ""}`}
-            aria-label="Settings"
-            title="Settings (read-only)"
-            onClick={() => openPanelTo("settings")}
-          >
-            <Settings size={18} />
-          </button>
-
-          <button
-            type="button"
-            class="dock-btn"
-            aria-label="Command palette"
-            title="Command palette (Ctrl/Cmd+K)"
-            onClick={() => setPaletteOpen(true)}
-          >
-            <Command size={18} />
-          </button>
-        </div>
-
-        <div class="dock-group">
-          <Show
-            when={mascotStyle() === "pill"}
-            fallback={
-              <div class="dock-ring" title={`Memory recall: ${recallRingText()}`}>
-                <span class="dock-ring-text">{recallRingText()}</span>
-              </div>
-            }
-          >
-            <div
-              class="dock-jar-pill"
-              title={`Memory recall bottle: ${recallRingText()}`}
-            >
-              <span class="dj-lbl">{recallRingText()}</span>
-              <span class="dj-seg" />
-              <span class="dj-seg warm" />
-              <span class="dj-seg ok" />
-            </div>
-          </Show>
-
-          <button
-            type="button"
-            class="dock-btn"
-            aria-label={`Theme: ${themeMode()}. Click to switch.`}
-            title={`Theme: ${themeMode()}`}
-            onClick={cycleTheme}
-          >
-            <Show
-              when={themeMode() === "dark"}
-              fallback={
-                <Show
-                  when={themeMode() === "light"}
-                  fallback={<Monitor size={17} />}
-                >
-                  <Sun size={17} />
-                </Show>
-              }
-            >
-              <Moon size={17} />
-            </Show>
-          </button>
-
-          <button
-            type="button"
-            class="dock-btn"
-            aria-label="Help"
-            title="Help"
-            onClick={() => openPanelTo("help")}
-          >
-            <HelpCircle size={18} />
-          </button>
-        </div>
-      </nav>
-
-      {/* Main Conversation Stage */}
-      <div class="stage-column">
-        <header class="stage-header">
-          <div class="header-left">
-            <div class="brand-lockup" aria-label="H-Network h-ui">
-              <HNetworkPillLogo class="hnet-pill-logo" />
-              <span class="brand-sep" aria-hidden="true">/</span>
-              <span class="brand-prod">h-ui</span>
-            </div>
-
-            <span class="hdr-divider" aria-hidden="true" />
-
-            <div class="header-agent-chip">
-              <div class="header-avatar-wrap">
-                <AgentAvatar
-                  style={mascotStyle()}
-                  size="sm"
-                  mood={avatarMood()}
-                  provider={snapshot()?.selected_provider}
-                />
-                <Show when={mascotStyle() === "round"}>
-                  <span
-                    class={`presence-dot dot-${statusTone()}`}
-                    aria-hidden="true"
+            <div class="toolbar-title-stack">
+              <div class="toolbar-title-row">
+                <span class="mobile-nav-mascot" aria-hidden="true">
+                  <AgentAvatar
+                    style={mascotStyle()}
+                    size="xs"
+                    mood={avatarMood()}
+                    provider={snapshot()?.selected_provider}
                   />
-                </Show>
-              </div>
-
-              <div class="header-identity">
+                </span>
                 <span id="conn-badge" class="conn-badge">
                   {activeConnLabel()}
                 </span>
@@ -2103,26 +2025,35 @@ export function App() {
                   </select>
                 </Show>
               </div>
+              <div class="toolbar-subtitle-row">
+                <button
+                  id="conn-status"
+                  type="button"
+                  class={`status-pill status-${statusTone()} ${activeTurnId() ? "is-working-pill" : ""}`}
+                  aria-live="polite"
+                  title={
+                    activeTurnId()
+                      ? "Open Activity Bottle"
+                      : `Connection: ${statusLabel()}`
+                  }
+                  onClick={() => openPanelTo()}
+                >
+                  <span
+                    class={`status-dot ${activeTurnId() ? "is-pulsing" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span>{workingChipLabel()}</span>
+                </button>
+                <span class="tb-sub-meta">
+                  <span aria-hidden="true">·</span>
+                  <span>{modelEffortSummary().primary}</span>
+                  <Show when={modelEffortSummary().effort}>
+                    <span aria-hidden="true">·</span>
+                    <span>{modelEffortSummary().effort} effort</span>
+                  </Show>
+                </span>
+              </div>
             </div>
-
-            <button
-              id="conn-status"
-              type="button"
-              class={`status-pill status-${statusTone()} ${activeTurnId() ? "is-working-pill" : ""}`}
-              aria-live="polite"
-              title={
-                activeTurnId()
-                  ? "Open Activity Bottle"
-                  : `Connection: ${statusLabel()}`
-              }
-              onClick={() => openPanelTo()}
-            >
-              <span
-                class={`status-dot ${activeTurnId() ? "is-pulsing" : ""}`}
-                aria-hidden="true"
-              />
-              <span>{workingChipLabel()}</span>
-            </button>
           </div>
 
           <div class="header-right">
@@ -2130,20 +2061,16 @@ export function App() {
               <button
                 id="quick-controls-btn"
                 type="button"
-                class={`model-effort-pill ${popoverOpen() ? "is-open" : ""}`}
+                class={`model-effort-pill mac-cli-picker ${popoverOpen() ? "is-open" : ""}`}
                 aria-expanded={popoverOpen()}
                 aria-controls="quick-popover"
                 aria-label="Open quick session controls"
                 onClick={() => setPopoverOpen((v) => !v)}
               >
-                <Sparkles size={13} class="pill-spark" />
-                <span class="pill-model">{modelEffortSummary().primary}</span>
-                <Show when={modelEffortSummary().effort}>
-                  <span class="pill-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span class="pill-effort">{modelEffortSummary().effort}</span>
-                </Show>
+                <span class="cli-dot-badge" aria-hidden="true" />
+                <span class="pill-model">
+                  {snapshot()?.selected_provider || modelEffortSummary().primary}
+                </span>
                 <ChevronDown size={13} class="pill-chev" />
               </button>
 
@@ -2377,64 +2304,70 @@ export function App() {
               </Show>
             </div>
 
-            <Show when={snapshot()?.effective_actions.includes("history")}>
+            {/* Grouped Native macOS Toolbar Pill (Quick Controls | Theme | History) */}
+            <div class="mac-tb-pill-group">
               <button
-                id="mobile-history-btn"
                 type="button"
-                class={`icon-btn mobile-history-btn ${historyDrawerOpen() ? "is-active" : ""}`}
-                aria-expanded={historyDrawerOpen()}
-                aria-controls="history-drawer"
-                aria-label="Open history panel"
-                title="History"
-                onClick={() => {
-                  if (historyDrawerOpen()) {
-                    setHistoryDrawerOpen(false);
-                  } else {
-                    openHistoryDrawer();
-                  }
-                }}
+                class={`mac-tb-icon-btn ${popoverOpen() ? "is-active" : ""}`}
+                aria-label="Quick controls"
+                title="Quick controls"
+                onClick={() => setPopoverOpen((v) => !v)}
               >
-                <Clock size={16} />
+                <SlidersHorizontal size={14} />
+              </button>
+
+              <button
+                type="button"
+                class="mac-tb-icon-btn theme-header-btn"
+                aria-label={`Theme: ${themeMode()}`}
+                title={`Theme: ${themeMode()}`}
+                onClick={cycleTheme}
+              >
+                <Show
+                  when={themeMode() === "dark"}
+                  fallback={
+                    <Show when={themeMode() === "light"} fallback={<Monitor size={14} />}>
+                      <Sun size={14} />
+                    </Show>
+                  }
+                >
+                  <Moon size={14} />
+                </Show>
+              </button>
+
+              <Show when={snapshot()?.effective_actions.includes("history")}>
+                <button
+                  id="history-btn"
+                  type="button"
+                  class={`mac-tb-icon-btn toolbar-history-btn ${historyDrawerOpen() || activeStageTabId() === "history-all" ? "is-active" : ""}`}
+                  aria-expanded={historyDrawerOpen()}
+                  aria-controls="history-drawer"
+                  aria-label="Toggle history inspector"
+                  title="History inspector"
+                  onClick={() => {
+                    if (historyDrawerOpen()) {
+                      setHistoryDrawerOpen(false);
+                    } else {
+                      openHistoryDrawer();
+                    }
+                  }}
+                >
+                  <Clock size={14} />
+                </button>
+              </Show>
+            </div>
+
+            <Show when={activeTurnId() && activeTurnEntry()?.cancellable !== false}>
+              <button
+                type="button"
+                class="mac-tb-stop-btn"
+                disabled={Boolean(activeTurnEntry()?.stopping)}
+                onClick={() => void requestStop(activeTurnId())}
+              >
+                <Square size={10} />
+                <span>{activeTurnEntry()?.stopping ? "Stopping…" : "Stop"}</span>
               </button>
             </Show>
-
-            <button
-              type="button"
-              class="icon-btn theme-header-btn"
-              aria-label={`Theme: ${themeMode()}`}
-              title={`Theme: ${themeMode()}`}
-              onClick={cycleTheme}
-            >
-              <Show
-                when={themeMode() === "dark"}
-                fallback={
-                  <Show when={themeMode() === "light"} fallback={<Monitor size={15} />}>
-                    <Sun size={15} />
-                  </Show>
-                }
-              >
-                <Moon size={15} />
-              </Show>
-            </button>
-
-            <button
-              id="mobile-controls-btn"
-              type="button"
-              class="icon-btn"
-              aria-expanded={!panelCollapsed() || mobilePanelOpen()}
-              aria-controls="context-panel"
-              aria-label="Toggle workspace panel"
-              title="Toggle context panel"
-              onClick={() => {
-                if (window.matchMedia("(max-width: 1024px)").matches) {
-                  setMobilePanelOpen((v) => !v);
-                } else {
-                  setPanelCollapsed((v) => !v);
-                }
-              }}
-            >
-              <PanelRight size={17} />
-            </button>
           </div>
         </header>
 
@@ -3144,7 +3077,7 @@ export function App() {
                 rows={1}
                 placeholder={
                   snapshot()?.selected_provider
-                    ? `Message ${snapshot()!.selected_provider} in ${snapshot()!.startup_session}…`
+                    ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
                     : "Send a message…"
                 }
                 aria-label="Message prompt"
@@ -3161,6 +3094,12 @@ export function App() {
                   }
                 }}
               />
+
+              <Show when={snapshot()?.selected_provider}>
+                <span class="composer-cli-tag" aria-hidden="true">
+                  {snapshot()!.selected_provider}
+                </span>
+              </Show>
 
               <div class="composer-actions">
                 <Show
@@ -3200,82 +3139,7 @@ export function App() {
         </footer>
       </div>
 
-      {/* Desktop Resize Handle */}
-      <Show when={!panelCollapsed()}>
-        <button
-          type="button"
-          class="panel-resizer"
-          aria-label="Cycle context panel width"
-          title="Click to cycle inspector width"
-          onClick={cyclePanelWidth}
-        />
-      </Show>
-
-      {/* Mobile Backdrop */}
-      <Show when={mobilePanelOpen()}>
-        <div
-          class="overlay-backdrop mobile-panel-backdrop"
-          onClick={() => setMobilePanelOpen(false)}
-        />
-      </Show>
-
-      {/* Collapsible Right-Hand Context Panel */}
-      <ContextPanel
-        snapshot={snapshot()}
-        connectionLabel={activeConnLabel()}
-        statusLabel={statusLabel()}
-        statusTone={statusTone()}
-        avatarMood={avatarMood()}
-        mascotStyle={mascotStyle()}
-        onMascotChange={(s) => {
-          setMascotStyle(s);
-          pushToast(
-            s === "pill"
-              ? "Mascot: Pill + Activity Bottle"
-              : "Mascot: Round + Activity Ledger",
-            "info",
-            1800,
-          );
-        }}
-        themeMode={themeMode()}
-        onThemeChange={(m) => setThemeMode(m)}
-        busy={Boolean(activeTurnId())}
-        externalBusy={hasExternalBusy()}
-        sessionExpired={sessionExpired()}
-        activeTab={inspectorTab()}
-        onTabChange={handleTabChange}
-        mobileOpen={mobilePanelOpen()}
-        desktopCollapsed={panelCollapsed()}
-        onCloseMobile={() => setMobilePanelOpen(false)}
-        latestActivitySteps={latestAssistantEntry()?.steps || []}
-        latestActivityPhase={latestAssistantEntry()?.phase || null}
-        latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
-        usage={usage()}
-        usageLoading={usageLoading()}
-        usageError={usageError()}
-        onRefreshUsage={() => void loadUsage()}
-        onApplyCli={(val) =>
-          void applySetting(
-            "cli",
-            val,
-            (s) =>
-              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
-          )
-        }
-        onApplyModel={(val) => void applySetting("model", val)}
-        onApplyEffort={(val) => void applySetting("effort", val)}
-        onApplyMemory={(val) => void applySetting("memory", val)}
-        onToggleRecall={() => {
-          const cur = snapshot()?.tuning?.history_turns;
-          void applySetting("memory", cur === 0 ? null : 0);
-        }}
-        onToggleActivity={() =>
-          void applySetting("activity", !snapshot()?.activity_enabled)
-        }
-        onSignOut={() => void handleSignOut()}
-      />
-
-      {/* Left Slide-Over History Panel (anchored right of left dock on desktop; full-height sheet on mobile) */}
+      {/* Trailing Native macOS History Inspector (inline right column on desktop; full-height sheet on mobile) */}
       <HistoryDrawer
         open={historyDrawerOpen()}
         sessionName={snapshot()?.startup_session || "session"}
