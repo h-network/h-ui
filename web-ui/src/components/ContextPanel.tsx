@@ -8,6 +8,7 @@ import {
   LogOut,
   PanelLeft,
   RefreshCw,
+  Search,
   Settings,
   X,
 } from "lucide-solid";
@@ -64,6 +65,7 @@ interface ContextPanelProps {
 }
 
 const TEN_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const LIST_FILTER_THRESHOLD = 6;
 
 function formatCounterLabel(key: string): string {
   switch (key) {
@@ -108,6 +110,9 @@ function PillChamber(props: {
 
 export function ContextPanel(props: ContextPanelProps) {
   const [customModel, setCustomModel] = createSignal("");
+  const [cliFilter, setCliFilter] = createSignal("");
+  const [modelFilter, setModelFilter] = createSignal("");
+  const [effortFilter, setEffortFilter] = createSignal("");
 
   const actions = createMemo(
     () => new Set(props.snapshot?.effective_actions || []),
@@ -713,9 +718,14 @@ export function ContextPanel(props: ContextPanelProps) {
           <div class="card-head-row">
             <h3 class="card-heading">Session Controls</h3>
             <span class="card-sub">
-              {props.busy ? "Locked" : "Next prompt"}
+              {props.busy ? "Locked" : "Applies on next prompt"}
             </span>
           </div>
+          <p class="ctrl-next-hint">
+            {props.busy
+              ? "Controls unlock when the active turn finishes · applies on next prompt."
+              : "CLI, Model, Effort, and Memory changes apply on your next prompt."}
+          </p>
 
           <Show
             when={props.snapshot}
@@ -735,39 +745,130 @@ export function ContextPanel(props: ContextPanelProps) {
               const efforts = () => prov()?.efforts || [];
               const turnsMax = () => snap().history_limits?.turns_max || 0;
 
+              const filteredProviders = () => {
+                const all = usableProviders();
+                const q = cliFilter().trim().toLowerCase();
+                if (!q || all.length < LIST_FILTER_THRESHOLD) return all;
+                const cur = snap().selected_provider;
+                return all.filter(
+                  (p) => p.name.toLowerCase().includes(q) || p.name === cur,
+                );
+              };
+
+              const filteredModels = () => {
+                const all = modelChoices();
+                const q = modelFilter().trim().toLowerCase();
+                if (!q || all.length < LIST_FILTER_THRESHOLD) return all;
+                const cur = snap().tuning?.model || null;
+                return all.filter(
+                  (m) => m.toLowerCase().includes(q) || m === cur,
+                );
+              };
+
+              const filteredEfforts = () => {
+                const all = efforts();
+                const q = effortFilter().trim().toLowerCase();
+                if (!q || all.length < LIST_FILTER_THRESHOLD) return all;
+                const cur = snap().tuning?.effort;
+                return all.filter((eff) => {
+                  const lbl = eff === "" ? "cli default" : eff.toLowerCase();
+                  return lbl.includes(q) || eff === cur;
+                });
+              };
+
               return (
                 <div class="controls-stack">
                   <Show when={usableProviders().length > 0}>
-                    <label class="ctrl-row" id="cli-wrap">
-                      <span class="ctrl-label">CLI</span>
-                      <select
-                        id="cli-select"
-                        class="ctrl-select"
-                        aria-label="CLI provider"
-                        disabled={
-                          props.sessionExpired ||
-                          props.busy ||
-                          !actions().has("cli")
-                        }
-                        value={snap().selected_provider || ""}
-                        onChange={(e) => props.onApplyCli(e.currentTarget.value)}
+                    <div class="ctrl-block" id="cli-wrap">
+                      <Show
+                        when={usableProviders().length >= LIST_FILTER_THRESHOLD}
                       >
-                        <For each={usableProviders()}>
-                          {(p) => (
-                            <option
-                              value={p.name}
-                              selected={p.name === snap().selected_provider}
+                        <div class="ctrl-filter-wrap">
+                          <Search size={11} class="ctrl-filter-ico" />
+                          <input
+                            type="text"
+                            class="ctrl-filter-input"
+                            placeholder={`Filter CLIs (${usableProviders().length})…`}
+                            aria-label="Filter CLI list"
+                            value={cliFilter()}
+                            onInput={(e) => setCliFilter(e.currentTarget.value)}
+                          />
+                          <Show when={cliFilter().length > 0}>
+                            <button
+                              type="button"
+                              class="ctrl-filter-clear"
+                              aria-label="Clear CLI filter"
+                              onClick={() => setCliFilter("")}
                             >
-                              {p.name}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </label>
+                              <X size={11} />
+                            </button>
+                          </Show>
+                        </div>
+                      </Show>
+                      <label class="ctrl-row">
+                        <span class="ctrl-label">CLI</span>
+                        <select
+                          id="cli-select"
+                          class="ctrl-select"
+                          aria-label="CLI provider"
+                          disabled={
+                            props.sessionExpired ||
+                            props.busy ||
+                            !actions().has("cli")
+                          }
+                          value={snap().selected_provider || ""}
+                          onChange={(e) =>
+                            props.onApplyCli(e.currentTarget.value)
+                          }
+                        >
+                          <For each={filteredProviders()}>
+                            {(p) => (
+                              <option
+                                value={p.name}
+                                selected={p.name === snap().selected_provider}
+                              >
+                                {p.name}
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </label>
+                    </div>
                   </Show>
 
                   <Show when={fixedModel() || canEditModel()}>
                     <div class="ctrl-block" id="model-wrap">
+                      <Show
+                        when={
+                          canEditModel() &&
+                          modelChoices().length >= LIST_FILTER_THRESHOLD
+                        }
+                      >
+                        <div class="ctrl-filter-wrap">
+                          <Search size={11} class="ctrl-filter-ico" />
+                          <input
+                            id="model-filter-input"
+                            type="text"
+                            class="ctrl-filter-input"
+                            placeholder={`Filter models (${modelChoices().length})…`}
+                            aria-label="Filter model list"
+                            value={modelFilter()}
+                            onInput={(e) =>
+                              setModelFilter(e.currentTarget.value)
+                            }
+                          />
+                          <Show when={modelFilter().length > 0}>
+                            <button
+                              type="button"
+                              class="ctrl-filter-clear"
+                              aria-label="Clear model filter"
+                              onClick={() => setModelFilter("")}
+                            >
+                              <X size={11} />
+                            </button>
+                          </Show>
+                        </div>
+                      </Show>
                       <div class="ctrl-row">
                         <span class="ctrl-label">Model</span>
                         <Show when={fixedModel()}>
@@ -789,7 +890,7 @@ export function ContextPanel(props: ContextPanelProps) {
                             <option value="" selected={!snap().tuning?.model}>
                               Service default
                             </option>
-                            <For each={modelChoices()}>
+                            <For each={filteredModels()}>
                               {(m) => (
                                 <option
                                   value={m}
@@ -841,6 +942,33 @@ export function ContextPanel(props: ContextPanelProps) {
 
                   <Show when={efforts().length > 0}>
                     <div class="ctrl-block" id="effort-wrap">
+                      <Show
+                        when={efforts().length >= LIST_FILTER_THRESHOLD}
+                      >
+                        <div class="ctrl-filter-wrap">
+                          <Search size={11} class="ctrl-filter-ico" />
+                          <input
+                            type="text"
+                            class="ctrl-filter-input"
+                            placeholder={`Filter effort (${efforts().length})…`}
+                            aria-label="Filter effort list"
+                            value={effortFilter()}
+                            onInput={(e) =>
+                              setEffortFilter(e.currentTarget.value)
+                            }
+                          />
+                          <Show when={effortFilter().length > 0}>
+                            <button
+                              type="button"
+                              class="ctrl-filter-clear"
+                              aria-label="Clear effort filter"
+                              onClick={() => setEffortFilter("")}
+                            >
+                              <X size={11} />
+                            </button>
+                          </Show>
+                        </div>
+                      </Show>
                       <div class="ctrl-row">
                         <span class="ctrl-label">Effort</span>
                         <select
@@ -874,7 +1002,7 @@ export function ContextPanel(props: ContextPanelProps) {
                           >
                             Service default
                           </option>
-                          <For each={efforts()}>
+                          <For each={filteredEfforts()}>
                             {(eff) => (
                               <option
                                 value={eff}

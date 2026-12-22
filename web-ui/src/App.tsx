@@ -22,6 +22,7 @@ import {
   PanelLeft,
   Plus,
   RotateCw,
+  Search,
   SlidersHorizontal,
   Square,
   Sun,
@@ -162,6 +163,9 @@ export function App() {
   const [mascotStyle, setMascotStyle] = createSignal<MascotStyle>("pill");
   const [recentSuccess, setRecentSuccess] = createSignal(false);
   const [popoverOpen, setPopoverOpen] = createSignal(false);
+  const [popCliFilter, setPopCliFilter] = createSignal("");
+  const [popModelFilter, setPopModelFilter] = createSignal("");
+  const [popEffortFilter, setPopEffortFilter] = createSignal("");
 
   const [panelCollapsed, setPanelCollapsed] = createSignal(false);
   const [panelSize, setPanelSize] = createSignal<"sm" | "md" | "lg">("md");
@@ -2155,9 +2159,12 @@ export function App() {
                   aria-label="Quick session controls"
                 >
                   <div class="pop-head">
-                    <span class="pop-title">
-                      Quick Controls · {snapshot()?.startup_session || "session"}
-                    </span>
+                    <div>
+                      <div class="pop-title">
+                        Quick Controls · {snapshot()?.startup_session || "session"}
+                      </div>
+                      <div class="pop-sub-hint">Applies on next prompt</div>
+                    </div>
                     <span class={`chip-status chip-${statusTone()}`}>
                       <span class="chip-dot" aria-hidden="true" />
                       {statusLabel()}
@@ -2181,105 +2188,264 @@ export function App() {
                       const efforts = prov?.efforts || [];
                       const recallOn = snap().tuning?.history_turns !== 0;
 
+                      const filteredUsable = () => {
+                        const q = popCliFilter().trim().toLowerCase();
+                        if (!q || usable.length < 6) return usable;
+                        return usable.filter(
+                          (p) =>
+                            p.name.toLowerCase().includes(q) ||
+                            p.name === snap().selected_provider,
+                        );
+                      };
+                      const filteredModels = () => {
+                        const q = popModelFilter().trim().toLowerCase();
+                        if (!q || models.length < 6) return models;
+                        return models.filter(
+                          (m) =>
+                            m.toLowerCase().includes(q) ||
+                            m === snap().tuning?.model,
+                        );
+                      };
+                      const filteredEfforts = () => {
+                        const q = popEffortFilter().trim().toLowerCase();
+                        if (!q || efforts.length < 6) return efforts;
+                        return efforts.filter((eff) => {
+                          const lbl =
+                            eff === "" ? "cli default" : eff.toLowerCase();
+                          return lbl.includes(q) || eff === snap().tuning?.effort;
+                        });
+                      };
+
                       return (
                         <div class="controls-stack">
                           <Show when={usable.length > 0 && actions.has("cli")}>
-                            <label class="ctrl-row">
-                              <span class="ctrl-label">CLI</span>
-                              <select
-                                class="ctrl-select"
-                                aria-label="Quick CLI"
-                                disabled={
-                                  sessionExpired() || Boolean(activeTurnId())
-                                }
-                                value={snap().selected_provider || ""}
-                                onChange={(e) =>
-                                  void applySetting(
-                                    "cli",
-                                    e.currentTarget.value,
-                                    (s) =>
-                                      `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
-                                  )
-                                }
-                              >
-                                <For each={usable}>
-                                  {(p) => (
-                                    <option
-                                      value={p.name}
-                                      selected={
-                                        p.name === snap().selected_provider
-                                      }
+                            <div class="ctrl-block">
+                              <Show when={usable.length >= 6}>
+                                <div class="ctrl-filter-wrap">
+                                  <Search size={11} class="ctrl-filter-ico" />
+                                  <input
+                                    type="text"
+                                    class="ctrl-filter-input"
+                                    placeholder={`Filter CLIs (${usable.length})…`}
+                                    aria-label="Filter quick CLI list"
+                                    value={popCliFilter()}
+                                    onInput={(e) =>
+                                      setPopCliFilter(e.currentTarget.value)
+                                    }
+                                  />
+                                  <Show when={popCliFilter().length > 0}>
+                                    <button
+                                      type="button"
+                                      class="ctrl-filter-clear"
+                                      aria-label="Clear quick CLI filter"
+                                      onClick={() => setPopCliFilter("")}
                                     >
-                                      {p.name}
-                                    </option>
-                                  )}
-                                </For>
-                              </select>
-                            </label>
+                                      <X size={11} />
+                                    </button>
+                                  </Show>
+                                </div>
+                              </Show>
+                              <label class="ctrl-row">
+                                <span class="ctrl-label">CLI</span>
+                                <select
+                                  class="ctrl-select"
+                                  aria-label="Quick CLI"
+                                  disabled={
+                                    sessionExpired() || Boolean(activeTurnId())
+                                  }
+                                  value={snap().selected_provider || ""}
+                                  onChange={(e) =>
+                                    void applySetting(
+                                      "cli",
+                                      e.currentTarget.value,
+                                      (s) =>
+                                        `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                                    )
+                                  }
+                                >
+                                  <For each={filteredUsable()}>
+                                    {(p) => (
+                                      <option
+                                        value={p.name}
+                                        selected={
+                                          p.name === snap().selected_provider
+                                        }
+                                      >
+                                        {p.name}
+                                      </option>
+                                    )}
+                                  </For>
+                                </select>
+                              </label>
+                            </div>
                           </Show>
 
                           <Show
                             when={prov && actions.has("model") && !prov.model_fixed}
                           >
-                            <label class="ctrl-row">
-                              <span class="ctrl-label">Model</span>
-                              <select
-                                class="ctrl-select"
-                                aria-label="Quick model"
-                                disabled={
-                                  sessionExpired() || Boolean(activeTurnId())
-                                }
-                                value={snap().tuning?.model || ""}
-                                onChange={(e) =>
-                                  void applySetting(
-                                    "model",
-                                    e.currentTarget.value || null,
-                                  )
-                                }
-                              >
-                                <option
-                                  value=""
-                                  selected={!snap().tuning?.model}
-                                >
-                                  Service default
-                                </option>
-                                <For each={models}>
-                                  {(m) => (
-                                    <option
-                                      value={m}
-                                      selected={snap().tuning?.model === m}
+                            <div class="ctrl-block">
+                              <Show when={models.length >= 6}>
+                                <div class="ctrl-filter-wrap">
+                                  <Search size={11} class="ctrl-filter-ico" />
+                                  <input
+                                    id="quick-model-filter"
+                                    type="text"
+                                    class="ctrl-filter-input"
+                                    placeholder={`Filter models (${models.length})…`}
+                                    aria-label="Filter quick model list"
+                                    value={popModelFilter()}
+                                    onInput={(e) =>
+                                      setPopModelFilter(e.currentTarget.value)
+                                    }
+                                  />
+                                  <Show when={popModelFilter().length > 0}>
+                                    <button
+                                      type="button"
+                                      class="ctrl-filter-clear"
+                                      aria-label="Clear quick model filter"
+                                      onClick={() => setPopModelFilter("")}
                                     >
-                                      {m}
-                                    </option>
-                                  )}
-                                </For>
-                              </select>
-                            </label>
+                                      <X size={11} />
+                                    </button>
+                                  </Show>
+                                </div>
+                              </Show>
+                              <label class="ctrl-row">
+                                <span class="ctrl-label">Model</span>
+                                <select
+                                  class="ctrl-select"
+                                  aria-label="Quick model"
+                                  disabled={
+                                    sessionExpired() || Boolean(activeTurnId())
+                                  }
+                                  value={snap().tuning?.model || ""}
+                                  onChange={(e) =>
+                                    void applySetting(
+                                      "model",
+                                      e.currentTarget.value || null,
+                                    )
+                                  }
+                                >
+                                  <option
+                                    value=""
+                                    selected={!snap().tuning?.model}
+                                  >
+                                    Service default
+                                  </option>
+                                  <For each={filteredModels()}>
+                                    {(m) => (
+                                      <option
+                                        value={m}
+                                        selected={snap().tuning?.model === m}
+                                      >
+                                        {m}
+                                      </option>
+                                    )}
+                                  </For>
+                                </select>
+                              </label>
+                            </div>
                           </Show>
 
                           <Show when={efforts.length > 0 && actions.has("effort")}>
-                            <div class="ctrl-row">
-                              <span class="ctrl-label">Effort</span>
-                              <div class="seg-pills-3" role="group">
-                                <For each={efforts.slice(0, 3)}>
-                                  {(eff) => (
+                            <Show
+                              when={efforts.length >= 6}
+                              fallback={
+                                <div class="ctrl-row">
+                                  <span class="ctrl-label">Effort</span>
+                                  <div class="seg-pills-3" role="group">
+                                    <For each={efforts.slice(0, 3)}>
+                                      {(eff) => (
+                                        <button
+                                          type="button"
+                                          class={`seg-pill-btn ${snap().tuning?.effort === eff ? "is-active" : ""}`}
+                                          disabled={
+                                            sessionExpired() ||
+                                            Boolean(activeTurnId())
+                                          }
+                                          onClick={() =>
+                                            void applySetting("effort", eff)
+                                          }
+                                        >
+                                          {eff || "CLI"}
+                                        </button>
+                                      )}
+                                    </For>
+                                  </div>
+                                </div>
+                              }
+                            >
+                              <div class="ctrl-block">
+                                <div class="ctrl-filter-wrap">
+                                  <Search size={11} class="ctrl-filter-ico" />
+                                  <input
+                                    type="text"
+                                    class="ctrl-filter-input"
+                                    placeholder={`Filter effort (${efforts.length})…`}
+                                    aria-label="Filter quick effort list"
+                                    value={popEffortFilter()}
+                                    onInput={(e) =>
+                                      setPopEffortFilter(e.currentTarget.value)
+                                    }
+                                  />
+                                  <Show when={popEffortFilter().length > 0}>
                                     <button
                                       type="button"
-                                      class={`seg-pill-btn ${snap().tuning?.effort === eff ? "is-active" : ""}`}
-                                      disabled={
-                                        sessionExpired() ||
-                                        Boolean(activeTurnId())
-                                      }
-                                      onClick={() =>
-                                        void applySetting("effort", eff)
+                                      class="ctrl-filter-clear"
+                                      aria-label="Clear quick effort filter"
+                                      onClick={() => setPopEffortFilter("")}
+                                    >
+                                      <X size={11} />
+                                    </button>
+                                  </Show>
+                                </div>
+                                <label class="ctrl-row">
+                                  <span class="ctrl-label">Effort</span>
+                                  <select
+                                    class="ctrl-select"
+                                    aria-label="Quick effort"
+                                    disabled={
+                                      sessionExpired() || Boolean(activeTurnId())
+                                    }
+                                    value={
+                                      snap().tuning?.effort === null ||
+                                      snap().tuning?.effort === undefined
+                                        ? "__service_default__"
+                                        : snap().tuning?.effort || ""
+                                    }
+                                    onChange={(e) => {
+                                      const raw = e.currentTarget.value;
+                                      void applySetting(
+                                        "effort",
+                                        raw === "__service_default__"
+                                          ? null
+                                          : raw,
+                                      );
+                                    }}
+                                  >
+                                    <option
+                                      value="__service_default__"
+                                      selected={
+                                        snap().tuning?.effort === null ||
+                                        snap().tuning?.effort === undefined
                                       }
                                     >
-                                      {eff || "CLI"}
-                                    </button>
-                                  )}
-                                </For>
+                                      Service default
+                                    </option>
+                                    <For each={filteredEfforts()}>
+                                      {(eff) => (
+                                        <option
+                                          value={eff}
+                                          selected={snap().tuning?.effort === eff}
+                                        >
+                                          {eff === "" ? "CLI default" : eff}
+                                        </option>
+                                      )}
+                                    </For>
+                                  </select>
+                                </label>
                               </div>
-                            </div>
+                            </Show>
                           </Show>
 
                           <div class="toggle-grid">
@@ -2356,7 +2522,7 @@ export function App() {
                   </Show>
 
                   <div class="pop-foot">
-                    <span>Applied on next prompt</span>
+                    <span>Applies on next prompt</span>
                     <button
                       type="button"
                       class="pop-kbd-btn"
