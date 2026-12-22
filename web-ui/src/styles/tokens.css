@@ -41,6 +41,11 @@
   --pill-outline: rgba(255, 255, 255, 0.14);
   --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
 
+  /* H-Network Official Brand Mark Tokens (never system accent #0a84ff) */
+  --hnet-logo-ink: #f8fafc;
+  --hnet-logo-muted: rgba(248, 250, 252, 0.56);
+  --hnet-dock-border: rgba(248, 250, 252, 0.22);
+
   /* macOS System Blue Accent */
   --accent: #0a84ff;
   --accent-text: #409cff;
@@ -207,6 +212,10 @@
     --pill-outline: rgba(0, 0, 0, 0.13);
     --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.90);
 
+    --hnet-logo-ink: #0a0e1a;
+    --hnet-logo-muted: rgba(10, 14, 26, 0.54);
+    --hnet-dock-border: rgba(10, 14, 26, 0.18);
+
     --accent: #007aff;
     --accent-text: #0066d6;
     --accent-soft: rgba(0, 122, 255, 0.11);
@@ -292,6 +301,10 @@
   --pill-outline: rgba(0, 0, 0, 0.13);
   --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.90);
 
+  --hnet-logo-ink: #0a0e1a;
+  --hnet-logo-muted: rgba(10, 14, 26, 0.54);
+  --hnet-dock-border: rgba(10, 14, 26, 0.18);
+
   --accent: #007aff;
   --accent-text: #0066d6;
   --accent-soft: rgba(0, 122, 255, 0.11);
@@ -341,4 +354,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --hnet-logo-ink: #f8fafc;
+  --hnet-logo-muted: rgba(248, 250, 252, 0.56);
+  --hnet-dock-border: rgba(248, 250, 252, 0.22);
 }
