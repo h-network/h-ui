@@ -29,6 +29,8 @@ struct UserMessage: Identifiable, Equatable {
     let id = UUID()
     var text: String
     var turnID: String?
+    /// "Sent via Claude (High)", captured when the message was sent.
+    var via: String?
     /// Set when the gateway refused the message; it was never sent.
     var refusal: String?
     var date = Date()
@@ -47,6 +49,7 @@ struct AssistantTurn: Identifiable, Equatable {
     var storageFailed = false
     var canCheckStatus = false
     var checking = false
+    var usageText: String?
     var date = Date()
 
     var isActive: Bool { !phase.isFinal }
@@ -107,8 +110,9 @@ final class ChatStore {
     // MARK: Local changes
 
     @discardableResult
-    func addUser(_ text: String) -> UUID {
-        let message = UserMessage(text: text)
+    func addUser(_ text: String, via: String? = nil) -> UUID {
+        var message = UserMessage(text: text)
+        message.via = via
         entries.append(.user(message))
         tick += 1
         return message.id
@@ -138,6 +142,8 @@ final class ChatStore {
         entries.append(.assistant(turn))
         tick += 1
     }
+
+    func setUsage(_ turnID: String, _ text: String?) { update(turnID) { $0.usageText = text } }
 
     func beginCheck(_ turnID: String) { update(turnID) { $0.checking = true; $0.canCheckStatus = false } }
 

@@ -1,69 +1,77 @@
 # h-ui for macOS
 
-A standalone native app: one window, the packaged web front end, and a native gateway that talks directly to a remote h-agent. There is no h-ui gateway process, no Python and no listener on the Mac. The same Swift sources (`desktop/shared`) are meant to carry the iOS app later.
+A native SwiftUI app for one remote h-agent. It talks to the agent's `/api/v1` directly over `URLSession` and draws replies with native views. There is no gateway process, no Python, no listener on the Mac and no web view. The Swift sources in `desktop/shared` carry the iPad and iPhone apps later; `desktop/macos` is the thin macOS shell.
 
-Status: unsigned development build. Signing, notarisation and iOS wait for the architect's confirmation.
+Visual design follows the approved mockups in [`mockups/mac-native`](mockups/mac-native/README.md): system materials, system controls and SF type, with the pill mascot, the Activity Bottle and the recall meter drawn as SwiftUI shapes.
 
-## Choice: plain Swift and WKWebView
+Status: unsigned development build. Signing, notarisation and the iPad and iPhone shells wait for the architect's confirmation.
 
-| | Swift + WKWebView | Tauri |
-| --- | --- | --- |
-| Toolchain | Xcode's `swiftc`, nothing else | Rust, Node and a Tauri CLI on the build Mac |
-| Keychain, URLSession, SSE | Native, no bridge | Plugins or a JS bridge into the webview |
-| Webview attack surface | No script bridge at all | Tauri's IPC is on by default and has to be locked down |
-| iOS | Same `shared` sources | Mobile support is younger and brings its own project layout |
-| Build | One shell script, no Xcode project | Cargo plus bundler |
+![Main window](screenshots/macos-main.png)
 
-Swift wins because the one thing the app must do well, keep a bearer away from a web page, is easiest when the page has no channel to native code. The page only ever sees `hui://app/`.
+## Layout
 
-## Shape
+| Area | Native control |
+| --- | --- |
+| Window | `NavigationSplitView` with the system sidebar material, unified toolbar |
+| Sidebar | Agent card with the pill mascot (left half the CLI colour, right half the live state), **Activity Bottle** (the 12 newest steps, falling / settled / failed), **Usage** (last run tokens, duration, 16-segment recall meter), **Session settings** (effort, memory recall, model, server) |
+| Toolbar | CLI menu, Quick Controls popover (model, effort, memory, activity), dictation, history toggle, Stop |
+| Conversation | `ScrollView` with `LazyVStack`, follows the newest text unless scrolled up, text selection, system overlay scrollers |
+| Cards | Code card with copy and light syntax colouring; table card with status dots; Mermaid flowcharts drawn natively with a Preview / Code switch and Quick Look; cards sit side by side when there is room |
+| Composer | Bar-material composer, Return sends, Shift+Return adds a line, system dictation, Stop replaces Send while a run is active |
+| History | Trailing `.inspector` with search over the loaded pages, newest first, *Load older…* |
+| Connect | Native sheet: server URL, token (Keychain), notifications switch |
+| Menus | `File`, `Edit`, `View`, **Agent** (Send ⌘↩, Stop ⌘., CLI ⌘1–⌘9, memory recall, activity bottle, history ⇧⌘H, check status ⌘R, connect ⇧⌘K, disconnect ⌥⌘D), `Window`, `Help` |
+| Menu bar | `MenuBarExtra` pill (idle, working with a count, error) and a status popover |
+| Notifications | `UserNotifications` banners with Reply and Open actions; Dock badge for running or needs-attention |
+
+Mermaid previews cover `graph` / `flowchart` diagrams. Other diagram types stay as code. Nothing runs script and nothing is loaded from the network to draw them.
+
+## Architecture
 
 ```
-WKWebView  ──hui://app/──▶  AppSchemeHandler ─▶ AppGateway ─▶ Controller ─▶ AgentBackend ──HTTPS──▶ h-agent /api/v1
- (bundled h_ui/surfaces/web/static)                   │            │            (HAgentBackend)
-                                                      └─ Feed ◀────┘   StateStore (private checkpoint)
+SwiftUI views ── AppModel ── Controller (actor) ── AgentBackend ──HTTPS──▶ h-agent /api/v1
+ (shared UI)      │   │           │                (HAgentBackend)
+                  │   └ ChatStore  └ StateStore (private checkpoint)
+                  └ Keychain profile
 ```
 
-- **Assets.** `index.html`, `app.js` and `app.css` are copied from `h_ui/surfaces/web/static` into `Contents/Resources/web` at build time and served by the scheme handler. Nothing in `web-ui/` is touched.
-- **`AppGateway`** is the native replacement for `h_ui.surfaces.web`: the same fixed same-origin routes the front end already calls (`/api/session`, `/api/connections`, `/api/connections/agent/{snapshot,usage,history,events,send,stop,check,cli,model,effort,memory,activity}`), the same JSON bodies and the same SSE frames and cursors. It is a port of `gateway.py`, `events.py` and `policy.py`. It is not a proxy: a request that is not one of those routes is a 404, and no URL ever comes from the page.
-- **`Controller`** ports `h_ui.core.Controller`: one turn slot, durable duplicate keys, revision checks, cancel, usage, uncertain outcomes and recovery. It is a Swift actor where the Python uses a lock; every state change is one synchronous step and network waits happen outside it.
-- **`AgentBackend`** is the seam to the agent. `HAgentBackend` speaks the h-agent single-serve `/api/v1` (capabilities, runs, run events over SSE, run lookup, cancel, history), ported from `h_ui/core/adapter.py`. `HMeshBackend` is a stub slot for the h-mesh office API (REST v2); it answers every call with "not supported" and encodes no guess about that contract.
-- **`Feed`** reduces controller events into the snapshot, the current turn and a bounded replay window (512 frames or 4 MiB), exactly as `events.py` does, so reconnects with `Last-Event-ID` or `?after=` behave the same.
+- **`AgentBackend`** is the seam to the agent. `HAgentBackend` speaks the h-agent single-serve `/api/v1` (capabilities, runs, run events over SSE, lookup, cancel, history), ported from `h_ui/core/adapter.py`. `HMeshBackend` is a stub slot for the h-mesh office API (REST v2); it says "not supported" and encodes no guess about that contract.
+- **`Controller`** ports `h_ui.core.Controller`: one turn slot, durable duplicate keys, revision checks, cancel, usage, uncertain outcomes and recovery. It is a Swift actor where the Python uses a lock: every state change is one synchronous step and network waits happen outside it. The same fixed texts and error codes are kept.
+- **`ChatStore`** reduces controller events into what the conversation shows: one active turn, activity capped at 12 steps, the draft is the current text segment, the terminal text is authoritative.
 - **`StateStore`** keeps the same private checkpoint as the Python client: selection, tuning, revision, the last 512 duplicate keys and a pending turn reference. No prompts, replies or credentials. One file per server and session, mode 0600 in a 0700 folder under `~/Library/Application Support/H-UI/state`.
+- **`Feed`** (the browser event reducer, kept from the web gateway port) is not used by the native views.
+
+Source layout: `desktop/shared/Sources/Core` (JSON, models, backend, controller, stores; no UI framework), `desktop/shared/Sources/UI` (SwiftUI views and models; platform calls only in `Platform.swift`), `desktop/macos/Sources` (app, commands, menu-bar pill, development snapshot hook).
 
 ## Security properties
 
-- The webview loads only `hui://app/`. The navigation delegate cancels everything else; `http`, `https` and `mailto` links the user clicks open in the default browser. `window.open` is refused (external links go to the browser). A WebKit content rule list blocks every other load as a second line, and fails closed: if it cannot be compiled nothing is loaded.
-- The page has no script bridge (`WKScriptMessageHandler` is not used) and no persistent website data (`WKWebsiteDataStore.nonPersistent()`). Camera and microphone requests are denied.
-- Responses carry the same headers as the Python gateway: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin` and the strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`).
-- The backend bearer is read from the Keychain, held by `HAgentBackend` and written only into the `Authorization` header of its own requests. It is never in a URL, a response, a log or the web page. Redirects from the agent are refused so the bearer cannot follow one to another host. TLS failures are never bypassed.
-- The server address must be `https://`. Plain `http://` is accepted only for `127.0.0.1` and `localhost`, for trying a local agent. No user info, path or query.
-- Request handling keeps the Python limits: strict JSON (no duplicate keys, no floats, no unpaired surrogates), 160 KiB for send and 4 KiB otherwise, UTF-8 JSON content type, exact field sets, at most four event streams.
-- Sessions: the page logs in by exchanging a per-load one-time launch token (`#launch=…`) for a CSRF secret, as today, so the front end needs no change. There is no cookie. The token is generated natively for every page load and is only ever visible inside the app. Sign-out in the web app ends that session; the app then reloads with a new token. The idle and absolute expiry of the browser deployment do not apply: the scheme is reachable only by this webview.
-- A lost submission is never retried (a 503 or dropped connection becomes an *uncertain* turn with the fixed "Run outcome unknown" text). A 409 busy from the agent is shown as busy. Status lookups happen only when the operator asks.
+- The app loads no web content. Reply text is rendered by native views; links go to the default browser or mail client only for `http`, `https` and `mailto`.
+- The backend bearer is read from the Keychain, held by `HAgentBackend` and written only into the `Authorization` header of its own requests. It is never in a URL, a log or a view. Redirects from the agent are refused so the bearer cannot follow one to another host. TLS failures are never bypassed.
+- The server address must be `https://`. Plain `http://` is accepted only for `127.0.0.1` and `localhost`, to try a local agent. No user info, path or query.
+- A lost submission is never retried: a dropped connection or 5xx becomes an *uncertain* turn with the fixed "Run outcome unknown" text. A 409 busy from the agent is shown as busy. Status lookups happen only when the operator asks.
+- Notifications say that a run ended and quote the operator's own prompt. They never contain the reply.
+- The only preference stored outside the Keychain is the notifications switch (`UserDefaults`); the window frame is kept by AppKit.
 
 ## States
 
-The wrapper shows a native page for what the web app cannot show itself, with fixed text only:
+Fixed text only, never raw server text:
 
 | State | When | Actions |
 | --- | --- | --- |
-| Connect to an h-agent | No saved connection, or the saved one is invalid | Connect… |
+| Connect to an h-agent | No saved connection | Connect… |
 | Connecting | Discovering capabilities | none |
-| Server unreachable | Connection refused, DNS, timeout, network down | Retry, Edit Connection…, Disconnect |
+| Server unreachable | Refused, DNS, timeout, network down | Retry, Edit Connection…, Disconnect |
 | Certificate not trusted | TLS error. Never bypassed | Retry, Edit Connection…, Disconnect |
-| Token refused | 401 or 403 from the agent | Edit Connection…, Disconnect |
-| Not a compatible h-agent | Capabilities are missing or not shaped as the contract requires | Retry, Edit Connection…, Disconnect |
+| Token refused | 401 or 403 | Edit Connection…, Disconnect |
+| Not a compatible h-agent | Capabilities missing or misshapen | Retry, Edit Connection…, Disconnect |
 
-Busy, uncertain, stopping, rejected and storage-failed runs are turn states of the web app itself, driven by the gateway's events exactly as in the browser deployment.
+Busy, uncertain, stopping, rejected and storage-failed runs show inside the conversation: a busy notice, an *Unknown* badge with **Check status**, a *Stopping…* state and so on.
 
 ## Connection settings
 
-On first run a sheet asks for the **server address** and the **access token**. Both go into the login Keychain (service `nl.h-network.h-ui`, accessible when unlocked, this device only). Nothing is written to files or UserDefaults. `Server ▸ Edit Connection…` changes them; `Server ▸ Disconnect and Forget Server…` deletes both items. The window frame is the only value stored in preferences.
+On first run the Connect sheet asks for the server address and the access token. Both go into the login Keychain (service `nl.h-network.h-ui`, accessible when unlocked, this device only). `Agent ▸ Connect to Server…` edits them; `Agent ▸ Disconnect Session` deletes both items after confirmation.
 
-For development, `H_UI_AGENT_URL` and `H_UI_AGENT_TOKEN` in the environment replace the Keychain and are never written back.
-
-The pairing protocol for a standalone profile is not designed yet. It will replace the token field behind `ProfileStore` and `HAgentBackend.init`, nowhere else.
+For development, `H_UI_AGENT_URL` and `H_UI_AGENT_TOKEN` in the environment replace the Keychain and are never written back. The pairing protocol for a standalone profile is not designed yet; it will replace the token field behind `ProfileStore` and `HAgentBackend.init`.
 
 ## Build and run
 
@@ -75,7 +83,7 @@ desktop/macos/build.sh --test     # compiles and runs the Swift self-test
 open desktop/macos/build/H-UI.app
 ```
 
-`build.sh` calls `swiftc` directly (no Xcode project), copies the front end and notices, renders the Dock icon from the pill logo and applies an **ad-hoc** code signature, which arm64 requires to run. It uses no signing identity and does no notarisation. A rebuild changes the code hash, so macOS may ask once more for Keychain access.
+`build.sh` calls `swiftc` directly (no Xcode project), targets macOS 15 on the building Mac's architecture, renders the Dock icon (the pill mascot on the H-Network navy), copies the notices and applies an **ad-hoc** code signature, which arm64 requires to run. It uses no signing identity and does no notarisation. A rebuild changes the code hash, so macOS may ask once more for Keychain access.
 
 ### Trying it without an agent
 
@@ -86,19 +94,22 @@ python3 -I desktop/macos/Tests/mock_agent.py --port 8765 --token "$(openssl rand
 H_UI_AGENT_URL=http://127.0.0.1:8765 H_UI_AGENT_TOKEN=… open -a desktop/macos/build/H-UI.app
 ```
 
-Prompts: `slow` runs until stopped, `fail` fails, anything else answers `echo: <prompt>`.
+Prompts: `rich` answers with markdown (list, code, table), `slow` runs until stopped, `fail` fails, anything else answers `echo: <prompt>`.
+
+### Screenshots
+
+Over SSH `screencapture` is refused (no screen-recording permission). `SNAPSHOTS=1 desktop/macos/build.sh` builds a development variant that reads commands from `$H_UI_SNAPSHOT_DIR/cmd` (`send TEXT`, `history on|off`, `host on|off`, `connect`, `stop`, `reconnect`, `shot NAME`, `wait N`) and writes PNGs of its own windows. The hook is compiled out of normal builds.
 
 ### Tests
 
-- `desktop/macos/build.sh --test` runs `Tests/selftest.swift` against the shared sources with a scripted backend: JSON, address and origin rules, the full gateway route table, login, snapshot shape, send, duplicate and stale-revision handling, event replay and reset, usage, history, settings validation, an uncertain submit that is never retried, and sign-out.
-- `python -m tools.run_tests` includes `tests/test_desktop_sources.py`, which checks without a Mac that the Swift route table matches the Python gateway, the response headers match, the wrapper opens no listener, the bearer appears only in `Backend.swift`, and the bundle metadata is well formed.
+- `desktop/macos/build.sh --test` runs `Tests/selftest.swift` on the shared sources with a scripted backend: JSON, address rules, the controller through the reducer (send, duplicate, stale revision, usage, history, settings, an uncertain submit that is never retried) and the Markdown block parser.
+- `python -m tools.run_tests` includes `tests/test_desktop_sources.py`, which checks without a Mac that no web view or listener exists, secrets stay in the Keychain and the bearer in `Backend.swift`, `Core` imports no UI framework, platform calls stay in `Platform.swift`, notifications never carry reply text, and the bundle metadata is well formed.
 
 ## Limits
 
-- Needs macOS 13 or later (arm64 or x86_64, per the building Mac).
-- The front end is the committed build of the branch this was cut from. Rebuild the app after the web front end changes.
-- Run state lives in the agent. The app's checkpoint only remembers selections and a pending turn reference, so a run started on the Mac and still going when the app quits shows as *uncertain* on the next start, with a status check, as in the browser deployment.
-- The webview keeps no cookies or storage. Quitting and reopening starts a fresh page session; the connection comes from the Keychain.
-- Quitting asks the gateway to cancel a run this app started, with the three second budget the Python gateway uses.
-- Event streams are served by polling the in-process feed every 40 ms. That is simple and cheap on a Mac; iOS may want a wake-up signal instead.
-- Not yet done: signing, notarisation, a bundled update path and iOS (it will reuse `desktop/shared` and add a UIKit shell).
+- Needs macOS 15 or later.
+- Run state lives in the agent. The checkpoint only remembers selections and a pending turn reference, so a run started on the Mac and still going when the app quits shows as *uncertain* on the next start, with **Check status**.
+- Quitting asks the controller to cancel a run this app started, with the three second budget the Python gateway used. Closing the window does not quit: the menu-bar pill keeps the app (and a running turn) alive.
+- Dictation uses the system's. `⌥Space` is the default shortcut and may collide with another app's.
+- The data model is single-connection today. Multiple connections (one controller and one chat store each, aggregated for the pill and notifications) are planned.
+- Not yet done: signing, notarisation, the iPad and iPhone shells.

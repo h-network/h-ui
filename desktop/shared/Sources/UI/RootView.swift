@@ -12,59 +12,78 @@ struct RootView: View {
                 StatusPane(model: model)
             }
         }
-        .sheet(isPresented: $model.showConnect) {
-            ConnectView(model: model)
-        }
+        .sheet(isPresented: $model.showConnect) { ConnectView(model: model) }
+        .sheet(isPresented: $model.showHost) { HostView(model: model) }
         .task { model.start() }
     }
 }
 
 struct MainView: View {
     @Bindable var model: AppModel
+    @State private var quickControls = false
 
     var body: some View {
         NavigationSplitView {
-            List(SidebarItem.allCases, selection: $model.selection) { item in
-                Label(item.title, systemImage: item.symbol).tag(item)
-            }
-            .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 240)
+            StatusSidebar(model: model)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 340)
         } detail: {
-            detail
-                .navigationTitle(model.selection.title)
-                .subtitle(model.subtitle)
+            ConversationView(model: model)
+                .navigationTitle(model.agentName)
+                .subtitle(model.statusLine)
                 .toolbar { toolbar }
         }
-        .inspector(isPresented: Binding(
-            get: { model.showInspector && model.selection == .conversation },
-            set: { model.showInspector = $0 })) {
-            InspectorView(model: model)
-        }
-    }
-
-    @ViewBuilder
-    private var detail: some View {
-        switch model.selection {
-        case .conversation: ConversationView(model: model)
-        case .history: HistoryView(model: model)
-        case .usage: UsageView(model: model)
-        case .host: HostView(model: model)
+        .inspector(isPresented: $model.showHistory) {
+            HistoryInspector(model: model)
         }
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let snapshot = model.chat.snapshot {
+                Menu {
+                    ForEach(snapshot.providers, id: \.name) { provider in
+                        Toggle(isOn: Binding(
+                            get: { snapshot.selectedProvider == provider.name },
+                            set: { if $0 { model.change("cli", .string(provider.name)) } })) {
+                            Text(Brand.displayName(provider.name))
+                        }
+                        .disabled(!(provider.installed && provider.available))
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle().fill(Brand.cli(snapshot.selectedProvider)).frame(width: 8, height: 8)
+                        Text(snapshot.selectedProvider.map(Brand.displayName) ?? "No CLI")
+                    }
+                }
+                .disabled(!model.actions.contains("cli"))
+                .help("CLI for the next prompt")
+
+                Button { quickControls.toggle() } label: { Label("Quick Controls", systemImage: "slider.horizontal.3") }
+                    .help("Model, effort, memory and activity")
+                    .popover(isPresented: $quickControls, arrowEdge: .bottom) { QuickControls(model: model) }
+            }
+            if Dictation.available {
+                Button { Dictation.start() } label: { Label("Dictate", systemImage: "mic") }
+                    .help("Dictate (⌥Space)")
+            }
+            Button { model.showHistory.toggle() } label: { Label("History", systemImage: "clock") }
+                .help("Show or hide history (⇧⌘H)")
             if model.isWorking {
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
-                    .help("Stop the run")
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .help("Stop the run (⌘.)")
             }
         }
-        ToolbarItem(placement: .primaryAction) {
-            if model.selection == .conversation {
-                Button { model.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.trailing") }
-                .help("Show or hide the inspector")
-            }
-        }
+    }
+}
+
+extension AppModel {
+    /// "Connected · claude-opus-4 · High effort"
+    var statusLine: String {
+        guard case .ready = phase else { return host }
+        return "Connected · \(modelTitle) · \(effortTitle)"
     }
 }
 
@@ -76,6 +95,7 @@ struct StatusPane: View {
         VStack(spacing: 16) {
             switch model.phase {
             case .connecting(let host):
+                PillMascot(cli: nil, state: .working).frame(width: 84)
                 ProgressView()
                 Text("Connecting to \(host)…").font(.title3)
             case .needsSetup:
@@ -120,38 +140,92 @@ struct ConnectView: View {
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
 
+    private var secure: Bool { server.lowercased().hasPrefix("https://") || (!server.contains("://") && !server.isEmpty) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Connect to an h-agent").font(.headline)
-            Form {
-                TextField("Server address", text: $server, prompt: Text("https://agent.example.org"))
-                    .autocorrectionDisabled()
-                SecureField("Access token", text: $token)
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                IconTile(size: 52)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Connect to h-agent").font(.headline)
+                    Text("One agent, one session. Credentials are stored in the system Keychain.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
             }
-            .formStyle(.columns)
-            Text("The address and token are stored in the Keychain. The token is used only by the app.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let text = problem ?? model.connectMessage {
-                Label(text, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout)
+            .padding(18)
+            Divider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                labeled("Server URL") {
+                    HStack {
+                        TextField("Server URL", text: $server, prompt: Text("https://agent.local:8443"))
+                            .labelsHidden().textFieldStyle(.plain).font(.system(.body, design: .monospaced)).autocorrectionDisabled()
+                        if secure { Text("TLS").font(.caption2.weight(.semibold)).foregroundStyle(.green) }
+                    }
+                    .fieldSurface()
+                }
+                labeled("Token") {
+                    HStack {
+                        SecureField("Token", text: $token).labelsHidden().textFieldStyle(.plain)
+                        Text("Keychain").font(.caption).foregroundStyle(.tertiary)
+                    }
+                    .fieldSurface()
+                }
+                labeled("Notifications") {
+                    Toggle("Notify when the agent finishes or needs input", isOn: $model.notificationsEnabled)
+                }
+                Label {
+                    Text("The app connects to the agent directly over URLSession and shows replies with native views. No web content is loaded.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "info.circle").foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                if let text = problem ?? model.connectMessage {
+                    Label(text, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout)
+                }
             }
+            .padding(18)
+
+            Divider()
             HStack {
+                BrandWordmark()
                 Spacer()
                 if model.profile != nil || model.phase != .needsSetup {
-                    Button("Cancel", role: .cancel) { model.showConnect = false; dismiss() }
-                        .keyboardShortcut(.cancelAction)
+                    Button("Cancel", role: .cancel) { model.showConnect = false; dismiss() }.keyboardShortcut(.cancelAction)
                 }
-                Button("Connect") {
+                Button {
                     problem = model.saveConnection(server: server, token: token)
                     if problem == nil { token = "" }
+                } label: {
+                    Label("Connect", systemImage: "return")
                 }
                 .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
                 .disabled(server.isEmpty || token.isEmpty)
             }
+            .padding(14)
         }
-        .padding(20)
-        .frame(width: 420)
+        .frame(width: 480)
         .interactiveDismissDisabled(model.profile == nil)
         .onAppear { server = model.profile?.server.absoluteString ?? "" }
         .onDisappear { model.connectMessage = nil }
+    }
+
+    private func labeled<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(title).foregroundStyle(.secondary).frame(width: 96, alignment: .trailing)
+            content()
+        }
+    }
+}
+
+private extension View {
+    func fieldSurface() -> some View {
+        padding(.horizontal, 8).padding(.vertical, 5)
+            .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.quaternary))
     }
 }

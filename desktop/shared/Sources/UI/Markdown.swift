@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 enum MarkdownBlock: Equatable {
     case heading(level: Int, text: String)
@@ -157,9 +158,25 @@ enum Markdown {
         }
     }
 
-    /// Inline markdown to attributed text; falls back to plain text.
+    /// One-line plain text for previews: markup marks removed, blocks joined.
+    static func plain(_ source: String) -> String {
+        let marks = CharacterSet(charactersIn: "#>|")
+        let flat = source.components(separatedBy: "\n").map { line -> String in
+            var text = line.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: marks).trimmingCharacters(in: .whitespaces)
+            if text.hasPrefix("- ") || text.hasPrefix("* ") { text = String(text.dropFirst(2)) }
+            return text
+        }.filter { !$0.isEmpty && !$0.hasPrefix("```") && !$0.allSatisfy { "-: ".contains($0) } }.joined(separator: " ")
+        return String(inline(flat).characters)
+    }
+
+    /// Inline markdown to attributed text; falls back to plain text. Inline
+    /// code gets a subtle chip background.
     static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        var result = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            result[run.range].backgroundColor = Color.primary.opacity(0.12)
+        }
+        return result
     }
 }

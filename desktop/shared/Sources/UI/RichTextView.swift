@@ -1,19 +1,74 @@
 import SwiftUI
 
 /// Model output as native blocks: text, lists, code cards and table cards.
+/// Neighbouring cards sit side by side when there is room.
 struct RichTextView: View {
     let source: String
 
+    private enum Item: Identifiable {
+        case block(Int, MarkdownBlock)
+        case cards(Int, [MarkdownBlock])
+
+        var id: Int {
+            switch self {
+            case .block(let id, _), .cards(let id, _): return id
+            }
+        }
+    }
+
     var body: some View {
-        let blocks = Markdown.parse(source)
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block)
+            ForEach(items(Markdown.parse(source))) { item in
+                switch item {
+                case .block(_, let block): BlockView(block: block)
+                case .cards(_, let blocks): CardRow(blocks: blocks)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
         .environment(\.openURL, linkPolicy)
+    }
+
+    private func isCard(_ block: MarkdownBlock) -> Bool {
+        switch block {
+        case .code(let language, _): return language.lowercased() != "mermaid"
+        case .table: return true
+        default: return false
+        }
+    }
+
+    /// Groups runs of two cards for a side-by-side row; everything else stands alone.
+    private func items(_ blocks: [MarkdownBlock]) -> [Item] {
+        var result = [Item]()
+        var index = 0
+        while index < blocks.count {
+            if isCard(blocks[index]), index + 1 < blocks.count, isCard(blocks[index + 1]) {
+                result.append(.cards(index, [blocks[index], blocks[index + 1]]))
+                index += 2
+            } else {
+                result.append(.block(index, blocks[index]))
+                index += 1
+            }
+        }
+        return result
+    }
+}
+
+private struct CardRow: View {
+    let blocks: [MarkdownBlock]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                    BlockView(block: block).frame(minWidth: 330)
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in BlockView(block: block) }
+            }
+        }
     }
 }
 
@@ -51,7 +106,11 @@ private struct BlockView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case .code(let language, let text):
-            CodeCard(language: language, text: text)
+            if language.lowercased() == "mermaid" {
+                MermaidCard(source: text)
+            } else {
+                CodeCard(language: language, text: text)
+            }
         case .table(let header, let rows):
             TableCard(header: header, rows: rows)
         case .rule:
@@ -69,42 +128,70 @@ private struct BlockView: View {
     }
 }
 
-struct CodeCard: View {
-    let language: String
+/// Header strip shared by all cards: title, optional detail, trailing controls.
+struct CardHeader<Trailing: View>: View {
+    let title: String
+    var detail: String?
+    var monospacedTitle = false
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(monospacedTitle ? .system(.caption, design: .monospaced).weight(.semibold) : .caption.weight(.semibold))
+            if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            trailing
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.7))
+    }
+}
+
+struct CopyButton: View {
     let text: String
     @State private var copied = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(language.isEmpty ? "Code" : language)
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    Clipboard.copy(text)
-                    copied = true
-                    Task { try? await Task.sleep(nanoseconds: 1_500_000_000); copied = false }
-                } label: {
-                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderless)
-                .help("Copy code")
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.quaternary.opacity(0.6))
+        Button {
+            Clipboard.copy(text)
+            copied = true
+            Task { try? await Task.sleep(nanoseconds: 1_500_000_000); copied = false }
+        } label: {
+            Text(copied ? "Copied" : "Copy").font(.caption)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help("Copy")
+    }
+}
 
+extension View {
+    /// Hairline rounded card, like a grouped inset surface.
+    func cardSurface() -> some View {
+        background(.quaternary.opacity(0.28))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary))
+    }
+}
+
+struct CodeCard: View {
+    let language: String
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            CardHeader(title: language.isEmpty ? "code" : language, monospacedTitle: true) { CopyButton(text: text) }
             ScrollView(.horizontal) {
-                Text(text)
+                Text(Syntax.highlight(text, language: language))
                     .font(.system(.callout, design: .monospaced))
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(.black.opacity(0.16))
         }
-        .background(.quaternary.opacity(0.35))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+        .cardSurface()
     }
 }
 
@@ -113,26 +200,111 @@ struct TableCard: View {
     let rows: [[String]]
 
     var body: some View {
-        ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
-                GridRow {
-                    ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                        Text(Markdown.inline(cell)).fontWeight(.semibold)
+        VStack(spacing: 0) {
+            CardHeader(title: "Table", detail: "\(rows.count) row\(rows.count == 1 ? "" : "s")") {
+                CopyButton(text: tsv)
+            }
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 0) {
+                    GridRow {
+                        ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                            Text(Markdown.inline(cell)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in StatusCell(text: cell) }
+                        }
+                        .padding(.vertical, 5)
+                        .background(index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.04))
                     }
                 }
-                Divider().gridCellUnsizedAxes(.horizontal)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            Text(Markdown.inline(cell))
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+            }
+        }
+        .cardSurface()
+    }
+
+    private var tsv: String {
+        ([header] + rows).map { $0.joined(separator: "\t") }.joined(separator: "\n")
+    }
+}
+
+/// A table cell; plain words that read as a status get a coloured dot.
+private struct StatusCell: View {
+    let text: String
+
+    var body: some View {
+        if let tone {
+            HStack(spacing: 5) {
+                Circle().fill(tone).frame(width: 6, height: 6)
+                Text(Markdown.inline(text)).foregroundStyle(tone)
+            }
+        } else {
+            Text(Markdown.inline(text)).monospacedDigit()
+        }
+    }
+
+    private var tone: Color? {
+        let word = text.lowercased().trimmingCharacters(in: .whitespaces)
+        if ["ready", "ok", "pass", "passed", "available", "done", "healthy", "yes", "success"].contains(word) { return .green }
+        if ["failed", "fail", "error", "missing", "no", "blocked"].contains(word) { return .red }
+        if ["warning", "partial", "pending", "degraded", "not installed"].contains(word) { return .orange }
+        return nil
+    }
+}
+
+/// Mermaid source with a Preview | Code switch. The preview is drawn natively
+/// by `MermaidView`; diagram types it cannot draw stay as code.
+struct MermaidCard: View {
+    let source: String
+    @State private var mode = Mode.preview
+    @State private var enlarged = false
+
+    enum Mode: String, CaseIterable { case preview = "Preview", code = "Code" }
+
+    private var diagram: FlowDiagram? { FlowDiagram.parse(source) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            CardHeader(title: "Mermaid Diagram", detail: diagram == nil ? "preview not available" : nil) {
+                HStack(spacing: 6) {
+                    if diagram != nil {
+                        Picker("View", selection: $mode) {
+                            ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+                    }
+                    CopyButton(text: source)
+                    if diagram != nil {
+                        Button("Quick Look") { enlarged = true }.buttonStyle(.bordered).controlSize(.small)
                     }
                 }
             }
-            .padding(10)
+            if let diagram, mode == .preview {
+                ScrollView(.horizontal) { MermaidView(diagram: diagram).padding(16).frame(maxWidth: .infinity) }
+                    .background(.black.opacity(0.12))
+            } else {
+                ScrollView(.horizontal) {
+                    Text(source).font(.system(.callout, design: .monospaced)).padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(.black.opacity(0.16))
+            }
         }
-        .background(.quaternary.opacity(0.35))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+        .cardSurface()
+        .sheet(isPresented: $enlarged) {
+            if let diagram {
+                VStack(alignment: .trailing) {
+                    Button("Done") { enlarged = false }.keyboardShortcut(.defaultAction)
+                    ScrollView([.horizontal, .vertical]) { MermaidView(diagram: diagram).padding(24) }
+                }
+                .padding(16)
+                .frame(minWidth: 600, minHeight: 360)
+            }
+        }
     }
 }

@@ -18,10 +18,16 @@ enum Clipboard {
     }
 }
 
-/// Run-finished notifications. They say that a run ended, never what it said:
-/// reply text does not belong on a lock screen or in Notification Centre.
+/// Run-finished notifications. They say that a run ended and quote the
+/// operator's own prompt, never the reply: reply text does not belong on a lock
+/// screen or in Notification Centre.
 @MainActor
-enum Notifier {
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Notifier()
+    static let category = "turn"
+    var onReply: ((String) -> Void)?
+    var onOpen: (() -> Void)?
+
     static var isAppActive: Bool {
         #if canImport(AppKit)
         return NSApplication.shared.isActive
@@ -30,30 +36,68 @@ enum Notifier {
         #endif
     }
 
-    static func requestAuthorization() {
-        guard Bundle.main.bundleIdentifier != nil else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    private var available: Bool { Bundle.main.bundleIdentifier != nil }
+
+    func install() {
+        guard available else { return }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Reply to the agent")
+        let open = UNNotificationAction(identifier: "open", title: "Open", options: [.foreground])
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.category, actions: [reply, open],
+                                                                  intentIdentifiers: [], options: [])])
     }
 
-    static func finished(provider: String?, outcome: String) {
-        guard !isAppActive, Bundle.main.bundleIdentifier != nil else { return }
+    func requestAuthorization() {
+        guard available else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    /// A run ended while the app was in the background.
+    func finished(agent: String, session: String, prompt: String?, outcome: String) {
+        guard Preferences.notifications, !Self.isAppActive, available else { return }
         let content = UNMutableNotificationContent()
-        let name = provider ?? "The agent"
+        let quoted = prompt.map { "“" + String($0.prefix(60)).replacingOccurrences(of: "\n", with: " ") + ($0.count > 60 ? "…" : "") + "”" }
         switch outcome {
         case "completed":
-            content.title = "\(name) finished"
-            content.body = "The answer is ready in H-UI."
+            content.title = "\(agent) finished"
+            content.body = quoted.map { "\($0) completed in \(session)." } ?? "A run completed in \(session)."
         case "cancelled":
             return
         case "uncertain":
-            content.title = "\(name): outcome unknown"
-            content.body = "Check history or the workspace before repeating the request."
+            content.title = "\(agent) needs you"
+            content.body = "Run outcome uncertain — check status."
         default:
-            content.title = "\(name) could not finish"
-            content.body = "Open H-UI for details."
+            content.title = "\(agent) could not finish"
+            content.body = quoted.map { "\($0) failed in \(session)." } ?? "A run failed in \(session)."
         }
         content.sound = .default
+        content.categoryIdentifier = Self.category
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    /// Dock tile / app icon badge: running or needs-attention count.
+    func badge(_ count: Int, attention: Bool) {
+        #if canImport(AppKit)
+        NSApp.dockTile.badgeLabel = attention ? "!" : (count > 0 ? String(count) : nil)
+        #endif
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let reply = (response as? UNTextInputNotificationResponse)?.userText
+        let action = response.actionIdentifier
+        Task { @MainActor in
+            if action == "reply", let reply, !reply.isEmpty { self.onReply?(reply) }
+            if action == "open" || action == UNNotificationDefaultActionIdentifier || action == "reply" { self.onOpen?() }
+        }
+        completionHandler()
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
     }
 }
 
@@ -72,4 +116,22 @@ extension View {
 /// Only web, mailto and web-style links leave the app, to the default handler.
 let linkPolicy = OpenURLAction { url in
     ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
+}
+
+enum Dictation {
+    static var available: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// System dictation into the focused field. No speech-recognition entitlement is needed.
+    @MainActor
+    static func start() {
+        #if canImport(AppKit)
+        NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
+        #endif
+    }
 }

@@ -23,11 +23,11 @@ struct HUIApp: App {
         .commands { HUICommands(model: model) }
 
         MenuBarExtra {
-            PillMenu(model: model)
+            PillPopover(model: model)
         } label: {
-            Image(systemName: model.isWorking ? "capsule.fill" : "capsule.lefthalf.filled")
+            PillStatusLabel(model: model)
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -48,31 +48,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-struct PillMenu: View {
+/// The menu-bar pill: mascot plus a count, drawn with SwiftUI and rendered
+/// to an image because menu-bar labels only take images and text.
+struct PillStatusLabel: View {
+    let model: AppModel
+
+    var body: some View {
+        let renderer = ImageRenderer(content: capsule)
+        renderer.scale = 2
+        return Image(nsImage: renderer.nsImage ?? NSImage())
+    }
+
+    private var capsule: some View {
+        HStack(spacing: 4) {
+            PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.pillState, face: false).frame(width: 20, height: 11)
+            if model.pillState == .working {
+                Text("\(model.bottleSteps.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+            } else if model.pillState == .error {
+                Text("!").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+            }
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(model.pillState.color.opacity(0.3)))
+        .overlay(Capsule().stroke(model.pillState.color.opacity(0.7), lineWidth: 0.8))
+        .frame(height: 18)
+    }
+}
+
+struct PillPopover: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text(status)
-        Divider()
-        Button("Show H-UI") {
-            openWindow(id: "main")
-            NSApp.activate(ignoringOtherApps: true)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.pillState).frame(width: 38)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(model.agentName) · \(title)").font(.headline)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            if !model.bottleSteps.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(Array(model.bottleSteps.enumerated().reversed().prefix(3)), id: \.element.id) { index, step in
+                        HStack {
+                            Text(String(format: "%02d · ", index + 1) + step.title).lineLimit(1)
+                            Spacer()
+                            Text(step.isRunning ? "falling" : (step.failed ? "failed" : "settled"))
+                                .foregroundStyle(step.isRunning ? Color.accentColor : (step.failed ? Color.red : Color.green))
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
+            HStack {
+                Button("Open Window") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                Spacer()
+                if model.isWorking {
+                    Button("Stop ⌘.") { model.stop() }.tint(.red).buttonStyle(.borderedProminent)
+                }
+                Button("Quit") { NSApp.terminate(nil) }
+            }
         }
-        Button("Stop Run") { model.stop() }.disabled(!model.isWorking)
-        Divider()
-        Button("Quit H-UI") { NSApp.terminate(nil) }
+        .padding(14)
+        .frame(width: 320)
     }
 
-    private var status: String {
+    private var title: String {
         switch model.phase {
         case .needsSetup: return "Not connected"
-        case .connecting(let host): return "Connecting to \(host)…"
+        case .connecting: return "Connecting"
         case .failed(let state): return state.title
-        case .ready:
-            if let turn = model.chat.activeTurn { return "\(turn.provider) is working…" }
-            return "Connected to \(model.host)"
+        case .ready: return model.pillState == .working ? "Working" : (model.pillState == .error ? "Check status" : "Idle")
         }
+    }
+
+    private var subtitle: String {
+        guard case .ready = model.phase, let snapshot = model.chat.snapshot else { return model.host }
+        let steps = model.bottleSteps.count
+        return "\(snapshot.startupSession) · \(snapshot.selectedProvider.map(Brand.displayName) ?? "—") (\(model.modelTitle))"
+            + (model.pillState == .working ? " · \(steps)/12 pills" : "")
     }
 }
 
@@ -85,46 +146,51 @@ struct HUICommands: Commands {
         }
         CommandGroup(replacing: .newItem) {}
         SidebarCommands()
-        InspectorCommands()
 
-        CommandMenu("Session") {
-            Button("Send") { model.send() }
+        CommandMenu("Agent") {
+            Button("Send Prompt") { model.send() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!model.canSend)
-            Button("Stop") { model.stop() }
+            Button("Stop Run") { model.stop() }
                 .keyboardShortcut(".", modifiers: .command)
                 .disabled(!model.isWorking)
-            Divider()
-            Menu("CLI") {
-                ForEach(model.chat.snapshot?.providers.filter { $0.installed && $0.available } ?? [], id: \.name) { provider in
-                    Toggle(provider.name, isOn: Binding(
-                        get: { model.chat.snapshot?.selectedProvider == provider.name },
-                        set: { if $0 { model.change("cli", .string(provider.name)) } }))
-                }
+            if Dictation.available {
+                Button("Start Voice Dictation") { Dictation.start() }
+                    .keyboardShortcut(.space, modifiers: .option)
             }
-            .disabled(!model.actions.contains("cli"))
-            Toggle("Show Activity", isOn: Binding(
-                get: { model.chat.snapshot?.activityEnabled ?? true },
-                set: { model.change("activity", .bool($0)) }))
+            Divider()
+            Text("Active CLI")
+            ForEach(Array((model.chat.snapshot?.providers ?? []).prefix(9).enumerated()), id: \.element.name) { index, provider in
+                Toggle(Brand.displayName(provider.name), isOn: Binding(
+                    get: { model.chat.snapshot?.selectedProvider == provider.name },
+                    set: { if $0 { model.change("cli", .string(provider.name)) } }))
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                    .disabled(!(provider.installed && provider.available) || !model.actions.contains("cli"))
+            }
+            Divider()
+            Toggle(memoryTitle, isOn: Binding(
+                get: { model.chat.snapshot?.tuning.historyTurns != 0 },
+                set: { model.change("memory", $0 ? .null : .int(0)) }))
+                .keyboardShortcut("m", modifiers: [.option, .command])
+                .disabled(!model.actions.contains("memory"))
+            Toggle("Activity Bottle", isOn: Binding(get: { model.showActivityBottle }, set: { model.showActivityBottle = $0 }))
+                .keyboardShortcut("a", modifiers: [.option, .command])
+            Toggle("Show History Inspector", isOn: Binding(get: { model.showHistory }, set: { model.showHistory = $0 }))
+                .keyboardShortcut("h", modifiers: [.shift, .command])
+            Button("Check Run Status") { if let id = model.statusCheckTurn { model.check(id) } }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(model.statusCheckTurn == nil)
             Divider()
             Button("Copy Last Answer") { if let text = model.chat.lastAnswer { Clipboard.copy(text) } }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.chat.lastAnswer == nil)
-        }
-
-        CommandMenu("Go") {
-            ForEach(Array(SidebarItem.allCases.enumerated()), id: \.element) { index, item in
-                Button(item.title) { model.selection = item }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-            }
-        }
-
-        CommandMenu("Connection") {
-            Button("Edit Connection…") { model.showConnect = true }
-            Button("Reconnect") { model.connect() }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Host Details…") { model.showHost = true }
             Divider()
-            Button("Disconnect and Forget Server…") { Self.confirmForget(model) }
+            Button("Connect to Server…") { model.showConnect = true }
+                .keyboardShortcut("k", modifiers: [.shift, .command])
+            Button("Reconnect") { model.connect() }
+            Button("Disconnect Session") { Self.confirmForget(model) }
+                .keyboardShortcut("d", modifiers: [.option, .command])
         }
 
         CommandGroup(replacing: .help) {
@@ -132,6 +198,11 @@ struct HUICommands: Commands {
                 if let url = Bundle.main.resourceURL?.appendingPathComponent("THIRD-PARTY.md") { NSWorkspace.shared.open(url) }
             }
         }
+    }
+
+    private var memoryTitle: String {
+        let turns = model.chat.snapshot?.tuning.historyTurns ?? model.chat.snapshot?.historyLimits.turnsDefault ?? 0
+        return "Memory Recall (\(turns) turns)"
     }
 
     @MainActor

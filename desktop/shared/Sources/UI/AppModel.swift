@@ -1,30 +1,6 @@
 import Foundation
 import Observation
 
-enum SidebarItem: String, CaseIterable, Identifiable {
-    case conversation, history, usage, host
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .conversation: return "Conversation"
-        case .history: return "History"
-        case .usage: return "Usage"
-        case .host: return "Host"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .conversation: return "bubble.left.and.bubble.right"
-        case .history: return "clock"
-        case .usage: return "chart.bar"
-        case .host: return "server.rack"
-        }
-    }
-}
-
 enum AppPhase: Equatable {
     case needsSetup
     case connecting(host: String)
@@ -69,9 +45,13 @@ final class HistoryModel {
 final class AppModel {
     var phase: AppPhase = .needsSetup
     var profile: BackendProfile?
-    var selection: SidebarItem = .conversation
-    var showInspector = true
+    var showHistory = false
+    var showHost = false
     var showConnect = false
+    var showActivityBottle = true
+    var notificationsEnabled = Preferences.notifications {
+        didSet { Preferences.notifications = notificationsEnabled }
+    }
     var connectMessage: String?
     var draft = ""
     var usage: UsageSnapshot?
@@ -84,13 +64,48 @@ final class AppModel {
     private var generation = 0
     private var eventTask: Task<Void, Never>?
     private var notificationsRequested = false
+    private var lastPrompt: String?
 
     // MARK: Derived
 
     var host: String { profile?.server.host ?? "" }
-    var subtitle: String {
-        guard case .ready = phase, let snapshot = chat.snapshot else { return host }
-        return "\(host) · \(snapshot.startupSession)"
+    /// host:port as the operator typed it.
+    var authority: String {
+        guard let url = profile?.server, let host = url.host else { return "" }
+        return url.port.map { "\(host):\($0)" } ?? host
+    }
+    let agentName = "h-agent"
+
+    var pillState: PillState {
+        if case .failed = phase { return .error }
+        if chat.activeTurn != nil { return .working }
+        let needsCheck = chat.entries.contains {
+            if case .assistant(let turn) = $0 { return turn.phase == .uncertain && turn.canCheckStatus }
+            return false
+        }
+        return needsCheck ? .error : .idle
+    }
+
+    /// Steps of the running turn, or of the last turn when idle.
+    var bottleSteps: [ActivityStep] {
+        if let turn = chat.activeTurn { return turn.steps }
+        for entry in chat.entries.reversed() { if case .assistant(let turn) = entry { return turn.steps } }
+        return []
+    }
+
+    var effortTitle: String {
+        guard let effort = chat.snapshot?.tuning.effort else { return "Default effort" }
+        return effort.capitalized + " effort"
+    }
+
+    var modelTitle: String {
+        chat.snapshot?.tuning.model ?? selectedProvider?.modelFixed ?? "Service default model"
+    }
+
+    /// The newest turn that can be asked for its outcome.
+    var statusCheckTurn: String? {
+        for entry in chat.entries.reversed() { if case .assistant(let turn) = entry, turn.canCheckStatus { return turn.turnID } }
+        return nil
     }
 
     var actions: Set<String> { chat.snapshot?.effectiveActions ?? [] }
@@ -105,6 +120,12 @@ final class AppModel {
     // MARK: Connection
 
     func start() {
+        Notifier.shared.install()
+        Notifier.shared.onReply = { [weak self] text in
+            guard let self else { return }
+            draft = text
+            send()
+        }
         do {
             profile = try ProfileStore.load()
         } catch let problem as SetupError {
@@ -204,9 +225,15 @@ final class AppModel {
 
     private func handle(_ event: UiEvent) {
         chat.apply(event)
-        if case .turnTerminal(_, let result, _) = event {
-            Notifier.finished(provider: chat.snapshot?.selectedProvider, outcome: result.outcome)
-            Task { await refreshUsage(); await history.reload() }
+        Notifier.shared.badge(chat.activeTurn == nil ? 0 : 1, attention: pillState == .error)
+        if case .turnTerminal(let turnID, let result, _) = event {
+            Notifier.shared.finished(agent: agentName, session: chat.snapshot?.startupSession ?? "",
+                                     prompt: lastPrompt, outcome: result.outcome)
+            Task {
+                await refreshUsage()
+                if result.outcome == "completed", let run = usage?.lastRun { chat.setUsage(turnID, UsageSummary.text(run)) }
+                await history.reload()
+            }
         }
     }
 
@@ -214,9 +241,14 @@ final class AppModel {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend, let controller, !text.isEmpty else { return }
         let revision = chat.snapshot?.revision ?? 0
-        let id = chat.addUser(text)
+        let via = chat.snapshot?.selectedProvider.map { name -> String in
+            let effort = chat.snapshot?.tuning.effort.map { " (\($0.capitalized))" } ?? ""
+            return "Sent via \(Brand.displayName(name))\(effort)"
+        }
+        let id = chat.addUser(text, via: via)
         draft = ""
-        if !notificationsRequested { notificationsRequested = true; Notifier.requestAuthorization() }
+        lastPrompt = text
+        if !notificationsRequested { notificationsRequested = true; Notifier.shared.requestAuthorization() }
         Task {
             do {
                 _ = try await controller.send(text: text, key: randomHex(bytes: 16), revision: revision)
@@ -279,5 +311,25 @@ final class AppModel {
             Task { chat.snapshot = await controller.snapshot() }
         }
         return problem.message
+    }
+}
+
+enum UsageSummary {
+    static func short(_ value: Int) -> String {
+        value >= 1000 ? (Double(value) / 1000).formatted(.number.precision(.fractionLength(1))) + "k" : String(value)
+    }
+
+    static func tokens(_ run: RunUsage, _ suffix: String) -> Int? {
+        for (key, value) in run.counters where key.lowercased().hasSuffix(suffix) {
+            if case .int(let number) = value { return number }
+            if case .double(let number) = value { return Int(number) }
+        }
+        return nil
+    }
+
+    /// "9.4k in / 2.3k out", or nil when the provider reported no token counts.
+    static func text(_ run: RunUsage) -> String? {
+        guard let input = tokens(run, "input_tokens"), let output = tokens(run, "output_tokens") else { return nil }
+        return "\(short(input)) in / \(short(output)) out"
     }
 }

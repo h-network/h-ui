@@ -5,30 +5,31 @@ struct ConversationView: View {
     @State private var following = true
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let banner = model.banner {
-                Label(banner, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .background(.yellow.opacity(0.15))
-                    .onTapGesture { model.banner = nil }
-            }
-            ZStack(alignment: .bottomTrailing) {
-                messages
-                if !following {
-                    Button {
-                        following = true
-                    } label: {
-                        Label("Latest", systemImage: "arrow.down.circle.fill").labelStyle(.iconOnly).font(.title)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.tint)
-                    .padding(14)
-                    .help("Jump to the latest message")
+        ZStack(alignment: .bottomTrailing) {
+            messages
+            if !following {
+                Button { following = true } label: {
+                    Label("Latest", systemImage: "arrow.down.circle.fill").labelStyle(.iconOnly).font(.title)
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+                .padding(14)
+                .padding(.bottom, 70)
+                .help("Jump to the latest message")
             }
-            ComposerView(model: model)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let banner = model.banner {
+                    Label(banner, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(.yellow.opacity(0.15))
+                        .onTapGesture { model.banner = nil }
+                }
+                ComposerView(model: model)
+            }
         }
     }
 
@@ -36,9 +37,9 @@ struct ConversationView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 if model.chat.entries.isEmpty {
-                    EmptyConversation(model: model).padding(.top, 80)
+                    EmptyConversation(model: model).padding(.top, 90)
                 }
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(model.chat.entries) { entry in
                         EntryView(model: model, entry: entry)
                     }
@@ -46,7 +47,7 @@ struct ConversationView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
-                .frame(maxWidth: 820)
+                .frame(maxWidth: 1000)
                 .frame(maxWidth: .infinity)
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -68,13 +69,13 @@ private struct EmptyConversation: View {
     let model: AppModel
 
     var body: some View {
-        ContentUnavailableView {
-            Label("Ready", systemImage: "capsule.lefthalf.filled")
-        } description: {
-            if let snapshot = model.chat.snapshot {
-                Text("Session \(snapshot.startupSession) on \(model.host). Messages go to \(snapshot.selectedProvider ?? "an available CLI").")
-            }
+        VStack(spacing: 14) {
+            PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.pillState).frame(width: 92)
+            Text("Ready in \(model.chat.snapshot?.startupSession ?? "session")").font(.title3.weight(.semibold))
+            Text("Messages go to \(model.chat.snapshot?.selectedProvider.map(Brand.displayName) ?? "an available CLI") on \(model.authority).")
+                .foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -85,7 +86,7 @@ struct EntryView: View {
     var body: some View {
         switch entry {
         case .user(let message): UserBubble(message: message)
-        case .assistant(let turn): AssistantCard(model: model, turn: turn)
+        case .assistant(let turn): AssistantMessage(model: model, turn: turn)
         case .notice(let notice): NoticeRow(notice: notice)
         }
     }
@@ -98,13 +99,16 @@ private struct UserBubble: View {
         VStack(alignment: .trailing, spacing: 4) {
             Text(message.text)
                 .textSelection(.enabled)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
                 .foregroundStyle(.white)
-                .background(.tint, in: RoundedRectangle(cornerRadius: 14))
-                .frame(maxWidth: 560, alignment: .trailing)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(maxWidth: 640, alignment: .trailing)
             if let refusal = message.refusal {
                 Label(refusal, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
+            } else {
+                Text([message.date.formatted(date: .omitted, time: .shortened), message.via].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.tertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -139,34 +143,37 @@ private struct NoticeRow: View {
     }
 }
 
-private struct AssistantCard: View {
+private struct AssistantMessage: View {
     let model: AppModel
     let turn: AssistantTurn
     @State private var showActivity = false
 
+    private var state: PillState {
+        switch turn.phase {
+        case .thinking, .accepted, .stopping: return .working
+        case .completed, .cancelled: return .idle
+        case .failed, .uncertain: return .error
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "capsule.lefthalf.filled").foregroundStyle(.tint)
-                Text(turn.provider).font(.headline)
-                PhaseBadge(phase: turn.phase)
+                PillMascot(cli: turn.provider, state: state, face: false).frame(width: 30)
+                Text("\(model.agentName) · \(Brand.displayName(turn.provider))").font(.subheadline.weight(.semibold))
+                if turn.phase != .completed && turn.phase != .thinking && turn.phase != .accepted { PhaseBadge(phase: turn.phase) }
                 Spacer()
+                Text([turn.date.formatted(date: .omitted, time: .shortened), turn.usageText].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.tertiary)
                 if turn.phase == .completed, !turn.text.isEmpty {
                     Button { Clipboard.copy(turn.text) } label: { Label("Copy", systemImage: "doc.on.doc") }
-                        .buttonStyle(.borderless)
-                        .labelStyle(.iconOnly)
-                        .help("Copy the answer")
+                        .buttonStyle(.borderless).labelStyle(.iconOnly).help("Copy the answer")
                 }
             }
 
-            if !turn.steps.isEmpty {
-                DisclosureGroup(isExpanded: $showActivity) {
-                    ActivityList(steps: turn.steps).padding(.top, 4)
-                } label: {
-                    Text("Activity · \(turn.steps.count) step\(turn.steps.count == 1 ? "" : "s")")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                .disabled(model.chat.snapshot?.activityEnabled == false)
+            if !turn.steps.isEmpty, model.chat.snapshot?.activityEnabled != false {
+                ActivityChip(steps: turn.steps, expanded: $showActivity, running: turn.isActive)
+                if showActivity { ActivityList(steps: turn.steps).padding(.leading, 6) }
             }
 
             if turn.text.isEmpty && turn.isActive {
@@ -194,11 +201,34 @@ private struct AssistantCard: View {
                 .disabled(turn.checking)
             }
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
-        .onChange(of: turn.isActive) { _, active in if active { showActivity = true } }
+    }
+}
+
+/// "● 4 pills · Input received, Read gateway.py, …  ›"
+private struct ActivityChip: View {
+    let steps: [ActivityStep]
+    @Binding var expanded: Bool
+    let running: Bool
+
+    var body: some View {
+        Button { expanded.toggle() } label: {
+            HStack(spacing: 6) {
+                Circle().fill(running ? Color.accentColor : Color.green).frame(width: 6, height: 6)
+                Text("\(steps.count) pill\(steps.count == 1 ? "" : "s")").fontWeight(.medium)
+                Text("·").foregroundStyle(.tertiary)
+                Text(steps.map(\.title).joined(separator: ", ")).lineLimit(1).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(expanded ? 90 : 0)).foregroundStyle(.tertiary)
+            }
+            .font(.caption)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(.quaternary.opacity(0.6), in: Capsule())
+            .overlay(Capsule().stroke(.quaternary, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel("Activity, \(steps.count) steps")
     }
 }
 
@@ -207,7 +237,7 @@ struct PhaseBadge: View {
 
     var body: some View {
         Text(label)
-            .font(.caption)
+            .font(.caption2.weight(.semibold))
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(color.opacity(0.15), in: Capsule())
@@ -265,52 +295,73 @@ struct ComposerView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(prompt, text: $model.draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .focused($focused)
-                .disabled(!model.actions.contains("submit") && !model.isWorking)
-                .onKeyPress(.return, phases: .down) { press in
-                    if press.modifiers.contains(.shift) { model.draft += "\n"; return .handled }
-                    model.send()
-                    return .handled
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                if let turn = model.chat.activeTurn {
+                    PillMascot(cli: turn.provider, state: .working, face: false).frame(width: 22)
+                    Text("Working · \(turn.steps.count)/\(ChatStore.maxSteps) pills").fontWeight(.medium)
+                    if let running = turn.steps.last(where: \.isRunning) ?? turn.steps.last {
+                        Text("— \(running.title)").foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
-                .padding(.vertical, 6)
+                Spacer()
+                Text("⌘↩ Send · ⌘. Stop" + (Dictation.available ? " · ⌥Space Voice" : ""))
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+            .font(.caption)
+            .padding(.horizontal, 4)
 
-            if model.isWorking {
-                Button { model.stop() } label: {
-                    Image(systemName: "stop.circle.fill").font(.title2)
+            HStack(alignment: .bottom, spacing: 8) {
+                if Dictation.available {
+                    Button { Dictation.start() } label: { Image(systemName: "mic").font(.title3) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).padding(.bottom, 6)
+                        .help("Dictate (⌥Space)")
+                        .keyboardShortcut(.space, modifiers: .option)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.red)
-                .help("Stop the run")
-                .keyboardShortcut(".", modifiers: .command)
-            } else {
-                Button { model.send() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField(prompt, text: $model.draft, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...8)
+                        .focused($focused)
+                        .disabled(!model.actions.contains("submit") && !model.isWorking)
+                        .onKeyPress(.return, phases: .down) { press in
+                            if press.modifiers.contains(.shift) { model.draft += "\n"; return .handled }
+                            model.send()
+                            return .handled
+                        }
+                        .padding(.vertical, 7)
+                    if let snapshot = model.chat.snapshot {
+                        Text([snapshot.selectedProvider.map(Brand.displayName), snapshot.tuning.effort?.capitalized].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.tertiary).padding(.bottom, 9)
+                    }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.canSend ? Color.accentColor : Color.secondary)
-                .disabled(!model.canSend)
-                .help("Send (Return)")
+                .padding(.horizontal, 12)
+                .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary))
+
+                if model.isWorking {
+                    Button { model.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 26)) }
+                        .buttonStyle(.plain).foregroundStyle(.red).help("Stop the run (⌘.)")
+                } else {
+                    Button { model.send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 26)) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(model.canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                        .disabled(!model.canSend)
+                        .help("Send (Return)")
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.quaternary))
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
         .padding(.bottom, 12)
-        .padding(.top, 4)
-        .frame(maxWidth: 860)
-        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
         .onAppear { focused = true }
     }
 
     private var prompt: String {
         guard let snapshot = model.chat.snapshot else { return "Message" }
         if !model.actions.contains("submit") && !model.isWorking { return "No CLI is available to send to" }
-        return "Message \(snapshot.selectedProvider ?? "agent") in \(snapshot.startupSession)…"
+        return "Ask \(model.agentName) in \(snapshot.startupSession)…"
     }
 }

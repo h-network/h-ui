@@ -10,8 +10,7 @@ import AppKit
 ///
 ///     shot NAME        window content
 ///     send TEXT        put TEXT in the composer and send it
-///     go NAME          select a sidebar item (conversation, history, usage, host)
-///     inspector on|off
+///     history on|off  host on|off
 ///     connect          show the Connect sheet
 ///     stop | reconnect
 ///     wait SECONDS
@@ -61,7 +60,12 @@ final class SnapshotDriver {
     }
 
     private func capture(_ name: String) {
-        guard let target = window else { log("capture failed: no window"); return }
+        write(window, name)
+        if let sheet = window?.attachedSheet { write(sheet, name + "-sheet") }
+    }
+
+    private func write(_ target: NSWindow?, _ name: String) {
+        guard let target else { log("capture failed: no window"); return }
         // Own-window capture needs no screen-recording permission.
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
@@ -90,11 +94,11 @@ final class SnapshotDriver {
             model.draft = argument
             model.send()
             finish()
-        case "go":
-            if let item = SidebarItem(rawValue: argument) { model.selection = item }
-            finish(after: 0.6)
-        case "inspector":
-            model.showInspector = argument != "off"
+        case "history":
+            model.showHistory = argument != "off"
+            finish(after: 0.8)
+        case "host":
+            model.showHost = argument != "off"
             finish(after: 0.6)
         case "stop":
             model.stop()
