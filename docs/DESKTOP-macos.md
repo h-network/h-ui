@@ -42,6 +42,8 @@ SwiftUI views ── AppModel ── Controller (actor) ── AgentBackend ─�
 - **`StateStore`** keeps the same private checkpoint as the Python client: selection, tuning, revision, the last 512 duplicate keys and a pending turn reference. No prompts, replies or credentials. One file per server and session, mode 0600 in a 0700 folder under `~/Library/Application Support/H-UI/state`.
 - **`Feed`** (the browser event reducer, kept from the web gateway port) is not used by the native views.
 
+Modules (one-way dependencies, Core ← Kit ← Agent): **Core** is the engine without any UI framework; **Kit** (`UI/Kit`) is the reusable SwiftUI kit (theme, pill mascot, markdown and cards, Mermaid, syntax colours, platform seams, preferences); **Agent** (`UI/Agent`) is the single-agent scene (app model, sidebar, conversation, history, iPhone shell). A future office scene sits beside Agent and reuses Kit; `tests/test_desktop_sources.py` fails if Kit reaches into the agent scene. `AgentBackend` is the seam an `HMeshBackend` implements; its `Discovery` and event shapes are h-agent's today and will be generalised with that contract, not before.
+
 Source layout: `desktop/shared/Sources/Core` (JSON, models, backend, controller, stores; no UI framework), `desktop/shared/Sources/UI` (SwiftUI views and models; platform calls only in `Platform.swift`), `desktop/macos/Sources` (app, commands, menu-bar pill, development snapshot hook).
 
 ## Security properties

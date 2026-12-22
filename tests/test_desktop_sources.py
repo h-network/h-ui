@@ -35,19 +35,30 @@ class DesktopSourceTests(unittest.TestCase):
             if path.name != "Preferences.swift":
                 self.assertNotRegex(text, r"UserDefaults[.(]", path.name)
         self.assertEqual([p.name for p, t in sources().items() if "Bearer " in t], ["Backend.swift"])
-        self.assertNotRegex(code(SHARED / "UI/Preferences.swift"), r"(?i)token|password|secret|credential")
+        self.assertNotRegex(code(SHARED / "UI/Kit/Preferences.swift"), r"(?i)token|password|secret|credential")
+
+    def test_modules_depend_one_way(self):
+        # Core <- Kit <- Agent: the kit knows nothing of the single-agent scene, so an
+        # office scene can sit beside it later and reuse the kit.
+        agent_types = {p.stem for p in (SHARED / "UI/Agent").glob("*.swift")} | {"AppModel", "ChatStore", "ConnectionState"}
+        for path in (SHARED / "UI/Kit").glob("*.swift"):
+            for name in ("AppModel", "ChatStore", "ConversationView", "StatusSidebar", "HistoryInspector"):
+                self.assertNotIn(name, code(path), f"{path.name} reaches into the agent scene")
+        for path in (SHARED / "Core").glob("*.swift"):
+            self.assertNotIn("AppModel", code(path), path.name)
+        self.assertTrue(agent_types)
 
     def test_core_has_no_ui_framework(self):
         for path in (SHARED / "Core").glob("*.swift"):
             self.assertNotRegex(code(path), r"import (SwiftUI|AppKit|UIKit|WebKit)", path.name)
 
     def test_shared_views_keep_platform_calls_in_one_file(self):
-        for path in (SHARED / "UI").glob("*.swift"):
+        for path in (SHARED / "UI").rglob("*.swift"):
             if path.name != "Platform.swift":
                 self.assertNotRegex(code(path), r"\bNS[A-Z]\w+|\bUI(Application|Pasteboard|Device)\b", path.name)
 
     def test_notifications_say_that_a_run_ended_not_what_it_said(self):
-        self.assertNotRegex(code(SHARED / "UI/Platform.swift"), r"finalText|lastAnswer|\.text\b")
+        self.assertNotRegex(code(SHARED / "UI/Kit/Platform.swift"), r"finalText|lastAnswer|\.text\b")
 
     def test_bundle_metadata_and_logo_are_well_formed(self):
         info = plistlib.loads((MACOS / "Resources/Info.plist").read_bytes())
