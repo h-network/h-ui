@@ -195,7 +195,7 @@ export function ContextPanel(props: ContextPanelProps) {
           <div class="card-head-row">
             <h3 class="card-heading">Session Controls</h3>
             <span class="card-sub">
-              {props.busy ? "Locked during turn" : "Applied on next prompt"}
+              {props.busy ? "Locked" : "Next prompt"}
             </span>
           </div>
 

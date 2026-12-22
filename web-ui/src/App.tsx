@@ -1810,7 +1810,9 @@ export function App() {
 
                     if (entry.kind === "user") {
                       return (
-                        <article class="turn-user-wrap">
+                        <article
+                          class={`turn-user-wrap ${entry.accepted ? "has-receipt" : ""}`}
+                        >
                           <div class="turn-user-bubble-box">
                             <div class="turn-user-pill">
                               <span class="sr-only">You: </span>

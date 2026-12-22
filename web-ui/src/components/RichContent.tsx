@@ -57,28 +57,72 @@ export function MermaidSvgView(props: { graph: MermaidGraph }) {
   const layout = createMemo(() => {
     const g = props.graph;
     const isLR = g.direction === "LR";
-    const nodeW = 160;
+    const nodeW = 166;
     const nodeH = 44;
-    const gap = 58;
+    const colGap = 62;
+    const rowGap = 20;
     const pad = 22;
 
-    const coords = new Map<string, { x: number; y: number }>();
-    g.nodes.forEach((n, idx) => {
-      if (isLR) {
-        coords.set(n.id, { x: pad + idx * (nodeW + gap), y: pad + 18 });
-      } else {
-        coords.set(n.id, { x: pad + 40, y: pad + idx * (nodeH + 42) });
+    // Topological layer assignment (longest path from roots) so parallel inputs stack cleanly.
+    const layer = new Map<string, number>();
+    g.nodes.forEach((n) => layer.set(n.id, 0));
+    for (let pass = 0; pass < g.nodes.length; pass += 1) {
+      let changed = false;
+      for (const e of g.edges) {
+        const nextL = (layer.get(e.from) || 0) + 1;
+        if (nextL > (layer.get(e.to) || 0)) {
+          layer.set(e.to, nextL);
+          changed = true;
+        }
       }
+      if (!changed) break;
+    }
+
+    const columns = new Map<number, string[]>();
+    g.nodes.forEach((n) => {
+      const l = layer.get(n.id) || 0;
+      const arr = columns.get(l) || [];
+      arr.push(n.id);
+      columns.set(l, arr);
     });
 
-    const width = isLR
-      ? pad * 2 + g.nodes.length * nodeW + Math.max(0, g.nodes.length - 1) * gap
-      : pad * 2 + nodeW + 80;
-    const height = isLR
-      ? pad * 2 + nodeH + 36
-      : pad * 2 + g.nodes.length * nodeH + Math.max(0, g.nodes.length - 1) * 42;
+    const numCols = Math.max(1, ...Array.from(columns.keys()).map((k) => k + 1));
+    const maxPerCol = Math.max(1, ...Array.from(columns.values()).map((a) => a.length));
 
-    return { coords, width, height, nodeW, nodeH, isLR };
+    const coords = new Map<string, { x: number; y: number }>();
+    if (isLR) {
+      const totalH = maxPerCol * nodeH + Math.max(0, maxPerCol - 1) * rowGap;
+      for (let c = 0; c < numCols; c += 1) {
+        const ids = columns.get(c) || [];
+        const colH = ids.length * nodeH + Math.max(0, ids.length - 1) * rowGap;
+        const startY = pad + (totalH - colH) / 2;
+        ids.forEach((id, r) => {
+          coords.set(id, {
+            x: pad + c * (nodeW + colGap),
+            y: startY + r * (nodeH + rowGap),
+          });
+        });
+      }
+      const width = pad * 2 + numCols * nodeW + Math.max(0, numCols - 1) * colGap;
+      const height = pad * 2 + totalH;
+      return { coords, width, height, nodeW, nodeH, isLR };
+    } else {
+      const totalW = maxPerCol * nodeW + Math.max(0, maxPerCol - 1) * 28;
+      for (let r = 0; r < numCols; r += 1) {
+        const ids = columns.get(r) || [];
+        const rowW = ids.length * nodeW + Math.max(0, ids.length - 1) * 28;
+        const startX = pad + (totalW - rowW) / 2;
+        ids.forEach((id, c) => {
+          coords.set(id, {
+            x: startX + c * (nodeW + 28),
+            y: pad + r * (nodeH + 46),
+          });
+        });
+      }
+      const width = pad * 2 + totalW;
+      const height = pad * 2 + numCols * nodeH + Math.max(0, numCols - 1) * 46;
+      return { coords, width, height, nodeW, nodeH, isLR };
+    }
   });
 
   return (
@@ -112,9 +156,19 @@ export function MermaidSvgView(props: { graph: MermaidGraph }) {
               if (!a || !b) return "";
               const { nodeW, nodeH, isLR } = layout();
               if (isLR) {
-                return `M ${a.x + nodeW} ${a.y + nodeH / 2} L ${b.x - 4} ${b.y + nodeH / 2}`;
+                const x1 = a.x + nodeW;
+                const y1 = a.y + nodeH / 2;
+                const x2 = b.x - 4;
+                const y2 = b.y + nodeH / 2;
+                const midX = (x1 + x2) / 2;
+                return `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
               }
-              return `M ${a.x + nodeW / 2} ${a.y + nodeH} L ${b.x + nodeW / 2} ${b.y - 4}`;
+              const x1 = a.x + nodeW / 2;
+              const y1 = a.y + nodeH;
+              const x2 = b.x + nodeW / 2;
+              const y2 = b.y - 4;
+              const midY = (y1 + y2) / 2;
+              return `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
             };
             return (
               <path

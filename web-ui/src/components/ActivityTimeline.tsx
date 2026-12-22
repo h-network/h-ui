@@ -21,10 +21,7 @@ interface ActivityTimelineProps {
   onToggle: () => void;
 }
 
-function StepIcon(props: { kind: string; name?: string | null; done: boolean }) {
-  if (!props.done) {
-    return <LoaderCircle class="step-icon-spin" size={14} />;
-  }
+function StepIcon(props: { kind: string; name?: string | null }) {
   const lower = (props.name || props.kind || "").toLowerCase();
   if (lower.includes("bash") || lower.includes("shell") || lower.includes("exec")) {
     return <Terminal size={13} />;
@@ -110,7 +107,7 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
                       <div class="step-card-top">
                         <span class="step-card-num">#{num()}</span>
                         <span class="step-card-ico" aria-hidden="true">
-                          <StepIcon kind={step.kind} name={step.name} done={done()} />
+                          <StepIcon kind={step.kind} name={step.name} />
                         </span>
                         <span class="step-card-name">{label()}</span>
                       </div>
