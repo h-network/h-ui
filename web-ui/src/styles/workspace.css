@@ -3523,7 +3523,39 @@ kbd, .kbd-chip {
 .hd-list {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+}
+
+.hd-date-group,
+.ht-date-group {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.hd-date-group-head,
+.ht-date-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.ht-date-group-head {
+  padding: 4px 2px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.hd-date-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--text-dim);
 }
 
 .hd-item {

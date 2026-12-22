@@ -12,6 +12,10 @@ import {
 import { RichContent } from "./RichContent";
 import { copyText } from "../lib/clipboard";
 import {
+  formatRelativeTime,
+  groupHistoryByDate,
+} from "../lib/historyTime";
+import {
   historyExchangeKey,
   type ExpandedBlockState,
   type HistoryExchange,
@@ -71,6 +75,8 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
         (r.completed_at || "").toLowerCase().includes(q),
     );
   });
+
+  const groupedRows = createMemo(() => groupHistoryByDate(filteredRows()));
 
   createEffect(() => {
     if (props.open) {
@@ -215,94 +221,110 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
           </Show>
 
           <div class="hd-list" role="list">
-            <For each={filteredRows()}>
-              {(row) => {
-                const key = () => historyExchangeKey(row);
-                const inChat = () => props.loadedChatKeys.has(key());
-                const isExpanded = () => expandedKey() === key();
+            <For each={groupedRows()}>
+              {(group) => (
+                <section class="hd-date-group" aria-label={group.label}>
+                  <div class="hd-date-group-head">
+                    <span>{group.label}</span>
+                    <span class="hd-date-count">{group.items.length}</span>
+                  </div>
+                  <For each={group.items}>
+                    {(row) => {
+                      const key = () => historyExchangeKey(row);
+                      const inChat = () => props.loadedChatKeys.has(key());
+                      const isExpanded = () => expandedKey() === key();
+                      const relTime = () => formatRelativeTime(row.completed_at);
 
-                return (
-                  <article
-                    class={`hd-item ${isExpanded() ? "is-expanded" : ""}`}
-                    role="listitem"
-                  >
-                    <button
-                      type="button"
-                      class="hd-item-main"
-                      aria-expanded={inChat() ? undefined : isExpanded()}
-                      onClick={() => {
-                        if (inChat()) {
-                          props.onJumpToChat(row);
-                        } else {
-                          setExpandedKey(isExpanded() ? null : key());
-                        }
-                      }}
-                    >
-                      <div class="hd-item-meta">
-                        <span class="hd-item-ts">
-                          {row.completed_at || "Saved"}
-                        </span>
-                        <Show when={inChat()}>
-                          <span class="hd-inchat-pill">In chat</span>
-                        </Show>
-                      </div>
-                      <div class="hd-item-prompt">
-                        {previewSnippet(row.prompt, 120)}
-                      </div>
-                      <Show when={!isExpanded()}>
-                        <div class="hd-item-answer">
-                          {previewSnippet(row.response, 130)}
-                        </div>
-                      </Show>
-                    </button>
-
-                    <div class="hd-item-actions">
-                      <button
-                        type="button"
-                        class="hd-act-btn"
-                        onClick={() => props.onOpenExchangeTab(row)}
-                      >
-                        <ArrowUpRight size={12} />
-                        <span>Open as tab</span>
-                      </button>
-                      <Show when={isExpanded()}>
-                        <button
-                          type="button"
-                          class="hd-act-btn"
-                          onClick={() =>
-                            void handleCopy(key(), row.response || "")
-                          }
+                      return (
+                        <article
+                          class={`hd-item ${isExpanded() ? "is-expanded" : ""}`}
+                          role="listitem"
                         >
-                          <Show
-                            when={copiedKey() === key()}
-                            fallback={<Copy size={11} />}
+                          <button
+                            type="button"
+                            class="hd-item-main"
+                            aria-expanded={inChat() ? undefined : isExpanded()}
+                            onClick={() => {
+                              if (inChat()) {
+                                props.onJumpToChat(row);
+                              } else {
+                                setExpandedKey(isExpanded() ? null : key());
+                              }
+                            }}
                           >
-                            <Check size={11} />
-                          </Show>
-                          <span>
-                            {copiedKey() === key() ? "Copied" : "Copy"}
-                          </span>
-                        </button>
-                      </Show>
-                    </div>
+                            <div class="hd-item-meta">
+                              <span
+                                class="hd-item-ts"
+                                title={row.completed_at || undefined}
+                              >
+                                {relTime()}
+                              </span>
+                              <Show when={inChat()}>
+                                <span class="hd-inchat-pill">In chat</span>
+                              </Show>
+                            </div>
+                            <div class="hd-item-prompt">
+                              {previewSnippet(row.prompt, 120)}
+                            </div>
+                            <Show when={!isExpanded()}>
+                              <div class="hd-item-answer">
+                                {previewSnippet(row.response, 130)}
+                              </div>
+                            </Show>
+                          </button>
 
-                    <Show when={isExpanded()}>
-                      <div class="hd-inline-detail">
-                        <div class="hd-inline-label">Prompt</div>
-                        <div class="hd-inline-prompt">{row.prompt || ""}</div>
-                        <div class="hd-inline-label">Answer</div>
-                        <div class="hd-inline-answer">
-                          <RichContent
-                            text={row.response || ""}
-                            onExpand={props.onExpandBlock}
-                            onCopied={props.onCopied}
-                          />
-                        </div>
-                      </div>
-                    </Show>
-                  </article>
-                );
-              }}
+                          <div class="hd-item-actions">
+                            <button
+                              type="button"
+                              class="hd-act-btn"
+                              onClick={() => props.onOpenExchangeTab(row)}
+                            >
+                              <ArrowUpRight size={12} />
+                              <span>Open as tab</span>
+                            </button>
+                            <Show when={isExpanded()}>
+                              <button
+                                type="button"
+                                class="hd-act-btn"
+                                onClick={() =>
+                                  void handleCopy(key(), row.response || "")
+                                }
+                              >
+                                <Show
+                                  when={copiedKey() === key()}
+                                  fallback={<Copy size={11} />}
+                                >
+                                  <Check size={11} />
+                                </Show>
+                                <span>
+                                  {copiedKey() === key() ? "Copied" : "Copy"}
+                                </span>
+                              </button>
+                            </Show>
+                          </div>
+
+                          <Show when={isExpanded()}>
+                            <div class="hd-inline-detail">
+                              <div class="hd-inline-label">Prompt</div>
+                              <div class="hd-inline-prompt">
+                                {row.prompt || ""}
+                              </div>
+                              <div class="hd-inline-label">Answer</div>
+                              <div class="hd-inline-answer">
+                                <RichContent
+                                  text={row.response || ""}
+                                  onExpand={props.onExpandBlock}
+                                  onCopied={props.onCopied}
+                                />
+                              </div>
+                            </div>
+                          </Show>
+                        </article>
+                      );
+                    }}
+                  </For>
+                </section>
+              )}
             </For>
           </div>
         </div>
