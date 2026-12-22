@@ -12,6 +12,7 @@ import {
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "./AgentAvatar";
 import { RichContent } from "./RichContent";
+import { classifyStep, stepDisplayName, summarizeSteps } from "../lib/activity";
 import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
 import type {
   ActivityStep,
@@ -46,6 +47,7 @@ interface ContextPanelProps {
   onCloseMobile: () => void;
   latestActivitySteps: ActivityStep[];
   latestActivityPhase: TurnStatusPhase | null;
+  latestActivitySettled: boolean;
   usage: UsagePayload | null;
   usageLoading: boolean;
   usageError: string | null;
@@ -178,29 +180,30 @@ export function ContextPanel(props: ContextPanelProps) {
 
   const liveActivityWindow = createMemo(() => {
     const steps = props.latestActivitySteps || [];
+    const settledTurn = props.latestActivitySettled;
+    const summary = summarizeSteps(steps, settledTurn);
     const startIdx = Math.max(0, steps.length - MAX_ACTIVITY_STEPS);
-    const items = steps.slice(startIdx).map((s, i) => {
-      const normalizedState =
-        s.state === "completed" ||
-        s.state === "received" ||
-        (s.kind === "input" && s.state !== "failed")
-          ? "completed"
-          : s.state;
-      return {
-        num: startIdx + i + 1,
-        label:
-          s.kind === "input" ? "Input received" : s.name || s.kind || "tool",
-        state: normalizedState,
-      };
-    });
-    const running = items.filter((x) => x.state !== "completed");
-    const settled = items.filter((x) => x.state === "completed");
+    const items = steps.slice(startIdx).map((s, i) => ({
+      num: startIdx + i + 1,
+      label: stepDisplayName(s),
+      bucket: classifyStep(s, settledTurn),
+    }));
+    const running = items.filter((x) => x.bucket === "running");
+    const failed = items.filter((x) => x.bucket === "failed").slice().reverse();
+    const settled = items
+      .filter((x) => x.bucket === "settled")
+      .slice()
+      .reverse();
     return {
-      total: steps.length,
+      total: summary.total,
+      runningCount: summary.running,
+      settledCount: summary.settled,
+      failedCount: summary.failed,
       earlier: startIdx,
       items,
       running,
-      settled: settled.slice().reverse(),
+      failed,
+      settled,
     };
   });
 
@@ -594,6 +597,34 @@ export function ContextPanel(props: ContextPanelProps) {
               </span>
             </div>
 
+            {/* Explicit running / settled / failed tally */}
+            <Show when={liveActivityWindow().total > 0}>
+              <div
+                class="bottle-tally-row"
+                aria-label={`${liveActivityWindow().runningCount} running, ${liveActivityWindow().settledCount} settled, ${liveActivityWindow().failedCount} failed`}
+              >
+                <span
+                  class={`bt-chip bt-run ${liveActivityWindow().runningCount > 0 ? "is-nonzero" : ""}`}
+                >
+                  <span class="bt-dot" aria-hidden="true" />
+                  {liveActivityWindow().runningCount}{" "}
+                  {props.mascotStyle === "pill" ? "falling" : "running"}
+                </span>
+                <span
+                  class={`bt-chip bt-ok ${liveActivityWindow().settledCount > 0 ? "is-nonzero" : ""}`}
+                >
+                  <span class="bt-dot" aria-hidden="true" />
+                  {liveActivityWindow().settledCount} settled
+                </span>
+                <span
+                  class={`bt-chip bt-err ${liveActivityWindow().failedCount > 0 ? "is-nonzero" : ""}`}
+                >
+                  <span class="bt-dot" aria-hidden="true" />
+                  {liveActivityWindow().failedCount} failed
+                </span>
+              </div>
+            </Show>
+
             <Show
               when={props.mascotStyle === "pill"}
               fallback={
@@ -609,11 +640,11 @@ export function ContextPanel(props: ContextPanelProps) {
                   <ol class="ledger-list">
                     <For each={liveActivityWindow().items.slice(-6)}>
                       {(item) => {
-                        const isDone = () => item.state === "completed";
-                        const isFail = () => item.state === "failed";
+                        const isDone = () => item.bucket === "settled";
+                        const isFail = () => item.bucket === "failed";
                         return (
                           <li
-                            class={`led-row ${isDone() ? "" : isFail() ? "is-warn" : "is-live"}`}
+                            class={`led-row ${isDone() ? "" : isFail() ? "is-err" : "is-live"}`}
                           >
                             <span class="led-i">
                               {String(item.num).padStart(2, "0")}
@@ -623,15 +654,15 @@ export function ContextPanel(props: ContextPanelProps) {
                                 isDone()
                                   ? "led-ok"
                                   : isFail()
-                                    ? "led-warn"
+                                    ? "led-err"
                                     : "led-live"
                               }
                             >
-                              {isDone() ? "✓" : isFail() ? "!" : "●"}
+                              {isDone() ? "✓" : isFail() ? "✕" : "●"}
                             </span>
                             <span class="led-n">{item.label}</span>
                             <span
-                              class={`led-s ${isDone() ? "" : isFail() ? "warn-s" : "live-s"}`}
+                              class={`led-s ${isDone() ? "" : isFail() ? "err-s" : "live-s"}`}
                             >
                               {isDone()
                                 ? "done"
@@ -670,9 +701,7 @@ export function ContextPanel(props: ContextPanelProps) {
                         </div>
                         <For each={liveActivityWindow().running.slice(-2)}>
                           {(item) => (
-                            <div
-                              class={`bottle-pill ${item.state === "failed" ? "is-failed" : "is-falling"}`}
-                            >
+                            <div class="bottle-pill is-falling">
                               <span class="bp-left">
                                 <span class="bp-idx">
                                   {String(item.num).padStart(2, "0")}
@@ -680,9 +709,7 @@ export function ContextPanel(props: ContextPanelProps) {
                                 <span class="bp-dot">●</span>
                                 <span class="bp-name">{item.label}</span>
                               </span>
-                              <span class="bp-tag live">
-                                {item.state === "failed" ? "failed" : "falling"}
-                              </span>
+                              <span class="bp-tag live">falling</span>
                             </div>
                           )}
                         </For>
@@ -701,7 +728,7 @@ export function ContextPanel(props: ContextPanelProps) {
                           <span />
                           <span />
                         </div>
-                        <div class="bottle-pill is-failed">
+                        <div class="bottle-pill is-uncertain-capsule">
                           <span class="bp-left">
                             <span class="bp-idx">??</span>
                             <span class="bp-warn">?</span>
@@ -712,6 +739,23 @@ export function ContextPanel(props: ContextPanelProps) {
                       </div>
                     </Show>
 
+                    {/* Distinct red failed capsules */}
+                    <For each={liveActivityWindow().failed.slice(0, 3)}>
+                      {(item) => (
+                        <div class="bottle-pill is-failed-capsule">
+                          <span class="bp-left">
+                            <span class="bp-idx">
+                              {String(item.num).padStart(2, "0")}
+                            </span>
+                            <span class="bp-err">✕</span>
+                            <span class="bp-name">{item.label}</span>
+                          </span>
+                          <span class="bp-tag err">failed</span>
+                        </div>
+                      )}
+                    </For>
+
+                    {/* Settled ticked capsules */}
                     <For each={liveActivityWindow().settled.slice(0, 4)}>
                       {(item) => (
                         <div class="bottle-pill is-settled">

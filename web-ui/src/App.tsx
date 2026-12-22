@@ -52,8 +52,14 @@ import {
 } from "./components/RichContent";
 import { copyText } from "./lib/clipboard";
 import {
+  classifyStep,
+  formatStepCount,
+  summarizeSteps,
+} from "./lib/activity";
+import {
   BUSY_EXTERNAL_TEXT,
   BUSY_OWN_TEXT,
+  MAX_ACTIVITY_STEPS,
   SESSION_EXPIRED_TEXT,
   UNCERTAIN_TEXT,
   createGatewayClient,
@@ -339,6 +345,40 @@ export function App() {
       root.removeAttribute("data-theme");
     } else {
       root.setAttribute("data-theme", mode);
+    }
+  });
+
+  const activeTurnEntry = createMemo(() => {
+    const tid = activeTurnId();
+    if (!tid) return null;
+    const found = entries.find(
+      (e) => e.kind === "assistant" && e.turnId === tid,
+    );
+    return found?.kind === "assistant" ? found : null;
+  });
+
+  const activeTurnSummary = createMemo(() => {
+    const entry = activeTurnEntry();
+    if (!entry) return null;
+    return summarizeSteps(entry.steps, entry.settled);
+  });
+
+  const workingChipLabel = createMemo(() => {
+    if (!activeTurnId()) return statusLabel();
+    const sum = activeTurnSummary();
+    const count = sum?.total || 0;
+    if (count > 0) {
+      return `Working · ${formatStepCount(count, mascotStyle())}`;
+    }
+    return "Working…";
+  });
+
+  // Live tab title while working: "Working · N pills — h-ui" (restores cleanly on settle)
+  createEffect(() => {
+    if (activeTurnId()) {
+      document.title = `${workingChipLabel()} — h-ui`;
+    } else {
+      document.title = "H-Network · h-ui";
     }
   });
 
@@ -1533,6 +1573,7 @@ export function App() {
     onCleanup(() => {
       document.removeEventListener("keydown", onKeyDown);
       if (successTimer !== null) window.clearTimeout(successTimer);
+      document.title = "H-Network · h-ui";
       closeEventSource();
     });
 
@@ -1568,15 +1609,6 @@ export function App() {
       setActiveConnId(connRes.data.connections[0].id);
       await loadSnapshotAndStream();
     })();
-  });
-
-  const activeTurnEntry = createMemo(() => {
-    const tid = activeTurnId();
-    if (!tid) return null;
-    const found = entries.find(
-      (e) => e.kind === "assistant" && e.turnId === tid,
-    );
-    return found?.kind === "assistant" ? found : null;
   });
 
   const handleCopyReply = async (turnId: string, text: string) => {
@@ -1792,17 +1824,24 @@ export function App() {
               </div>
             </div>
 
-            <span
+            <button
               id="conn-status"
-              class={`status-pill status-${statusTone()}`}
-              role="status"
+              type="button"
+              class={`status-pill status-${statusTone()} ${activeTurnId() ? "is-working-pill" : ""}`}
               aria-live="polite"
+              title={
+                activeTurnId()
+                  ? "Open Activity Bottle"
+                  : `Connection: ${statusLabel()}`
+              }
+              onClick={() => openPanelTo()}
             >
-              <span class="status-dot" aria-hidden="true" />
-              <span>
-                {activeTurnId() ? "Working…" : statusLabel()}
-              </span>
-            </span>
+              <span
+                class={`status-dot ${activeTurnId() ? "is-pulsing" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{workingChipLabel()}</span>
+            </button>
           </div>
 
           <div class="header-right">
@@ -2566,9 +2605,71 @@ export function App() {
           </button>
         </Show>
 
-        {/* Tactile Floating Capsule Composer */}
+        {/* Tactile Floating Capsule Composer + Live Pill-Progress Strip */}
         <footer class="composer-dock">
           <div class="composer-measure">
+            <Show
+              when={activeTurnId() && snapshot()?.activity_enabled !== false}
+            >
+              {(() => {
+                const entry = () => activeTurnEntry();
+                const steps = () => entry()?.steps || [];
+                const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
+                const sum = () => activeTurnSummary();
+                return (
+                  <div
+                    id="composer-pill-strip"
+                    class="composer-pill-strip"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <button
+                      type="button"
+                      class="cps-main-btn"
+                      aria-label="Open Activity Bottle"
+                      onClick={() => openPanelTo()}
+                    >
+                      <span class="cps-pills" aria-hidden="true">
+                        <Show
+                          when={windowSteps().length > 0}
+                          fallback={<span class="cps-dot is-running" />}
+                        >
+                          <For each={windowSteps()}>
+                            {(st) => {
+                              const b = () => classifyStep(st, false);
+                              return (
+                                <span
+                                  class={`cps-dot is-${b()}`}
+                                  title={`${st.name || st.kind}: ${b()}`}
+                                />
+                              );
+                            }}
+                          </For>
+                        </Show>
+                      </span>
+                      <span class="cps-step-name">
+                        {sum()?.currentStepName || "Thinking…"}
+                      </span>
+                      <span class="cps-count">
+                        {formatStepCount(sum()?.total || 0, mascotStyle())}
+                      </span>
+                    </button>
+                    <Show when={entry()?.cancellable !== false}>
+                      <button
+                        type="button"
+                        class="cps-stop-btn"
+                        disabled={Boolean(entry()?.stopping)}
+                        onClick={() => void requestStop(activeTurnId())}
+                      >
+                        <Square size={10} />
+                        <span>{entry()?.stopping ? "Stopping…" : "Stop"}</span>
+                      </button>
+                    </Show>
+                  </div>
+                );
+              })()}
+            </Show>
+
             <form
               id="composer-form"
               class="composer-capsule"
@@ -2698,6 +2799,7 @@ export function App() {
         onCloseMobile={() => setMobilePanelOpen(false)}
         latestActivitySteps={latestAssistantEntry()?.steps || []}
         latestActivityPhase={latestAssistantEntry()?.phase || null}
+        latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
         usage={usage()}
         usageLoading={usageLoading()}
         usageError={usageError()}

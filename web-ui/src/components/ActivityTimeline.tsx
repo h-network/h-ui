@@ -1,5 +1,5 @@
 /* Adapted from OpenBot (PolyForm Noncommercial 1.0.0), see NOTICE */
-import { For, Show } from "solid-js";
+import { For, Match, Show, Switch } from "solid-js";
 import {
   Check,
   ChevronRight,
@@ -8,7 +8,14 @@ import {
   Sparkles,
   Terminal,
   Wrench,
+  X,
 } from "lucide-solid";
+import {
+  classifyStep,
+  formatStepCount,
+  stepDisplayName,
+  summarizeSteps,
+} from "../lib/activity";
 import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
 import type { ActivityStep, MascotStyle } from "../lib/types";
 
@@ -42,26 +49,16 @@ function StepIcon(props: { kind: string; name?: string | null }) {
 }
 
 export function ActivityTimeline(props: ActivityTimelineProps) {
-  const total = () => props.steps.length;
-  const startIdx = () => Math.max(0, total() - MAX_ACTIVITY_STEPS);
+  const summary = () => summarizeSteps(props.steps, props.settled);
+  const startIdx = () => Math.max(0, props.steps.length - MAX_ACTIVITY_STEPS);
   const visibleSteps = () => props.steps.slice(startIdx());
-  const runningCount = () =>
-    props.steps.filter((s) => s.state !== "completed").length;
 
   const summaryText = () => {
-    const count = total();
-    const unit =
-      props.mascotStyle === "pill"
-        ? count === 1
-          ? "capsule"
-          : "capsules"
-        : count === 1
-          ? "step"
-          : "steps";
+    const unit = formatStepCount(summary().total, props.mascotStyle);
     if (props.outcomeLabel) {
-      return `Activity (${props.provider}) · ${props.outcomeLabel} · ${count} ${unit}`;
+      return `Activity (${props.provider}) · ${props.outcomeLabel} · ${unit}`;
     }
-    return `Activity (${props.provider}) · ${count} ${unit}`;
+    return `Activity (${props.provider}) · ${unit}`;
   };
 
   return (
@@ -78,17 +75,24 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
         <span class="activity-header-left">
           <ChevronRight class="activity-chevron" size={14} />
           <Show
-            when={!props.settled && runningCount() > 0}
-            fallback={<span class="activity-dot-done" aria-hidden="true" />}
+            when={!props.settled && summary().running > 0}
+            fallback={
+              <span
+                class={
+                  summary().failed > 0
+                    ? "activity-dot-failed"
+                    : "activity-dot-done"
+                }
+                aria-hidden="true"
+              />
+            }
           >
             <span class="activity-dot-live" aria-hidden="true" />
           </Show>
           <span class="activity-summary-text">{summaryText()}</span>
         </span>
         <Show when={startIdx() > 0}>
-          <span class="activity-rollover-pill">
-            +{startIdx()} earlier
-          </span>
+          <span class="activity-rollover-pill">+{startIdx()} earlier</span>
         </Show>
       </button>
 
@@ -102,38 +106,33 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
           <div class="activity-grid" role="list">
             <For each={visibleSteps()}>
               {(step, idx) => {
-                const done = () =>
-                  step.state === "completed" ||
-                  step.state === "received" ||
-                  (step.kind === "input" && step.state !== "failed") ||
-                  (props.settled && step.state !== "failed");
-                const failed = () => step.state === "failed";
-                const label = () =>
-                  step.kind === "input"
-                    ? "Input received"
-                    : step.name || step.kind || "tool";
+                const bucket = () => classifyStep(step, props.settled);
+                const label = () => stepDisplayName(step);
                 const num = () => startIdx() + idx() + 1;
                 const stateText = () => {
-                  if (failed()) return "failed";
+                  if (bucket() === "failed") return "failed";
                   if (props.mascotStyle === "pill") {
-                    return done() ? "settled" : "falling";
+                    return bucket() === "settled" ? "settled" : "falling";
                   }
-                  return done() ? "completed" : "running";
+                  return bucket() === "settled" ? "completed" : "running";
                 };
                 return (
                   <div
-                    class={`activity-step-card ${done() ? "is-done" : failed() ? "is-failed" : "is-running"}`}
+                    class={`activity-step-card ${bucket() === "settled" ? "is-done" : bucket() === "failed" ? "is-failed" : "is-running"}`}
                     role="listitem"
                   >
                     <span class="step-glyph" aria-hidden="true">
-                      <Show
-                        when={done()}
-                        fallback={
+                      <Switch>
+                        <Match when={bucket() === "settled"}>
+                          <Check size={12} />
+                        </Match>
+                        <Match when={bucket() === "failed"}>
+                          <X size={12} />
+                        </Match>
+                        <Match when={true}>
                           <LoaderCircle class="step-icon-spin" size={13} />
-                        }
-                      >
-                        <Check size={12} />
-                      </Show>
+                        </Match>
+                      </Switch>
                     </span>
                     <div class="step-card-copy">
                       <div class="step-card-top">
