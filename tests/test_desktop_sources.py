@@ -64,6 +64,12 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertIn("showPreview", code(SHARED / "UI/Kit/NotificationText.swift"))
         self.assertIn("notificationPreview", code(SHARED / "UI/Kit/Preferences.swift"))
 
+    def test_choice_menus_say_when_a_change_applies(self):
+        for name in ("ComposerChips.swift", "QuickControls.swift", "Sidebar.swift"):
+            text = (SHARED / "UI/Agent" / name).read_text()
+            self.assertRegex(text, r"(?i)applies on (the )?next prompt|apply on the next prompt", name)
+        self.assertIn("Filter models", (SHARED / "UI/Agent/QuickControls.swift").read_text())
+
     def test_bundle_metadata_and_logo_are_well_formed(self):
         info = plistlib.loads((MACOS / "Resources/Info.plist").read_bytes())
         self.assertEqual(info["CFBundleExecutable"], "H-UI")

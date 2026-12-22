@@ -3,15 +3,20 @@ import SwiftUI
 /// The next-prompt controls in a popover: model, effort, memory depth, activity.
 struct QuickControls: View {
     @Bindable var model: AppModel
+    @State private var filter = ""
 
     private var provider: ProviderInfo? { model.selectedProvider }
 
     var body: some View {
         if let snapshot = model.chat.snapshot {
             Form {
+                Section {
                 modelControl(snapshot)
                 effortControl(snapshot)
                 memoryControl(snapshot)
+                } footer: {
+                    Text("Model, effort and memory apply on the next prompt.")
+                }
                 Toggle("Show activity", isOn: Binding(
                     get: { snapshot.activityEnabled },
                     set: { model.change("activity", .bool($0)) }))
@@ -28,14 +33,23 @@ struct QuickControls: View {
         } else if let allowed = provider?.modelAllowed, allowed.isEmpty {
             LabeledContent("Model", value: "Service default")
         } else {
+            if modelChoices.count >= 6 {
+                TextField("Filter models", text: $filter).textFieldStyle(.roundedBorder).autocorrectionDisabled()
+            }
             Picker("Model", selection: Binding<String?>(
                 get: { snapshot.tuning.model },
                 set: { model.change("model", .optional($0)) })) {
                 Text("Service default").tag(String?.none)
-                ForEach(modelChoices, id: \.self) { Text($0).tag(String?.some($0)) }
+                ForEach(visibleChoices(current: snapshot.tuning.model), id: \.self) { Text($0).tag(String?.some($0)) }
             }
             .disabled(!model.actions.contains("model"))
         }
+    }
+
+    /// With six or more models a filter narrows the list; the selected model always stays in it.
+    private func visibleChoices(current: String?) -> [String] {
+        guard !filter.isEmpty else { return modelChoices }
+        return modelChoices.filter { $0.localizedCaseInsensitiveContains(filter) || $0 == current }
     }
 
     private var modelChoices: [String] {

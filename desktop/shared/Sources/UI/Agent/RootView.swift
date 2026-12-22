@@ -82,6 +82,7 @@ struct MainView: View {
             if let snapshot = model.chat.snapshot {
                 #if os(macOS)
                 Menu {
+                    Section("Applies on next prompt") {
                     ForEach(snapshot.providers, id: \.name) { provider in
                         Toggle(isOn: Binding(
                             get: { snapshot.selectedProvider == provider.name },
@@ -89,6 +90,7 @@ struct MainView: View {
                             Text(Brand.displayName(provider.name))
                         }
                         .disabled(!(provider.installed && provider.available))
+                    }
                     }
                 } label: {
                     HStack(spacing: 5) {

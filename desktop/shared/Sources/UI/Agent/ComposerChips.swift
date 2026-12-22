@@ -79,6 +79,7 @@ private struct CLIChip: View {
     var body: some View {
         if let snapshot = model.chat.snapshot {
             Menu {
+                Section("Applies on next prompt") {
                 ForEach(snapshot.providers, id: \.name) { provider in
                     let usable = provider.installed && provider.available
                     Button {
@@ -89,6 +90,7 @@ private struct CLIChip: View {
                         Text(subtitle(provider, usable: usable, selected: snapshot.selectedProvider == provider.name))
                     }
                     .disabled(!usable)
+                }
                 }
             } label: {
                 ChipLabel {
@@ -122,12 +124,14 @@ private struct EffortChip: View {
         if let snapshot = model.chat.snapshot {
             let current = snapshot.tuning.effort
             Menu {
-                Button { model.change("effort", .null) } label: {
-                    if current == nil { Label("Auto", systemImage: "checkmark") } else { Text("Auto") }
-                }
-                ForEach(levels, id: \.self) { level in
-                    Button { model.change("effort", .string(level)) } label: {
-                        if current == level { Label(Self.long(level), systemImage: "checkmark") } else { Text(Self.long(level)) }
+                Section("Applies on next prompt") {
+                    Button { model.change("effort", .null) } label: {
+                        if current == nil { Label("Auto", systemImage: "checkmark") } else { Text("Auto") }
+                    }
+                    ForEach(levels, id: \.self) { level in
+                        Button { model.change("effort", .string(level)) } label: {
+                            if current == level { Label(Self.long(level), systemImage: "checkmark") } else { Text(Self.long(level)) }
+                        }
                     }
                 }
             } label: {

@@ -52,11 +52,13 @@ struct BrandWordmark: View {
 private struct SectionHeader: View {
     let title: String
     var trailing: String?
+    var note: String?
 
     var body: some View {
         HStack {
             Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             Spacer()
+            if let note { Text(note).font(.caption2).foregroundStyle(.tertiary) }
             if let trailing { Text(trailing).font(.caption.weight(.semibold)).foregroundStyle(.secondary).monospacedDigit() }
         }
         .padding(.horizontal, 4)
@@ -254,7 +256,7 @@ struct SettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(title: "Session settings")
+            SectionHeader(title: "Session settings", note: "applies on next prompt")
             VStack(spacing: 0) {
                 if let efforts = model.selectedProvider?.efforts, efforts.contains(where: { !$0.isEmpty }) {
                     row {
