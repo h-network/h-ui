@@ -1,4 +1,4 @@
-# h-ui for macOS
+# h-ui for macOS and iPhone
 
 A native SwiftUI app for one remote h-agent. It talks to the agent's `/api/v1` directly over `URLSession` and draws replies with native views. There is no gateway process, no Python, no listener on the Mac and no web view. The Swift sources in `desktop/shared` carry the iPad and iPhone apps later; `desktop/macos` is the thin macOS shell.
 
@@ -114,3 +114,40 @@ Over SSH `screencapture` is refused (no screen-recording permission). `SNAPSHOTS
 - Dictation uses the system's. `⌥Space` is the default shortcut and may collide with another app's.
 - The data model is single-connection today. Multiple connections (one controller and one chat store each, aggregated for the pill and notifications) are planned.
 - Not yet done: signing, notarisation, the iPad and iPhone shells.
+
+## iPhone
+
+The iPhone app is the same shared views in a different shell (`desktop/ios`): a `NavigationStack` with the conversation, a translucent navigation bar (sidebar button, pill and title with session, CLI and state, history), and sheets for **status and controls** (the sidebar's content: agent card, Activity Bottle, usage and recall, session controls) and **History** (search, newest first, *Load older exchanges…*). The Connect sheet is the same view as on the Mac. Regular-width devices (iPad) get the split view. Deployment target is iOS 18.
+
+| Chat | Status and controls | History | Connect |
+| --- | --- | --- | --- |
+| ![](screenshots/iphone-chat-dark.png) | ![](screenshots/iphone-status-light.png) | ![](screenshots/iphone-history-dark.png) | ![](screenshots/iphone-connect-light.png) |
+
+Light and dark variants of each are in `docs/screenshots/iphone-*-light.png` and `-dark.png`.
+
+### Build and run in the Simulator
+
+No Xcode project: `desktop/ios/build.sh` calls `swiftc` against the iPhone Simulator SDK and writes `desktop/ios/build/iphonesimulator/H-UI.app`.
+
+```sh
+desktop/ios/build.sh
+xcrun simctl boot "iPhone 17 Pro"
+xcrun simctl install booted desktop/ios/build/iphonesimulator/H-UI.app
+SIMCTL_CHILD_H_UI_AGENT_URL=http://127.0.0.1:8765 SIMCTL_CHILD_H_UI_AGENT_TOKEN=… \
+  xcrun simctl launch booted nl.h-network.h-ui
+xcrun simctl ui booted appearance dark      # or light
+xcrun simctl io booted screenshot chat.png
+```
+
+The simulator shares the Mac's loopback, so the mock agent works unchanged. A simulator runtime must be installed (`xcodebuild -downloadPlatform iOS`, then `xcrun simctl runtime add` on the exported bundle; both need an administrator once). `SNAPSHOTS=1 desktop/ios/build.sh` adds a development driver that reads `$H_UI_SNAPSHOT_DIR/cmd` (`send TEXT`, `status on|off`, `history on|off`, `connect on|off`, `host on|off`, `stop`, `state`, `wait N`) so sheets can be opened for screenshots; it is compiled out of normal builds and it skips the notification permission prompt.
+
+Backgrounding keeps the app-level model alive; a relaunch hydrates the last four exchanges from the agent, like on the Mac. A run in flight when iOS suspends the app is followed again with a status lookup on return, and shows as uncertain with **Check status** only if the agent cannot say.
+
+### Real device
+
+Not done here: it needs the operator's Apple account. Steps:
+
+1. In Xcode, create an iOS App project named H-UI with bundle id `nl.h-network.h-ui`, deployment target iOS 18, SwiftUI life cycle, and add the folders `desktop/shared/Sources` and `desktop/ios/Sources` as sources (delete the template's `App` file). Use `desktop/ios/Resources/Info.plist` values for the orientation and network keys.
+2. Select the team (Signing & Capabilities, automatic signing) and the connected device, then Run. Enable Developer Mode on the device first (Settings ▸ Privacy & Security).
+3. The first launch shows the Connect sheet: enter the agent's `https://` address and token. Plain `http://` is refused except for loopback, which a physical device cannot reach.
+4. App Store or TestFlight distribution needs an app icon asset catalog (render it with `desktop/macos/tools/make_icon.swift`), the Push Notifications capability only if remote notifications are wanted (local ones need nothing) and App Store Connect.

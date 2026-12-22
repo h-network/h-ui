@@ -7,6 +7,25 @@ import AppKit
 import UIKit
 #endif
 
+/// Surfaces that differ between the Mac sidebar and iOS grouped lists.
+enum Platform {
+    static var surface: AnyShapeStyle {
+        #if canImport(AppKit)
+        AnyShapeStyle(.quaternary.opacity(0.55))
+        #else
+        AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground))
+        #endif
+    }
+
+    static var groupedBackground: Color {
+        #if canImport(AppKit)
+        Color.clear
+        #else
+        Color(uiColor: .systemGroupedBackground)
+        #endif
+    }
+}
+
 enum Clipboard {
     static func copy(_ text: String) {
         #if canImport(AppKit)
@@ -50,8 +69,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func requestAuthorization() {
+        #if !SNAPSHOTS
         guard available else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        #endif
     }
 
     /// A run ended while the app was in the background.

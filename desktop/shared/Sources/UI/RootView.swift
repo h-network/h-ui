@@ -7,7 +7,11 @@ struct RootView: View {
         Group {
             switch model.phase {
             case .ready:
+                #if os(iOS)
+                AdaptiveMain(model: model)
+                #else
                 MainView(model: model)
+                #endif
             default:
                 StatusPane(model: model)
             }
@@ -18,12 +22,23 @@ struct RootView: View {
     }
 }
 
+#if os(iOS)
+/// iPhone gets the stack shell; iPad (regular width) the split view.
+struct AdaptiveMain: View {
+    let model: AppModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        if sizeClass == .compact { PhoneMainView(model: model) } else { MainView(model: model) }
+    }
+}
+#endif
+
 struct MainView: View {
     @Bindable var model: AppModel
     @State private var quickControls = false
     @State private var compactColumn = NavigationSplitViewColumn.detail
     #if os(iOS)
-    @State private var showStatus = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
@@ -41,12 +56,12 @@ struct MainView: View {
             HistoryInspector(model: model)
         }
         #if os(iOS)
-        .sheet(isPresented: $showStatus) {
+        .sheet(isPresented: $model.showStatus) {
             NavigationStack {
                 StatusSidebar(model: model)
                     .navigationTitle("Status")
                     .toolbarTitleDisplayMode(.inline)
-                    .toolbar { Button("Done") { showStatus = false } }
+                    .toolbar { Button("Done") { model.showStatus = false } }
             }
             .presentationDetents([.medium, .large])
         }
@@ -58,7 +73,7 @@ struct MainView: View {
         #if os(iOS)
         if sizeClass == .compact {
             ToolbarItem(placement: .topBarLeading) {
-                Button { showStatus = true } label: { PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.pillState, face: false).frame(width: 34) }
+                Button { model.showStatus = true } label: { PillMascot(cli: model.chat.snapshot?.selectedProvider, state: model.pillState, face: false).frame(width: 34) }
                     .accessibilityLabel("Status")
             }
         }
@@ -232,7 +247,12 @@ struct ConnectView: View {
             }
             .padding(14)
         }
+        #if os(macOS)
         .frame(width: 480)
+        #else
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.large])
+        #endif
         .interactiveDismissDisabled(model.profile == nil)
         .onAppear { server = model.profile?.server.absoluteString ?? "" }
         .onDisappear { model.connectMessage = nil }

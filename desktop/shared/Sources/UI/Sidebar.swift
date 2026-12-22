@@ -63,7 +63,7 @@ private struct SectionHeader: View {
     }
 }
 
-private struct AgentCard: View {
+struct AgentCard: View {
     let model: AppModel
 
     var body: some View {
@@ -183,7 +183,7 @@ private struct BottleRow: View {
     }
 }
 
-private struct UsageSection: View {
+struct UsageSection: View {
     let model: AppModel
 
     var body: some View {
@@ -236,7 +236,7 @@ private struct UsageSection: View {
     private var filled: Int { used == 0 ? 0 : max(1, min(16, Int((Double(used) / Double(maximum) * 16).rounded()))) }
 }
 
-private struct SettingsSection: View {
+struct SettingsSection: View {
     let model: AppModel
 
     var body: some View {

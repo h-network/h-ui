@@ -8,6 +8,9 @@ struct HUIApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
+                #if SNAPSHOTS
+                .task { SnapshotDriver.start(model) }
+                #endif
         }
         .onChange(of: scenePhase) { _, phase in
             // Foreground again: re-read the snapshot and usage, as the controller may have changed state meanwhile.

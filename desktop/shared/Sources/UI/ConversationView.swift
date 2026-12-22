@@ -7,6 +7,7 @@ struct ConversationView: View {
     @State private var anchor: String?
     /// False during the first moments, while the view settles at the newest message.
     @State private var settled = false
+    @State private var atEnd = true
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -70,10 +71,15 @@ struct ConversationView: View {
                 .frame(maxWidth: 1000)
                 .frame(maxWidth: .infinity)
             }
+            // Following is decided when the reader's own scroll ends: at the end keeps following,
+            // anywhere else stops. Growth of the content and programmatic scrolls never change it.
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 48
-            } action: { _, atEnd in
-                following = atEnd
+                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height + geometry.contentInsets.bottom - 48
+            } action: { _, value in
+                atEnd = value
+            }
+            .onScrollPhaseChange { old, new in
+                if settled, new == .idle, old == .interacting || old == .decelerating { following = atEnd }
             }
             .onChange(of: model.chat.tick) {
                 if let held = anchor, model.chat.entries.first?.id != held {
@@ -82,6 +88,10 @@ struct ConversationView: View {
                 } else if following {
                     proxy.scrollTo("end", anchor: .bottom)
                 }
+            }
+            .onChange(of: model.chat.entries.last?.id) {
+                // Sending a message always brings the conversation to the end.
+                if case .user? = model.chat.entries.last { following = true; proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: following) {
                 if following { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
@@ -336,8 +346,14 @@ struct ComposerView: View {
                     }
                 }
                 Spacer()
+                #if os(macOS)
                 Text("⌘↩ Send · ⌘. Stop" + (Dictation.available ? " · ⌥Space Voice" : ""))
                     .font(.caption2).foregroundStyle(.tertiary)
+                #else
+                if model.isWorking {
+                    Button("Stop") { model.stop() }.font(.caption.weight(.semibold)).foregroundStyle(.red)
+                }
+                #endif
             }
             .font(.caption)
             .padding(.horizontal, 4)
@@ -387,7 +403,9 @@ struct ComposerView: View {
         .padding(.bottom, 12)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+        #if os(macOS)
         .onAppear { focused = true }
+        #endif
     }
 
     private var prompt: String {

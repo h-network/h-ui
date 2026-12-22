@@ -23,6 +23,8 @@ struct HistoryInspector: View {
             .padding(.vertical, 5)
             .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .padding(10)
+            Text("Single session \(model.chat.snapshot?.startupSession ?? "") · newest first (\(history.exchanges.count) loaded)")
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 6)
 
             ScrollView {
                 LazyVStack(spacing: 8) {
@@ -35,7 +37,7 @@ struct HistoryInspector: View {
                         Text(history.failure ?? "No saved exchanges yet.").font(.callout).foregroundStyle(.secondary).padding(.top, 30)
                     }
                     if history.hasMore {
-                        Button("Load older…") { Task { await history.more() } }
+                        Button("Load older exchanges…") { Task { await history.more() } }
                             .disabled(history.loading)
                             .padding(.vertical, 8)
                     }

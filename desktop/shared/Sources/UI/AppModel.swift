@@ -47,6 +47,8 @@ final class AppModel {
     var profile: BackendProfile?
     var showHistory = false
     var showHost = false
+    /// iPhone: the status and controls sheet (the sidebar content).
+    var showStatus = false
     var showConnect = false
     var showActivityBottle = true
     var notificationsEnabled = Preferences.notifications {

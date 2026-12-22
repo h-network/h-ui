@@ -1,6 +1,7 @@
 #!/bin/sh
 # Compiles the iPad/iPhone app from the shared sources. Run on the Mac.
 #   desktop/ios/build.sh            simulator build (build/H-UI.app, ad-hoc signed)
+#   SNAPSHOTS=1 desktop/ios/build.sh  simulator build with the screenshot driver
 #   DEVICE=1 desktop/ios/build.sh   device build (arm64, unsigned: for compile checks only)
 # No Xcode project. Signing for a device and the App Store waits for confirmation.
 set -eu
@@ -10,6 +11,10 @@ root=$(cd "$here/../.." && pwd)
 shared="$root/desktop/shared/Sources"
 shared_files=$(find "$shared" -name '*.swift' | sort)
 build="${BUILD_DIR:-$here/build}"
+
+flags="-swift-version 5"
+# SNAPSHOTS=1 adds a development hook that drives the UI for screenshots. Never for a release.
+[ "${SNAPSHOTS:-}" = 1 ] && flags="$flags -D SNAPSHOTS"
 
 if [ "${DEVICE:-}" = 1 ]; then
     sdk=iphoneos
@@ -22,7 +27,7 @@ fi
 app="$build/$sdk/H-UI.app"
 rm -rf "$app"
 mkdir -p "$app"
-xcrun --sdk "$sdk" swiftc -swift-version 5 -target "$target" -O -parse-as-library \
+xcrun --sdk "$sdk" swiftc $flags -target "$target" -O -parse-as-library \
     -o "$app/H-UI" $shared_files "$here"/Sources/*.swift
 cp "$here/Resources/Info.plist" "$app/Info.plist"
 revision=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
