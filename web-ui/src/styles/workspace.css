@@ -5100,11 +5100,16 @@ kbd, .kbd-chip {
 
 .cq-slot {
   position: relative;
+  z-index: 30;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 34px;
   flex-shrink: 0;
+}
+
+.cq-slot:has(.cq-popover) {
+  z-index: 34;
 }
 
 .cq-spacer {
