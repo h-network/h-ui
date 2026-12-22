@@ -16,11 +16,11 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Command,
   Copy,
   Monitor,
   Moon,
   PanelLeft,
-  Plus,
   RotateCw,
   Search,
   SlidersHorizontal,
@@ -39,6 +39,10 @@ import {
   CommandPalette,
   type PaletteCommand,
 } from "./components/CommandPalette";
+import {
+  ComposerQuickRow,
+  type ComposerMenuKind,
+} from "./components/ComposerQuickRow";
 import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
 import { HistoryDrawer, PillLoader } from "./components/HistoryDrawer";
 import {
@@ -163,6 +167,7 @@ export function App() {
   const [mascotStyle, setMascotStyle] = createSignal<MascotStyle>("pill");
   const [recentSuccess, setRecentSuccess] = createSignal(false);
   const [popoverOpen, setPopoverOpen] = createSignal(false);
+  const [composerMenu, setComposerMenu] = createSignal<ComposerMenuKind>(null);
   const [popCliFilter, setPopCliFilter] = createSignal("");
   const [popModelFilter, setPopModelFilter] = createSignal("");
   const [popEffortFilter, setPopEffortFilter] = createSignal("");
@@ -1892,6 +1897,9 @@ export function App() {
         } else if (popoverOpen()) {
           ev.preventDefault();
           setPopoverOpen(false);
+        } else if (composerMenu()) {
+          ev.preventDefault();
+          setComposerMenu(null);
         } else if (historyDrawerOpen()) {
           ev.preventDefault();
           setHistoryDrawerOpen(false);
@@ -3317,7 +3325,7 @@ export function App() {
                 title="Commands & controls (Ctrl/Cmd+K)"
                 onClick={() => setPaletteOpen(true)}
               >
-                <Plus size={16} />
+                <Command size={15} />
               </button>
 
               <textarea
@@ -3344,12 +3352,6 @@ export function App() {
                   }
                 }}
               />
-
-              <Show when={snapshot()?.selected_provider}>
-                <span class="composer-cli-tag" aria-hidden="true">
-                  {snapshot()!.selected_provider}
-                </span>
-              </Show>
 
               <div class="composer-actions">
                 <Show
@@ -3381,6 +3383,39 @@ export function App() {
                 </Show>
               </div>
             </form>
+
+            <Show when={snapshot()}>
+              <ComposerQuickRow
+                snapshot={snapshot()}
+                busy={Boolean(activeTurnId())}
+                sessionExpired={sessionExpired()}
+                historyOpen={
+                  historyDrawerOpen() || activeStageTabId() === "history-all"
+                }
+                openMenu={composerMenu()}
+                onOpenMenuChange={(m) => {
+                  if (m) setPopoverOpen(false);
+                  setComposerMenu(m);
+                }}
+                onApplyCli={(val) =>
+                  void applySetting(
+                    "cli",
+                    val,
+                    (s) =>
+                      `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                  )
+                }
+                onApplyEffort={(val) => void applySetting("effort", val)}
+                onToggleHistory={() => {
+                  if (historyDrawerOpen()) {
+                    setHistoryDrawerOpen(false);
+                  } else {
+                    openHistoryDrawer();
+                  }
+                }}
+              />
+            </Show>
+
             <div id="composer-hint" class="composer-hint">
               Enter to send · Shift+Enter for newline · Ctrl/Cmd+K commands · Esc
               to close or stop

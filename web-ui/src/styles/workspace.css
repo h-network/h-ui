@@ -5077,6 +5077,327 @@ kbd, .kbd-chip {
   filter: none;
 }
 
+/* ==========================================================================
+   COMPOSER QUICK-BUTTON ROW (+ Attach / CLI / Effort / History)
+   Matte Soft-Touch Ceramic chips, >=44px touch targets on mobile/touch.
+   ========================================================================== */
+
+.composer-quick-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-top: 2px;
+}
+
+.cq-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  background: transparent;
+}
+
+.cq-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  flex-shrink: 0;
+}
+
+.cq-spacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.cq-chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  background-color: var(--bg-control);
+  background-image: var(--matte-surface-grad);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--matte-bevel-shadow);
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.cq-chip:hover:not(:disabled) {
+  background-color: var(--bg-control-hover);
+  border-color: var(--border-hover);
+}
+
+.cq-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cq-chip:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.cq-chip.is-icon-only {
+  width: 32px;
+  padding: 0;
+}
+
+.cq-chip.is-coming-soon {
+  color: var(--text-muted);
+  opacity: 0.68;
+  border-style: dashed;
+}
+
+.cq-chip.is-coming-soon:hover {
+  opacity: 0.92;
+  color: var(--text-primary);
+}
+
+.cq-chip.is-open,
+.cq-chip.is-active-panel {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.cq-chev {
+  opacity: 0.62;
+  margin-inline-start: -2px;
+}
+
+.cq-cli-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+.cq-cli-dot.dot-claude  { background: linear-gradient(180deg, #f5a587, #d97757 55%, #9f4328); }
+.cq-cli-dot.dot-codex   { background: linear-gradient(180deg, #c9b5ff, #9670ff 55%, #5d39c7); }
+.cq-cli-dot.dot-agy     { background: linear-gradient(180deg, #8be0ff, #38bdf8 55%, #0b74b8); }
+.cq-cli-dot.dot-grok    { background: linear-gradient(180deg, #7bf0c4, #2ec990 55%, #117a55); }
+.cq-cli-dot.dot-default { background: linear-gradient(180deg, #8be0ff, #38bdf8 55%, #0b74b8); }
+
+/* Upward Popovers & Menus */
+.cq-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 32;
+  border-radius: 13px;
+  background: var(--bg-palette);
+  backdrop-filter: blur(36px) saturate(180%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  animation: cq-pop-in 140ms var(--ease-out);
+}
+
+@keyframes cq-pop-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.cq-attach-popover {
+  width: 262px;
+  padding: 12px 14px;
+}
+
+.cq-attach-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  margin-bottom: 5px;
+}
+
+.cq-soon-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-text);
+}
+
+.cq-attach-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.44;
+  color: var(--text-muted);
+}
+
+.cq-menu {
+  width: 248px;
+}
+
+.cq-effort-menu {
+  width: 224px;
+}
+
+.cq-menu-head {
+  padding: 9px 12px 7px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cq-menu-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.cq-menu-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.cq-menu-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 7px 9px 2px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+}
+
+.cq-menu-filter:focus-within {
+  border-color: var(--accent-border);
+}
+
+.cq-menu-list {
+  max-height: 256px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.cq-menu-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+}
+
+.cq-menu-row:last-child {
+  border-bottom: none;
+}
+
+.cq-menu-row:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+}
+
+.cq-menu-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.46;
+}
+
+.cq-row-check {
+  width: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.cq-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cq-row-name {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--text-primary);
+}
+
+.cq-row-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .composer-quick-row {
+    min-height: 44px;
+    gap: 5px;
+    padding-top: 2px;
+  }
+
+  .cq-slot {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .cq-chip {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+
+  .cq-chip.is-icon-only {
+    width: 34px;
+    padding: 0;
+  }
+
+  .cq-menu-row {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Mobile <=768px: remove duplicate CLI/History from top header (moved under composer) */
+  .mac-unified-toolbar .mac-tb-pill-group,
+  .mac-unified-toolbar .mac-cli-picker,
+  .native-mac-shell .composer-plus-btn,
+  .native-mac-shell .composer-hint {
+    display: none !important;
+  }
+
+  .native-mac-shell .composer-capsule {
+    border-radius: 19px;
+    padding: 4px 6px 4px 12px;
+  }
+
+  .cq-effort-menu {
+    left: auto;
+    right: -46px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;
