@@ -1,15 +1,18 @@
 /* Adapted from OpenBot (PolyForm Noncommercial 1.0.0), see NOTICE */
 import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
-import { Check, Copy, Maximize2 } from "lucide-solid";
+import { Check, ChevronRight, Copy, FileDiff, Maximize2 } from "lucide-solid";
 import { copyText } from "../lib/clipboard";
 import {
   parseMarkdown,
   parseMermaidFlowchart,
+  parseUnifiedDiff,
   tokenizeCodeLine,
   tokenizeInline,
   tryFormatJson,
   type BlockNode,
+  type DiffFileSection,
   type MermaidGraph,
+  type ParsedDiff,
 } from "../lib/markdown";
 import type { ExpandedBlockState } from "../lib/types";
 
@@ -379,12 +382,264 @@ function RichTableBlock(props: {
   );
 }
 
+export function UnifiedDiffPreview(props: { diff: ParsedDiff }) {
+  return (
+    <div class="diff-scroll">
+      <For each={props.diff.files}>
+        {(file, fileIdx) => (
+          <div class="diff-file-group">
+            <Show when={props.diff.files.length > 1}>
+              <div class="diff-file-subhead">
+                <span class="diff-file-path">{file.path}</span>
+                <span class="diff-delta-group">
+                  <span class="diff-delta-pill is-add">+{file.added}</span>
+                  <span class="diff-delta-pill is-del">-{file.removed}</span>
+                </span>
+              </div>
+            </Show>
+            <table
+              class="diff-table"
+              aria-label={`Unified diff for ${file.path || `file ${fileIdx() + 1}`}`}
+            >
+              <tbody>
+                <For each={file.lines}>
+                  {(ln) => (
+                    <Switch>
+                      <Match when={ln.kind === "hunk"}>
+                        <tr class="diff-row is-hunk">
+                          <td class="diff-hunk-cell" colSpan={4}>
+                            {ln.text}
+                          </td>
+                        </tr>
+                      </Match>
+                      <Match when={ln.kind === "meta"}>
+                        <tr class="diff-row is-meta">
+                          <td class="diff-meta-cell" colSpan={4}>
+                            {ln.text}
+                          </td>
+                        </tr>
+                      </Match>
+                      <Match when={true}>
+                        <tr class={`diff-row is-${ln.kind}`}>
+                          <td class="diff-ln" aria-hidden="true">
+                            {ln.oldLine ?? ""}
+                          </td>
+                          <td class="diff-ln" aria-hidden="true">
+                            {ln.newLine ?? ""}
+                          </td>
+                          <td class="diff-sign" aria-hidden="true">
+                            {ln.sign}
+                          </td>
+                          <td class="diff-code">{ln.text || " "}</td>
+                        </tr>
+                      </Match>
+                    </Switch>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
+function RichDiffBlock(props: {
+  diff: ParsedDiff;
+  code: string;
+  onExpand?: (b: ExpandedBlockState) => void;
+  onCopied?: (ok: boolean) => void;
+}) {
+  const [mode, setMode] = createSignal<"preview" | "code">("preview");
+  const [copied, setCopied] = createSignal(false);
+
+  const headerTitle = () =>
+    props.diff.files.length === 1
+      ? props.diff.files[0].path
+      : `${props.diff.files.length} files`;
+
+  async function handleCopy() {
+    const ok = await copyText(props.code);
+    setCopied(ok);
+    props.onCopied?.(ok);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <section class="rich-block diff-block" data-kind="diff">
+      <div class="rich-toolbar">
+        <div class="rich-toolbar-left">
+          <span class="rich-badge">diff</span>
+          <span class="diff-head-path">{headerTitle()}</span>
+          <span
+            class="diff-delta-group"
+            aria-label={`+${props.diff.totalAdded} additions, -${props.diff.totalRemoved} deletions`}
+          >
+            <span class="diff-delta-pill is-add">+{props.diff.totalAdded}</span>
+            <span class="diff-delta-pill is-del">-{props.diff.totalRemoved}</span>
+          </span>
+        </div>
+        <div class="rich-toolbar-right">
+          <div class="seg-toggle" role="group" aria-label="Diff view mode">
+            <button
+              type="button"
+              class={`seg-btn ${mode() === "preview" ? "is-active" : ""}`}
+              aria-pressed={mode() === "preview"}
+              onClick={() => setMode("preview")}
+            >
+              Preview
+            </button>
+            <button
+              type="button"
+              class={`seg-btn ${mode() === "code" ? "is-active" : ""}`}
+              aria-pressed={mode() === "code"}
+              onClick={() => setMode("code")}
+            >
+              Raw
+            </button>
+          </div>
+          <button type="button" class="rich-tool-btn" onClick={handleCopy}>
+            <Show when={copied()} fallback={<Copy size={13} />}>
+              <Check size={13} />
+            </Show>
+            <span>{copied() ? "Copied" : "Copy Patch"}</span>
+          </button>
+          <Show when={props.onExpand}>
+            <button
+              type="button"
+              class="rich-tool-btn"
+              onClick={() =>
+                props.onExpand?.({
+                  kind: "code",
+                  title: `Diff · ${headerTitle()}`,
+                  lang: "diff",
+                  raw: props.code,
+                })
+              }
+            >
+              <Maximize2 size={13} />
+              <span>Expand</span>
+            </button>
+          </Show>
+        </div>
+      </div>
+
+      <Show
+        when={mode() === "preview"}
+        fallback={<HighlightedCode code={props.code} lang="diff" />}
+      >
+        <UnifiedDiffPreview diff={props.diff} />
+      </Show>
+    </section>
+  );
+}
+
+function TurnDiffFooter(props: {
+  files: DiffFileSection[];
+  totalAdded: number;
+  totalRemoved: number;
+  combinedPatch: string;
+  onExpand?: (b: ExpandedBlockState) => void;
+  onCopied?: (ok: boolean) => void;
+}) {
+  const [open, setOpen] = createSignal(false);
+  const [copied, setCopied] = createSignal(false);
+
+  async function handleCopyAll() {
+    const ok = await copyText(props.combinedPatch);
+    setCopied(ok);
+    props.onCopied?.(ok);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div class="turn-diff-footer" data-open={open() ? "true" : undefined}>
+      <button
+        type="button"
+        class="turn-diff-toggle"
+        aria-expanded={open()}
+        aria-label={`Turn Diff: ${props.files.length} files, +${props.totalAdded} additions, -${props.totalRemoved} deletions. ${open() ? "Collapse" : "Expand"} file list`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span class="turn-diff-left">
+          <FileDiff size={13} aria-hidden="true" />
+          <strong>Turn Diff</strong>
+          <span class="turn-diff-meta">
+            · {props.files.length} {props.files.length === 1 ? "file" : "files"}
+          </span>
+          <span class="diff-delta-group">
+            <span class="diff-delta-pill is-add">+{props.totalAdded}</span>
+            <span class="diff-delta-pill is-del">-{props.totalRemoved}</span>
+          </span>
+        </span>
+        <span class="turn-diff-right">
+          <span class="turn-diff-action">{open() ? "Hide" : "Files"}</span>
+          <ChevronRight size={13} class="turn-diff-chev" aria-hidden="true" />
+        </span>
+      </button>
+
+      <Show when={open()}>
+        <div class="turn-diff-list" role="list">
+          <For each={props.files}>
+            {(file) => (
+              <div class="turn-diff-row" role="listitem">
+                <span class="diff-file-path">{file.path}</span>
+                <span class="turn-diff-row-right">
+                  <span class="diff-delta-group">
+                    <span class="diff-delta-pill is-add">+{file.added}</span>
+                    <span class="diff-delta-pill is-del">-{file.removed}</span>
+                  </span>
+                  <Show when={props.onExpand}>
+                    <button
+                      type="button"
+                      class="rich-tool-btn"
+                      onClick={() =>
+                        props.onExpand?.({
+                          kind: "code",
+                          title: `Diff · ${file.path}`,
+                          lang: "diff",
+                          raw: file.raw,
+                        })
+                      }
+                    >
+                      <Maximize2 size={12} />
+                      <span>View</span>
+                    </button>
+                  </Show>
+                </span>
+              </div>
+            )}
+          </For>
+          <div class="turn-diff-foot-actions">
+            <button
+              type="button"
+              class="rich-tool-btn"
+              onClick={handleCopyAll}
+            >
+              <Show when={copied()} fallback={<Copy size={12} />}>
+                <Check size={12} />
+              </Show>
+              <span>{copied() ? "Copied all patches" : "Copy All Patches"}</span>
+            </button>
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 function RichCodeBlock(props: {
   lang: string;
   code: string;
   onExpand?: (b: ExpandedBlockState) => void;
   onCopied?: (ok: boolean) => void;
 }) {
+  const parsedDiff = createMemo(() =>
+    props.lang === "diff" || props.lang === "patch"
+      ? parseUnifiedDiff(props.code)
+      : null,
+  );
   const mermaidGraph = createMemo(() =>
     props.lang === "mermaid" ? parseMermaidFlowchart(props.code) : null,
   );
@@ -404,6 +659,17 @@ function RichCodeBlock(props: {
   }
 
   return (
+    <Show
+      when={!parsedDiff()}
+      fallback={
+        <RichDiffBlock
+          diff={parsedDiff()!}
+          code={props.code}
+          onExpand={props.onExpand}
+          onCopied={props.onCopied}
+        />
+      }
+    >
     <section class="rich-block" data-kind={mermaidGraph() ? "mermaid" : "code"}>
       <div class="rich-toolbar">
         <div class="rich-toolbar-left">
@@ -481,11 +747,36 @@ function RichCodeBlock(props: {
         </Show>
       </Show>
     </section>
+    </Show>
   );
 }
 
 export function RichContent(props: RichContentProps) {
   const blocks = createMemo<BlockNode[]>(() => parseMarkdown(props.text));
+  const turnDiffSummary = createMemo(() => {
+    const allFiles: DiffFileSection[] = [];
+    const rawPatches: string[] = [];
+    let totalAdded = 0;
+    let totalRemoved = 0;
+    for (const blk of blocks()) {
+      if (blk.type === "code" && (blk.lang === "diff" || blk.lang === "patch")) {
+        const parsed = parseUnifiedDiff(blk.code);
+        if (parsed) {
+          allFiles.push(...parsed.files);
+          rawPatches.push(blk.code);
+          totalAdded += parsed.totalAdded;
+          totalRemoved += parsed.totalRemoved;
+        }
+      }
+    }
+    if (allFiles.length < 2) return null;
+    return {
+      files: allFiles,
+      totalAdded,
+      totalRemoved,
+      combinedPatch: rawPatches.join("\n\n"),
+    };
+  });
 
   return (
     <div class="md-content">
@@ -599,6 +890,18 @@ export function RichContent(props: RichContentProps) {
           </Switch>
         )}
       </For>
+      <Show when={turnDiffSummary()}>
+        {(td) => (
+          <TurnDiffFooter
+            files={td().files}
+            totalAdded={td().totalAdded}
+            totalRemoved={td().totalRemoved}
+            combinedPatch={td().combinedPatch}
+            onExpand={props.onExpand}
+            onCopied={props.onCopied}
+          />
+        )}
+      </Show>
     </div>
   );
 }

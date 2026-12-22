@@ -49,6 +49,7 @@ import {
   MermaidSvgView,
   RichContent,
   TablePreview,
+  UnifiedDiffPreview,
 } from "./components/RichContent";
 import { copyText } from "./lib/clipboard";
 import {
@@ -65,7 +66,7 @@ import {
   createGatewayClient,
   randomHex32,
 } from "./lib/gateway";
-import { parseMermaidFlowchart } from "./lib/markdown";
+import { parseMermaidFlowchart, parseUnifiedDiff } from "./lib/markdown";
 import {
   historyExchangeKey,
   type ActivityStep,
@@ -2977,7 +2978,9 @@ export function App() {
                               text={entry.bodyText}
                               onExpand={(b) => {
                                 setExpandedMode(
-                                  b.kind === "code" ? "code" : "preview",
+                                  b.kind === "code" && b.lang !== "diff"
+                                    ? "code"
+                                    : "preview",
                                 );
                                 setExpandedBlock(b);
                               }}
@@ -3261,6 +3264,10 @@ export function App() {
         {(blk) => {
           const graph = () =>
             blk().kind === "mermaid" ? parseMermaidFlowchart(blk().raw) : null;
+          const diffObj = () =>
+            blk().lang === "diff" || blk().lang === "patch"
+              ? parseUnifiedDiff(blk().raw)
+              : null;
           return (
             <>
               <div
@@ -3336,11 +3343,18 @@ export function App() {
                         <Show
                           when={graph()}
                           fallback={
-                            <HighlightedCode
-                              code={blk().raw}
-                              lang={blk().lang}
-                              wrapped={true}
-                            />
+                            <Show
+                              when={diffObj()}
+                              fallback={
+                                <HighlightedCode
+                                  code={blk().raw}
+                                  lang={blk().lang}
+                                  wrapped={true}
+                                />
+                              }
+                            >
+                              {(d) => <UnifiedDiffPreview diff={d()} />}
+                            </Show>
                           }
                         >
                           {(g) => <MermaidSvgView graph={g()} />}

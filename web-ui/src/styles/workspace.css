@@ -1234,6 +1234,234 @@ textarea:focus-visible {
 
 .table-scroll { overflow-x: auto; }
 
+/* ---- Unified Diff Card & Collapsible Turn Diff Footer ---- */
+
+.diff-scroll {
+  overflow-x: auto;
+  background: var(--bg-inset);
+}
+
+.diff-head-path,
+.diff-file-path {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-file-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.diff-file-group:first-child .diff-file-subhead {
+  border-top: none;
+}
+
+.diff-delta-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.diff-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+}
+
+.diff-delta-pill.is-add {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.diff-delta-pill.is-del {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.52;
+}
+
+.diff-table td {
+  padding: 1px 8px;
+  vertical-align: top;
+}
+
+.diff-ln {
+  width: 38px;
+  min-width: 34px;
+  text-align: right;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  border-right: 1px solid var(--border);
+}
+
+.diff-sign {
+  width: 20px;
+  text-align: center;
+  font-weight: 700;
+  user-select: none;
+}
+
+.diff-code {
+  white-space: pre;
+  color: var(--text-primary);
+}
+
+.diff-row.is-hunk td {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  padding: 4px 10px;
+}
+
+.diff-row.is-meta td {
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 3px 10px;
+}
+
+.diff-row.is-add td {
+  background: rgba(48, 209, 88, 0.11);
+}
+
+.diff-row.is-add .diff-ln {
+  background: rgba(48, 209, 88, 0.18);
+  color: var(--ok-text);
+}
+
+.diff-row.is-add .diff-sign {
+  color: var(--ok-text);
+}
+
+.diff-row.is-del td {
+  background: rgba(255, 69, 58, 0.12);
+}
+
+.diff-row.is-del .diff-ln {
+  background: rgba(255, 69, 58, 0.20);
+  color: var(--danger-text);
+}
+
+.diff-row.is-del .diff-sign {
+  color: var(--danger-text);
+}
+
+.turn-diff-footer {
+  margin-top: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.turn-diff-toggle {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.turn-diff-toggle:hover {
+  background: var(--bg-control-hover);
+}
+
+.turn-diff-left,
+.turn-diff-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.turn-diff-meta {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.turn-diff-action {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.turn-diff-chev {
+  color: var(--text-muted);
+  transition: transform 150ms var(--ease-out);
+}
+
+.turn-diff-footer[data-open] .turn-diff-chev {
+  transform: rotate(90deg);
+}
+
+.turn-diff-list {
+  border-top: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.turn-diff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.turn-diff-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.turn-diff-foot-actions {
+  padding: 7px 12px;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--bg-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-diff-chev {
+    transition: none !important;
+  }
+}
+
 .md-table {
   width: 100%;
   border-collapse: collapse;
