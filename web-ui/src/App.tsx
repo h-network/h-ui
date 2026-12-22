@@ -1,0 +1,2319 @@
+/* Adapted from OpenBot (PolyForm Noncommercial 1.0.0), see NOTICE */
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
+import { createStore, produce } from "solid-js/store";
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  Check,
+  ChevronDown,
+  Clock,
+  Command,
+  Copy,
+  HelpCircle,
+  MessageSquare,
+  Monitor,
+  Moon,
+  PanelRight,
+  Plus,
+  Settings,
+  Sparkles,
+  Square,
+  Sun,
+  X,
+} from "lucide-solid";
+import { ActivityTimeline } from "./components/ActivityTimeline";
+import { AgentAvatar, type AvatarMood } from "./components/AgentAvatar";
+import {
+  CommandPalette,
+  type PaletteCommand,
+} from "./components/CommandPalette";
+import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
+import {
+  HighlightedCode,
+  MermaidSvgView,
+  RichContent,
+  TablePreview,
+} from "./components/RichContent";
+import { copyText } from "./lib/clipboard";
+import {
+  BUSY_EXTERNAL_TEXT,
+  BUSY_OWN_TEXT,
+  SESSION_EXPIRED_TEXT,
+  UNCERTAIN_TEXT,
+  createGatewayClient,
+  randomHex32,
+} from "./lib/gateway";
+import { parseMermaidFlowchart } from "./lib/markdown";
+import type {
+  ActivityStep,
+  AssistantTurnEntry,
+  BannerItem,
+  ChatSnapshot,
+  ConnectionItem,
+  ExpandedBlockState,
+  HistoryExchange,
+  SnapshotResponse,
+  StatusCheckResult,
+  ThemeMode,
+  TimelineEntry,
+  ToastItem,
+  TurnTerminalPayload,
+  UsagePayload,
+} from "./lib/types";
+
+const RECONNECT_BASE_MS = 1000;
+const RECONNECT_MAX_MS = 30000;
+
+const SUGGESTIONS = [
+  {
+    title: "Summarize workspace",
+    desc: "Inspect active files, git status, and key structure",
+    prompt: "Summarize the current workspace and recent changes.",
+  },
+  {
+    title: "Status table & flow",
+    desc: "Generate a structured readiness table and Mermaid flowchart",
+    prompt:
+      "Create a concise markdown status table and a mermaid flowchart of the current pipeline.",
+  },
+  {
+    title: "Audit config & tests",
+    desc: "Check runtime defaults and run verification checks",
+    prompt: "Check the current runtime configuration and summarize test status.",
+  },
+];
+
+function nowClock(): string {
+  const d = new Date();
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+export function App() {
+  const [connections, setConnections] = createSignal<ConnectionItem[]>([]);
+  const [activeConnId, setActiveConnId] = createSignal<string | null>(null);
+  const [snapshot, setSnapshot] = createSignal<ChatSnapshot | null>(null);
+  const [statusLabel, setStatusLabel] = createSignal("Connecting…");
+  const [statusTone, setStatusTone] = createSignal<
+    "ready" | "connecting" | "expired"
+  >("connecting");
+  const [streamConnected, setStreamConnected] = createSignal(false);
+  const [sessionExpired, setSessionExpired] = createSignal(false);
+  const [activeTurnId, setActiveTurnId] = createSignal<string | null>(null);
+
+  const [entries, setEntries] = createStore<TimelineEntry[]>([]);
+  const [banners, setBanners] = createStore<BannerItem[]>([]);
+  const [toasts, setToasts] = createStore<ToastItem[]>([]);
+
+  const [draft, setDraft] = createSignal("");
+  const [pinnedToBottom, setPinnedToBottom] = createSignal(true);
+  const [themeMode, setThemeMode] = createSignal<ThemeMode>("system");
+
+  const [panelCollapsed, setPanelCollapsed] = createSignal(false);
+  const [panelSize, setPanelSize] = createSignal<"sm" | "md" | "lg">("md");
+  const [mobilePanelOpen, setMobilePanelOpen] = createSignal(false);
+  const [inspectorTab, setInspectorTab] = createSignal<InspectorTab>("settings");
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [expandedBlock, setExpandedBlock] =
+    createSignal<ExpandedBlockState | null>(null);
+  const [expandedMode, setExpandedMode] = createSignal<"preview" | "code">(
+    "preview",
+  );
+
+  // Usage & History panel state
+  const [usage, setUsage] = createSignal<UsagePayload | null>(null);
+  const [usageLoading, setUsageLoading] = createSignal(false);
+  const [usageError, setUsageError] = createSignal<string | null>(null);
+
+  const [historyRows, setHistoryRows] = createSignal<HistoryExchange[]>([]);
+  const [historyNextCursor, setHistoryNextCursor] = createSignal<string | null>(
+    null,
+  );
+  const [historyHasMore, setHistoryHasMore] = createSignal(false);
+  const [historyLoading, setHistoryLoading] = createSignal(false);
+  const [historyError, setHistoryError] = createSignal<string | null>(null);
+  const [historyCanReset, setHistoryCanReset] = createSignal(false);
+
+  const [copiedTurnId, setCopiedTurnId] = createSignal<string | null>(null);
+
+  let streamCursor: string | null = null;
+  let eventSource: EventSource | null = null;
+  let reconnectTimer: number | null = null;
+  let reconnectAttempt = 0;
+  let pendingDraftKey: string | null = null;
+  let pendingUserEntryId: string | null = null;
+  let scrollEl: HTMLElement | undefined;
+  let promptEl: HTMLTextAreaElement | undefined;
+  let uidCounter = 0;
+
+  const stepIndexByTurn = new Map<string, Map<string, number>>();
+  const pendingDraftBuffers = new Map<string, { segmentId: string | null; text: string }>();
+  let rafScheduled = false;
+
+  function nextId(prefix: string): string {
+    uidCounter += 1;
+    return `${prefix}-${uidCounter}`;
+  }
+
+  function pushToast(
+    text: string,
+    tone: ToastItem["tone"] = "info",
+    ms = 2600,
+  ): void {
+    const id = nextId("toast");
+    setToasts(produce((list) => list.push({ id, text, tone })));
+    window.setTimeout(() => {
+      setToasts(
+        produce((list) => {
+          const idx = list.findIndex((t) => t.id === id);
+          if (idx >= 0) list.splice(idx, 1);
+        }),
+      );
+    }, ms);
+  }
+
+  function addBanner(banner: Omit<BannerItem, "id">): void {
+    setBanners(produce((list) => list.push({ ...banner, id: nextId("ban") })));
+  }
+
+  function clearBanners(): void {
+    setBanners([]);
+  }
+
+  function appendNotice(text: string, tone: "info" | "warn" | "error" = "info"): void {
+    setEntries(
+      produce((list) => {
+        list.push({
+          id: nextId("notice"),
+          kind: "notice",
+          text,
+          tone,
+          timestamp: nowClock(),
+        });
+      }),
+    );
+    maybeAutoScroll();
+  }
+
+  function maybeAutoScroll(): void {
+    if (!scrollEl) return;
+    if (pinnedToBottom()) {
+      queueMicrotask(() => {
+        if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+      });
+    }
+  }
+
+  function handleSessionExpired(): void {
+    if (sessionExpired()) return;
+    setSessionExpired(true);
+    gateway.clearCsrf();
+    closeEventSource();
+    setStatusLabel("Expired");
+    setStatusTone("expired");
+    clearBanners();
+    addBanner({ kind: "error", text: SESSION_EXPIRED_TEXT });
+  }
+
+  const gateway = createGatewayClient(handleSessionExpired);
+
+  function activeConnLabel(): string {
+    const id = activeConnId();
+    const match = connections().find((c) => c.id === id);
+    return match ? match.label : "h-agent";
+  }
+
+  const canSend = createMemo(() => {
+    const snap = snapshot();
+    return (
+      !sessionExpired() &&
+      streamConnected() &&
+      Boolean(snap) &&
+      !activeTurnId() &&
+      Boolean(snap?.effective_actions.includes("submit"))
+    );
+  });
+
+  const avatarMood = createMemo<AvatarMood>(() => {
+    if (sessionExpired() || statusTone() === "expired") return "offline";
+    if (activeTurnId()) return "working";
+    if (statusTone() === "connecting" || banners.some((b) => b.kind === "warn")) {
+      return "waiting";
+    }
+    return "idle";
+  });
+
+  const modelEffortSummary = createMemo(() => {
+    const snap = snapshot();
+    if (!snap) return { primary: "Connecting…", effort: "" };
+    const prov = snap.providers.find((p) => p.name === snap.selected_provider);
+    const model = prov?.model_fixed || snap.tuning?.model || null;
+    const primary = model || snap.selected_provider || "h-agent";
+    const eff = snap.tuning?.effort;
+    const effort =
+      eff === "" ? "CLI default" : eff ? eff : prov?.efforts?.length ? "Default" : "";
+    return { primary, effort };
+  });
+
+  const recallRingText = createMemo(() => {
+    const snap = snapshot();
+    if (!snap) return "—";
+    const t = snap.tuning?.history_turns;
+    if (t === 0) return "0t";
+    if (typeof t === "number") return `${t}t`;
+    const def = snap.history_limits?.turns_default;
+    return typeof def === "number" ? `${def}t` : "on";
+  });
+
+  // Apply explicit theme override (in memory only, no browser storage)
+  createEffect(() => {
+    const mode = themeMode();
+    const root = document.documentElement;
+    if (mode === "system") {
+      root.removeAttribute("data-theme");
+    } else {
+      root.setAttribute("data-theme", mode);
+    }
+  });
+
+  // ---- Turn state helpers ----
+
+  function findAssistantIndex(turnId: string): number {
+    return entries.findIndex(
+      (e) => e.kind === "assistant" && e.turnId === turnId,
+    );
+  }
+
+  function ensureAssistantTurn(
+    turnId: string,
+    provider?: string | null,
+  ): number {
+    const existing = findAssistantIndex(turnId);
+    if (existing >= 0) return existing;
+    const provName = provider || snapshot()?.selected_provider || "agent";
+    const card: AssistantTurnEntry = {
+      id: nextId("asst"),
+      kind: "assistant",
+      turnId,
+      provider: provName,
+      phase: "thinking",
+      cancellable: true,
+      stopping: false,
+      settled: false,
+      timestamp: nowClock(),
+      segmentId: null,
+      bodyText: "",
+      steps: [],
+      activityOpen: true,
+      warningText: null,
+      errorText: null,
+      canCheckStatus: false,
+      checkInFlight: false,
+      recoveredNote: null,
+    };
+    setEntries(produce((list) => list.push(card)));
+    maybeAutoScroll();
+    return entries.length - 1;
+  }
+
+  function addActivityStep(turnId: string, step: ActivityStep): void {
+    const idx = findAssistantIndex(turnId);
+    if (idx < 0) return;
+    let map = stepIndexByTurn.get(turnId);
+    if (!map) {
+      map = new Map<string, number>();
+      stepIndexByTurn.set(turnId, map);
+    }
+    const callId = step.call_id || null;
+    setEntries(
+      idx,
+      produce((entry) => {
+        if (entry.kind !== "assistant") return;
+        if (callId && map!.has(callId)) {
+          const sIdx = map!.get(callId)!;
+          const prev = entry.steps[sIdx];
+          if (prev) {
+            entry.steps[sIdx] = {
+              call_id: callId,
+              kind: step.kind || prev.kind,
+              name: step.name || prev.name,
+              state: step.state || "completed",
+            };
+            return;
+          }
+        }
+        const newIdx = entry.steps.length;
+        entry.steps.push({
+          call_id: callId,
+          kind: step.kind || "tool",
+          name: step.name || null,
+          state: step.state || "started",
+        });
+        if (callId) map!.set(callId, newIdx);
+      }),
+    );
+    maybeAutoScroll();
+  }
+
+  function markReceipt(turnId: string): void {
+    const idx = entries.findIndex(
+      (e) => e.kind === "user" && e.turnId === turnId,
+    );
+    if (idx >= 0) {
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind === "user") e.accepted = true;
+        }),
+      );
+    }
+  }
+
+  function scheduleDraftFlush(): void {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    window.requestAnimationFrame(() => {
+      rafScheduled = false;
+      pendingDraftBuffers.forEach((buf, tid) => {
+        const idx = findAssistantIndex(tid);
+        if (idx >= 0) {
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind === "assistant" && !e.settled) {
+                e.segmentId = buf.segmentId;
+                e.bodyText = buf.text;
+              }
+            }),
+          );
+        }
+      });
+      maybeAutoScroll();
+    });
+  }
+
+  function settleTurn(turnId: string, terminal: TurnTerminalPayload): void {
+    const idx = ensureAssistantTurn(turnId, snapshot()?.selected_provider);
+    pendingDraftBuffers.delete(turnId);
+    if (activeTurnId() === turnId) {
+      setActiveTurnId(null);
+    }
+
+    const outcome = terminal.outcome || "uncertain";
+    setEntries(
+      idx,
+      produce((e) => {
+        if (e.kind !== "assistant") return;
+        e.settled = true;
+        e.stopping = false;
+        e.activityOpen = false;
+        e.warningText = null;
+        e.errorText = null;
+        e.canCheckStatus = false;
+
+        if (outcome === "completed") {
+          e.phase = "completed";
+          e.bodyText =
+            terminal.final_text && terminal.final_text.trim()
+              ? terminal.final_text
+              : "Completed without text.";
+        } else if (outcome === "cancelled") {
+          e.phase = "cancelled";
+          e.bodyText =
+            e.bodyText && e.bodyText.trim()
+              ? `${e.bodyText}\n\n⏹ Stopped.`
+              : "⏹ Stopped.";
+        } else if (outcome === "failed") {
+          e.phase = "failed";
+          if (terminal.storage_failed) {
+            e.warningText = "Could not save this exchange.";
+            if (terminal.final_text && terminal.final_text.trim()) {
+              e.bodyText = terminal.final_text;
+            } else {
+              e.bodyText = "";
+              e.errorText =
+                terminal.error_message || "Run failed · storage_failed";
+            }
+          } else {
+            e.bodyText = "";
+            e.errorText =
+              terminal.error_message ||
+              `Run failed · ${terminal.error_code || "run_failed"}`;
+          }
+        } else {
+          e.phase = "uncertain";
+          e.bodyText = "";
+          e.warningText = UNCERTAIN_TEXT;
+          e.canCheckStatus = Boolean(terminal.can_check_status);
+        }
+      }),
+    );
+    maybeAutoScroll();
+    if (snapshot()?.effective_actions.includes("usage")) {
+      void loadUsage();
+    }
+  }
+
+  function applyStatusCheckToCard(turnId: string, result: StatusCheckResult): void {
+    const idx = findAssistantIndex(turnId);
+    if (idx < 0) return;
+    setEntries(
+      idx,
+      produce((e) => {
+        if (e.kind !== "assistant") return;
+        e.canCheckStatus = false;
+        e.checkInFlight = false;
+        if (result.outcome === "running") {
+          e.warningText = "Run is still in progress.";
+          return;
+        }
+        if (result.outcome === "completed") {
+          e.phase = "completed";
+          e.warningText = null;
+          e.errorText = null;
+          e.recoveredNote = "Recovered";
+          e.bodyText =
+            result.final_text && result.final_text.trim()
+              ? result.final_text
+              : "Completed without text.";
+          return;
+        }
+        if (result.outcome === "cancelled") {
+          e.phase = "cancelled";
+          e.warningText = "⏹ Stopped.";
+          return;
+        }
+        if (result.outcome === "failed") {
+          e.phase = "failed";
+          if (result.storage_failed) {
+            e.warningText = "Could not save this exchange.";
+            if (result.final_text && result.final_text.trim()) {
+              e.bodyText = result.final_text;
+            }
+          } else {
+            e.warningText = null;
+            e.errorText =
+              result.error_message ||
+              `Run failed · ${result.error_code || "run_failed"}`;
+          }
+          return;
+        }
+        e.warningText = UNCERTAIN_TEXT;
+      }),
+    );
+  }
+
+  async function runTurnCheck(turnId: string): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    const idx = findAssistantIndex(turnId);
+    if (idx >= 0) {
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind === "assistant") e.checkInFlight = true;
+        }),
+      );
+    }
+    try {
+      const res = await gateway.checkStatus(connId, turnId);
+      if (!res.ok || !res.data) {
+        const msg = res.data?.error?.message || "Status check unavailable.";
+        if (idx >= 0) {
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind === "assistant") {
+                e.canCheckStatus = false;
+                e.checkInFlight = false;
+                e.warningText = msg;
+              }
+            }),
+          );
+        }
+        return;
+      }
+      applyStatusCheckToCard(turnId, res.data);
+    } catch {
+      if (idx >= 0) {
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.canCheckStatus = false;
+              e.checkInFlight = false;
+              e.warningText = "Could not reach gateway to check status.";
+            }
+          }),
+        );
+      }
+    }
+  }
+
+  async function runBannerCheck(bannerId: string, turnId: string): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    const bIdx = banners.findIndex((b) => b.id === bannerId);
+    if (bIdx < 0) return;
+    setBanners(bIdx, "checking", true);
+    try {
+      const res = await gateway.checkStatus(connId, turnId);
+      if (!res.ok || !res.data) {
+        setBanners(
+          bIdx,
+          "resolvedText",
+          res.data?.error?.message || "Status check unavailable.",
+        );
+        return;
+      }
+      const r = res.data;
+      if (r.outcome === "completed") {
+        setBanners(bIdx, "resolvedText", "Recovered completed reply.");
+        const tid = ensureAssistantTurn(turnId, snapshot()?.selected_provider);
+        setEntries(
+          tid,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.settled = true;
+              e.phase = "completed";
+              e.recoveredNote = "Recovered";
+              e.bodyText =
+                r.final_text && r.final_text.trim()
+                  ? r.final_text
+                  : "Completed without text.";
+            }
+          }),
+        );
+      } else if (r.outcome === "running") {
+        setBanners(bIdx, "resolvedText", "Run is still in progress.");
+      } else if (r.outcome === "cancelled") {
+        setBanners(bIdx, "resolvedText", "⏹ Stopped.");
+      } else if (r.outcome === "failed") {
+        setBanners(
+          bIdx,
+          "resolvedText",
+          r.storage_failed
+            ? "Could not save this exchange."
+            : r.error_message || `Run failed · ${r.error_code || "run_failed"}`,
+        );
+      } else {
+        setBanners(bIdx, "resolvedText", UNCERTAIN_TEXT);
+      }
+    } catch {
+      setBanners(bIdx, "resolvedText", "Status check failed.");
+    }
+  }
+
+  // ---- Snapshot hydration & SSE ----
+
+  function applySnapshot(snap: ChatSnapshot): void {
+    setSnapshot(snap);
+    if (snap.active_turn_id) {
+      setActiveTurnId(snap.active_turn_id);
+    }
+  }
+
+  function hydrateFromSnapshotPayload(payload: SnapshotResponse): void {
+    if (!payload?.snapshot) return;
+    applySnapshot(payload.snapshot);
+    streamCursor = payload.cursor || null;
+
+    if (!sessionExpired()) {
+      clearBanners();
+    }
+
+    const turn = payload.turn || null;
+    if (!turn && !payload.snapshot.active_turn_id) {
+      setActiveTurnId(null);
+    }
+
+    if (turn?.turn_id) {
+      const idx = ensureAssistantTurn(turn.turn_id, turn.provider);
+      stepIndexByTurn.set(turn.turn_id, new Map());
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind !== "assistant") return;
+          e.steps = [];
+          if (turn.draft) {
+            e.segmentId = turn.segment_id || "0";
+            e.bodyText = turn.draft;
+          }
+        }),
+      );
+      if (Array.isArray(turn.activity)) {
+        turn.activity.forEach((step) => addActivityStep(turn.turn_id, step));
+      }
+
+      if (turn.terminal) {
+        settleTurn(turn.turn_id, turn.terminal);
+      } else if (turn.phase === "uncertain") {
+        settleTurn(turn.turn_id, { outcome: "uncertain", can_check_status: false });
+      } else if (turn.phase === "busy") {
+        if (activeTurnId() === turn.turn_id) setActiveTurnId(null);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind !== "assistant") return;
+            e.settled = true;
+            e.phase = "busy";
+            e.activityOpen = false;
+            e.warningText = BUSY_EXTERNAL_TEXT;
+          }),
+        );
+      } else if (turn.phase === "rejected") {
+        if (activeTurnId() === turn.turn_id) setActiveTurnId(null);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind !== "assistant") return;
+            e.settled = true;
+            e.phase = "rejected";
+            e.activityOpen = false;
+            e.errorText = "Request rejected.";
+          }),
+        );
+      } else if (
+        turn.phase === "thinking" ||
+        turn.phase === "accepted" ||
+        turn.phase === "stopping"
+      ) {
+        setActiveTurnId(turn.turn_id);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind !== "assistant") return;
+            e.phase =
+              turn.phase === "stopping"
+                ? "stopping"
+                : turn.phase === "accepted"
+                  ? "working"
+                  : "thinking";
+            e.stopping = turn.phase === "stopping";
+          }),
+        );
+      } else {
+        if (activeTurnId() === turn.turn_id) setActiveTurnId(null);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") e.settled = true;
+          }),
+        );
+      }
+    }
+
+    const checks = Array.isArray(payload.checks) ? payload.checks : [];
+    checks.forEach((tid) => {
+      if (findAssistantIndex(tid) >= 0) return;
+      addBanner({
+        kind: "warn",
+        text: "A previous run was interrupted before finishing. Check status before repeating.",
+        checkTurnId: tid,
+      });
+    });
+  }
+
+  function clearReconnectTimer(): void {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
+  function closeEventSource(): void {
+    clearReconnectTimer();
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    setStreamConnected(false);
+  }
+
+  function scheduleStreamReconnect(): void {
+    if (sessionExpired() || !activeConnId() || reconnectTimer !== null) return;
+    const exp = Math.min(
+      RECONNECT_MAX_MS,
+      RECONNECT_BASE_MS * Math.pow(2, Math.min(reconnectAttempt, 6)),
+    );
+    reconnectAttempt += 1;
+    const delayMs = Math.round(exp * (0.5 + Math.random() * 0.5));
+    setStatusLabel("Reconnecting…");
+    setStatusTone("connecting");
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      if (sessionExpired() || !activeConnId()) return;
+      void loadSnapshotAndStream();
+    }, delayMs);
+  }
+
+  function openEventSource(): void {
+    closeEventSource();
+    const connId = activeConnId();
+    if (sessionExpired() || !connId) return;
+    const es = new EventSource(gateway.eventsUrl(connId, streamCursor));
+    eventSource = es;
+
+    es.onopen = () => {
+      if (eventSource !== es) return;
+      reconnectAttempt = 0;
+      clearReconnectTimer();
+      setStreamConnected(true);
+      setStatusLabel("Connected");
+      setStatusTone("ready");
+    };
+
+    es.onerror = async () => {
+      if (eventSource !== es) return;
+      setStreamConnected(false);
+      if (sessionExpired()) return;
+      setStatusLabel("Reconnecting…");
+      setStatusTone("connecting");
+      try {
+        await gateway.probeSession();
+      } catch {
+        // Transient disconnect; reconnect below if EventSource closed.
+      }
+      if (sessionExpired() || eventSource !== es) return;
+      if (es.readyState === EventSource.CLOSED) {
+        closeEventSource();
+        scheduleStreamReconnect();
+      }
+    };
+
+    function bind<T>(name: string, handler: (data: T) => void): void {
+      es.addEventListener(name, (ev) => {
+        const mev = ev as MessageEvent;
+        if (mev.lastEventId) streamCursor = mev.lastEventId;
+        let data = {} as T;
+        if (mev.data) {
+          try {
+            data = JSON.parse(mev.data) as T;
+          } catch {
+            return;
+          }
+        }
+        handler(data);
+      });
+    }
+
+    bind<{ snapshot?: ChatSnapshot }>("StateChanged", (ev) => {
+      if (ev.snapshot) applySnapshot(ev.snapshot);
+    });
+
+    bind<{ turn_id: string; provider?: string; cancellable?: boolean }>(
+      "TurnStarted",
+      (ev) => {
+        setActiveTurnId(ev.turn_id);
+        if (pendingUserEntryId) {
+          const uIdx = entries.findIndex((e) => e.id === pendingUserEntryId);
+          if (uIdx >= 0) {
+            setEntries(
+              uIdx,
+              produce((e) => {
+                if (e.kind === "user" && !e.turnId) e.turnId = ev.turn_id;
+              }),
+            );
+          }
+          pendingUserEntryId = null;
+        }
+        const idx = ensureAssistantTurn(ev.turn_id, ev.provider);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.cancellable = ev.cancellable !== false;
+            }
+          }),
+        );
+      },
+    );
+
+    bind<{ turn_id: string }>("TurnAccepted", (ev) => {
+      markReceipt(ev.turn_id);
+      const idx = findAssistantIndex(ev.turn_id);
+      if (idx >= 0) {
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant" && !e.settled) e.phase = "working";
+          }),
+        );
+      }
+    });
+
+    bind<{ turn_id: string; scope?: string }>("TurnBusy", (ev) => {
+      if (ev.scope === "external") {
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx >= 0) {
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind !== "assistant") return;
+              e.settled = true;
+              e.phase = "busy";
+              e.warningText = BUSY_EXTERNAL_TEXT;
+            }),
+          );
+        } else {
+          appendNotice(BUSY_EXTERNAL_TEXT, "warn");
+        }
+        if (activeTurnId() === ev.turn_id) setActiveTurnId(null);
+      } else {
+        appendNotice(BUSY_OWN_TEXT, "warn");
+      }
+    });
+
+    bind<{ turn_id: string; message?: string; reason_code?: string }>(
+      "TurnRejected",
+      (ev) => {
+        const msg =
+          ev.message || `Request rejected · ${ev.reason_code || "rejected"}`;
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx >= 0) {
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind !== "assistant") return;
+              e.settled = true;
+              e.phase = "rejected";
+              e.errorText = msg;
+            }),
+          );
+        } else {
+          appendNotice(msg, "error");
+        }
+        if (activeTurnId() === ev.turn_id) setActiveTurnId(null);
+      },
+    );
+
+    bind<{ turn_id: string }>("TurnStopping", (ev) => {
+      const idx = findAssistantIndex(ev.turn_id);
+      if (idx >= 0) {
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.stopping = true;
+              e.phase = "stopping";
+            }
+          }),
+        );
+      }
+    });
+
+    bind<ActivityStep & { turn_id: string }>("TurnProgress", (ev) => {
+      addActivityStep(ev.turn_id, ev);
+    });
+
+    bind<{ turn_id: string; segment_id?: string; delta?: string }>(
+      "TurnTextDelta",
+      (ev) => {
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx < 0) return;
+        const current = entries[idx];
+        if (current.kind !== "assistant" || current.settled) return;
+        const seg = ev.segment_id ?? null;
+        let buf = pendingDraftBuffers.get(ev.turn_id);
+        if (!buf) {
+          buf = { segmentId: current.segmentId, text: current.bodyText };
+          pendingDraftBuffers.set(ev.turn_id, buf);
+        }
+        if (buf.segmentId !== seg) {
+          buf.segmentId = seg;
+          buf.text = "";
+        }
+        buf.text += typeof ev.delta === "string" ? ev.delta : "";
+        scheduleDraftFlush();
+      },
+    );
+
+    bind<{ turn_id: string; segment_id?: string; text?: string }>(
+      "TurnTextReplace",
+      (ev) => {
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx < 0) return;
+        const current = entries[idx];
+        if (current.kind !== "assistant" || current.settled) return;
+        pendingDraftBuffers.set(ev.turn_id, {
+          segmentId: ev.segment_id ?? null,
+          text: typeof ev.text === "string" ? ev.text : "",
+        });
+        scheduleDraftFlush();
+      },
+    );
+
+    bind<TurnTerminalPayload & { turn_id: string }>("TurnTerminal", (ev) => {
+      settleTurn(ev.turn_id, ev);
+    });
+
+    bind("reset", async () => {
+      closeEventSource();
+      setStatusLabel("Resyncing…");
+      setStatusTone("connecting");
+      await loadSnapshotAndStream();
+    });
+  }
+
+  async function refreshSnapshotOnly(): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    const res = await gateway.getSnapshot(connId);
+    if (res.ok && res.data?.snapshot) {
+      applySnapshot(res.data.snapshot);
+    }
+  }
+
+  async function loadUsage(): Promise<void> {
+    const connId = activeConnId();
+    if (!connId || sessionExpired()) return;
+    setUsageLoading(true);
+    setUsageError(null);
+    try {
+      const res = await gateway.getUsage(connId);
+      if (res.ok && res.data) {
+        setUsage(res.data);
+      } else {
+        setUsageError("Usage unavailable.");
+      }
+    } catch {
+      setUsageError("Could not load usage.");
+    } finally {
+      setUsageLoading(false);
+    }
+  }
+
+  async function loadHistory(append: boolean): Promise<void> {
+    const connId = activeConnId();
+    if (!connId || sessionExpired()) return;
+    const cursor = append ? historyNextCursor() : null;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    setHistoryCanReset(false);
+    try {
+      const res = await gateway.getHistory(connId, cursor);
+      if (!res.ok || !res.data) {
+        setHistoryError(
+          res.data?.error?.message || "History unavailable.",
+        );
+        setHistoryCanReset(Boolean(cursor));
+        return;
+      }
+      const rows = Array.isArray(res.data.exchanges) ? res.data.exchanges : [];
+      setHistoryRows(append ? [...historyRows(), ...rows] : rows);
+      setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
+      setHistoryNextCursor(res.data.next_cursor || null);
+    } catch {
+      setHistoryError("Could not load history.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function loadSnapshotAndStream(): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    let res;
+    try {
+      res = await gateway.getSnapshot(connId);
+    } catch {
+      if (!sessionExpired()) scheduleStreamReconnect();
+      return;
+    }
+    if (!res.ok || !res.data) {
+      if (!sessionExpired()) {
+        if (res.status >= 500 || res.status === 429) {
+          scheduleStreamReconnect();
+        } else {
+          setStatusLabel("Unavailable");
+          setStatusTone("expired");
+          addBanner({
+            kind: "error",
+            text: "Could not load snapshot from gateway.",
+          });
+        }
+      }
+      return;
+    }
+    hydrateFromSnapshotPayload(res.data);
+    openEventSource();
+    if (res.data.snapshot.effective_actions.includes("usage")) {
+      void loadUsage();
+    }
+  }
+
+  // ---- User actions ----
+
+  async function requestStop(turnId?: string | null): Promise<void> {
+    const tid = turnId || activeTurnId();
+    const connId = activeConnId();
+    if (!tid || !connId || sessionExpired()) return;
+    const idx = findAssistantIndex(tid);
+    if (idx >= 0) {
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind === "assistant") {
+            e.stopping = true;
+            e.phase = "stopping";
+          }
+        }),
+      );
+    }
+    try {
+      await gateway.stopTurn(connId, tid);
+    } catch {
+      // Authoritative state arrives over SSE or snapshot.
+    }
+  }
+
+  async function submitPrompt(): Promise<void> {
+    const snap = snapshot();
+    const connId = activeConnId();
+    if (sessionExpired() || !snap || !connId || !streamConnected() || activeTurnId()) {
+      return;
+    }
+    const text = draft();
+    if (!text.trim()) return;
+
+    if (!pendingDraftKey) {
+      pendingDraftKey = randomHex32();
+    }
+    const dedupKey = pendingDraftKey;
+    const revision = snap.revision;
+
+    const userId = nextId("user");
+    setEntries(
+      produce((list) => {
+        list.push({
+          id: userId,
+          kind: "user",
+          turnId: null,
+          text,
+          timestamp: nowClock(),
+          accepted: false,
+        });
+      }),
+    );
+    pendingUserEntryId = userId;
+    setDraft("");
+    setPinnedToBottom(true);
+    maybeAutoScroll();
+
+    const removePendingUser = () => {
+      setEntries(
+        produce((list) => {
+          const i = list.findIndex((e) => e.id === userId);
+          if (i >= 0) list.splice(i, 1);
+        }),
+      );
+    };
+
+    try {
+      const res = await gateway.sendPrompt(connId, text, dedupKey, revision);
+      if (res.ok && res.data?.turn_id) {
+        pendingDraftKey = null;
+        const tid = res.data.turn_id;
+        const uIdx = entries.findIndex((e) => e.id === userId);
+        if (uIdx >= 0) {
+          setEntries(
+            uIdx,
+            produce((e) => {
+              if (e.kind === "user" && !e.turnId) e.turnId = tid;
+            }),
+          );
+        }
+        if (pendingUserEntryId === userId) pendingUserEntryId = null;
+        return;
+      }
+
+      pendingUserEntryId = null;
+      const err = res.data?.error;
+      if (res.status === 409 && err?.code === "busy") {
+        removePendingUser();
+        setDraft(text);
+        appendNotice(
+          err.scope === "external" ? BUSY_EXTERNAL_TEXT : BUSY_OWN_TEXT,
+          "warn",
+        );
+        return;
+      }
+      if (res.status === 409 && err?.code === "stale_revision") {
+        removePendingUser();
+        setDraft(text);
+        pendingDraftKey = null;
+        appendNotice("Settings changed in another tab; refreshed state.");
+        await refreshSnapshotOnly();
+        return;
+      }
+      if (res.status >= 400 && res.status < 500) {
+        removePendingUser();
+        setDraft(text);
+        pendingDraftKey = null;
+        appendNotice(err?.message || "Request rejected.", "error");
+        return;
+      }
+      pendingDraftKey = null;
+      appendNotice(UNCERTAIN_TEXT, "warn");
+    } catch {
+      pendingUserEntryId = null;
+      pendingDraftKey = null;
+      appendNotice(UNCERTAIN_TEXT, "warn");
+    }
+  }
+
+  async function applySetting(
+    endpoint: "cli" | "model" | "effort" | "memory" | "activity",
+    value: string | number | boolean | null,
+    noticeFn?: (next: ChatSnapshot) => string,
+  ): Promise<void> {
+    const snap = snapshot();
+    const connId = activeConnId();
+    if (sessionExpired() || !snap || !connId) return;
+    try {
+      const res = await gateway.applySetting(
+        connId,
+        endpoint,
+        value,
+        snap.revision,
+      );
+      if (res.ok && res.data?.snapshot) {
+        applySnapshot(res.data.snapshot);
+        if (noticeFn) {
+          const msg = noticeFn(res.data.snapshot);
+          appendNotice(msg);
+          pushToast(msg, "ok");
+        } else {
+          pushToast(`Updated ${endpoint}`, "ok");
+        }
+        return;
+      }
+      const err = res.data?.error;
+      if (res.status === 409 && err?.code === "stale_revision") {
+        await refreshSnapshotOnly();
+        pushToast("State refreshed; repeat the change.", "warn");
+        return;
+      }
+      pushToast(err?.message || "Setting update failed.", "error");
+    } catch {
+      pushToast("Could not update setting.", "error");
+    }
+  }
+
+  function handleTabChange(tab: InspectorTab): void {
+    setInspectorTab(tab);
+    if (tab === "history" && historyRows().length === 0 && !historyLoading()) {
+      void loadHistory(false);
+    }
+  }
+
+  function openPanelTo(tab?: InspectorTab): void {
+    if (window.matchMedia("(max-width: 1024px)").matches) {
+      setMobilePanelOpen(true);
+    } else {
+      setPanelCollapsed(false);
+    }
+    if (tab) handleTabChange(tab);
+  }
+
+  function cycleTheme(): void {
+    const order: ThemeMode[] = ["system", "dark", "light"];
+    const next = order[(order.indexOf(themeMode()) + 1) % order.length];
+    setThemeMode(next);
+    pushToast(`Theme: ${next}`, "info", 1800);
+  }
+
+  function cyclePanelWidth(): void {
+    const order: ("sm" | "md" | "lg")[] = ["md", "lg", "sm"];
+    setPanelSize(order[(order.indexOf(panelSize()) + 1) % order.length]);
+  }
+
+  async function handleSignOut(): Promise<void> {
+    closeEventSource();
+    await gateway.signOut();
+    handleSessionExpired();
+  }
+
+  const paletteCommands = createMemo<PaletteCommand[]>(() => {
+    const snap = snapshot();
+    const cmds: PaletteCommand[] = [];
+    const busy = Boolean(activeTurnId());
+    const actions = new Set(snap?.effective_actions || []);
+
+    if (snap && actions.has("cli")) {
+      snap.providers
+        .filter((p) => p.installed && p.available)
+        .forEach((p) => {
+          cmds.push({
+            id: `cli-${p.name}`,
+            group: "CLI",
+            label: `Switch CLI to ${p.name}`,
+            hint: p.name === snap.selected_provider ? "Current" : undefined,
+            active: p.name === snap.selected_provider,
+            disabled: busy || sessionExpired(),
+            run: () =>
+              void applySetting(
+                "cli",
+                p.name,
+                (s) =>
+                  `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+              ),
+          });
+        });
+    }
+
+    const activeProv = snap?.providers.find(
+      (p) => p.name === snap.selected_provider,
+    );
+    if (snap && activeProv && actions.has("model") && !activeProv.model_fixed) {
+      cmds.push({
+        id: "model-default",
+        group: "Model",
+        label: "Model: Service default",
+        active: !snap.tuning?.model,
+        disabled: busy || sessionExpired(),
+        run: () => void applySetting("model", null),
+      });
+      const models = Array.isArray(activeProv.model_allowed)
+        ? activeProv.model_allowed
+        : activeProv.model_preferences || [];
+      models.forEach((m) => {
+        cmds.push({
+          id: `model-${m}`,
+          group: "Model",
+          label: `Model: ${m}`,
+          active: snap.tuning?.model === m,
+          disabled: busy || sessionExpired(),
+          run: () => void applySetting("model", m),
+        });
+      });
+    }
+
+    if (snap && activeProv && (activeProv.efforts?.length || 0) > 0 && actions.has("effort")) {
+      cmds.push({
+        id: "effort-default",
+        group: "Effort",
+        label: "Effort: Service default",
+        active: snap.tuning?.effort === null || snap.tuning?.effort === undefined,
+        disabled: busy || sessionExpired(),
+        run: () => void applySetting("effort", null),
+      });
+      activeProv.efforts!.forEach((eff) => {
+        cmds.push({
+          id: `effort-${eff || "cli"}`,
+          group: "Effort",
+          label: `Effort: ${eff === "" ? "CLI default" : eff}`,
+          active: snap.tuning?.effort === eff,
+          disabled: busy || sessionExpired(),
+          run: () => void applySetting("effort", eff),
+        });
+      });
+    }
+
+    if (snap && (snap.history_limits?.turns_max || 0) > 0 && actions.has("memory")) {
+      cmds.push({
+        id: "recall-toggle",
+        group: "Memory",
+        label:
+          snap.tuning?.history_turns === 0
+            ? "Turn Recall On (Service default)"
+            : "Turn Recall Off (0 turns)",
+        disabled: busy || sessionExpired(),
+        run: () =>
+          void applySetting(
+            "memory",
+            snap.tuning?.history_turns === 0 ? null : 0,
+          ),
+      });
+    }
+
+    if (snap && actions.has("activity")) {
+      cmds.push({
+        id: "activity-toggle",
+        group: "View",
+        label: snap.activity_enabled
+          ? "Hide Activity Timeline"
+          : "Show Activity Timeline",
+        disabled: sessionExpired(),
+        run: () => void applySetting("activity", !snap.activity_enabled),
+      });
+    }
+
+    cmds.push(
+      {
+        id: "theme-dark",
+        group: "Theme",
+        label: "Theme: Dark",
+        active: themeMode() === "dark",
+        run: () => setThemeMode("dark"),
+      },
+      {
+        id: "theme-light",
+        group: "Theme",
+        label: "Theme: Light",
+        active: themeMode() === "light",
+        run: () => setThemeMode("light"),
+      },
+      {
+        id: "theme-system",
+        group: "Theme",
+        label: "Theme: Follow system",
+        active: themeMode() === "system",
+        run: () => setThemeMode("system"),
+      },
+      {
+        id: "open-usage",
+        group: "Inspect",
+        label: "Refresh & view Usage",
+        run: () => {
+          openPanelTo();
+          void loadUsage();
+        },
+      },
+      {
+        id: "open-settings",
+        group: "Inspect",
+        label: "Open Read-Only Settings",
+        run: () => openPanelTo("settings"),
+      },
+      {
+        id: "open-history",
+        group: "Inspect",
+        label: "Open Saved History",
+        disabled: !actions.has("history"),
+        run: () => openPanelTo("history"),
+      },
+      {
+        id: "sign-out",
+        group: "Session",
+        label: "Sign out",
+        disabled: sessionExpired(),
+        run: () => void handleSignOut(),
+      },
+    );
+
+    return cmds;
+  });
+
+  // ---- Lifecycle ----
+
+  onMount(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (ev.key === "Escape") {
+        if (expandedBlock()) {
+          ev.preventDefault();
+          setExpandedBlock(null);
+        } else if (paletteOpen()) {
+          ev.preventDefault();
+          setPaletteOpen(false);
+        } else if (mobilePanelOpen()) {
+          ev.preventDefault();
+          setMobilePanelOpen(false);
+        } else if (activeTurnId()) {
+          ev.preventDefault();
+          void requestStop(activeTurnId());
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    onCleanup(() => {
+      document.removeEventListener("keydown", onKeyDown);
+      closeEventSource();
+    });
+
+    void (async () => {
+      const auth = await gateway.bootstrapAuth();
+      if (!auth.ok) {
+        if (auth.offline) {
+          setStatusLabel("Offline");
+          setStatusTone("expired");
+          addBanner({
+            kind: "error",
+            text: "Could not reach local Web UI gateway.",
+          });
+        } else {
+          handleSessionExpired();
+        }
+        return;
+      }
+
+      const connRes = await gateway.getConnections();
+      if (
+        !connRes.ok ||
+        !connRes.data?.connections ||
+        connRes.data.connections.length === 0
+      ) {
+        addBanner({
+          kind: "error",
+          text: "No authorized backend connections available.",
+        });
+        return;
+      }
+      setConnections(connRes.data.connections);
+      setActiveConnId(connRes.data.connections[0].id);
+      await loadSnapshotAndStream();
+    })();
+  });
+
+  const activeTurnEntry = createMemo(() => {
+    const tid = activeTurnId();
+    if (!tid) return null;
+    const found = entries.find(
+      (e) => e.kind === "assistant" && e.turnId === tid,
+    );
+    return found?.kind === "assistant" ? found : null;
+  });
+
+  const handleCopyReply = async (turnId: string, text: string) => {
+    const ok = await copyText(text);
+    setCopiedTurnId(turnId);
+    pushToast(ok ? "Copied reply" : "Copy failed", ok ? "ok" : "error", 1600);
+    window.setTimeout(() => {
+      if (copiedTurnId() === turnId) setCopiedTurnId(null);
+    }, 1500);
+  };
+
+  return (
+    <div
+      id="app"
+      class={`workspace-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""}`}
+      data-provider={snapshot()?.selected_provider || "default"}
+    >
+      {/* Far-Left Slim Utility Dock (Desktop, single-agent views only) */}
+      <nav class="icon-dock" aria-label="Workspace navigation">
+        <div class="dock-group">
+          <div class="dock-brand" title={activeConnLabel()}>
+            <AgentAvatar
+              size="xs"
+              mood={avatarMood()}
+              provider={snapshot()?.selected_provider}
+            />
+          </div>
+
+          <button
+            type="button"
+            class="dock-btn is-active"
+            aria-label="Conversation"
+            title="Conversation"
+            onClick={() => promptEl?.focus()}
+          >
+            <MessageSquare size={18} />
+          </button>
+
+          <Show when={snapshot()?.effective_actions.includes("usage")}>
+            <button
+              id="usage-btn"
+              type="button"
+              class="dock-btn"
+              aria-label="Usage"
+              title="Usage"
+              onClick={() => {
+                openPanelTo();
+                void loadUsage();
+              }}
+            >
+              <BarChart3 size={18} />
+            </button>
+          </Show>
+
+          <Show when={snapshot()?.effective_actions.includes("history")}>
+            <button
+              type="button"
+              class={`dock-btn ${inspectorTab() === "history" && !panelCollapsed() ? "is-accent" : ""}`}
+              aria-label="History"
+              title="History (read-only)"
+              onClick={() => openPanelTo("history")}
+            >
+              <Clock size={18} />
+            </button>
+          </Show>
+
+          <button
+            type="button"
+            class={`dock-btn ${inspectorTab() === "settings" && !panelCollapsed() ? "is-accent" : ""}`}
+            aria-label="Settings"
+            title="Settings (read-only)"
+            onClick={() => openPanelTo("settings")}
+          >
+            <Settings size={18} />
+          </button>
+
+          <button
+            type="button"
+            class="dock-btn"
+            aria-label="Command palette"
+            title="Command palette (Ctrl/Cmd+K)"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <Command size={18} />
+          </button>
+        </div>
+
+        <div class="dock-group">
+          <div class="dock-ring" title={`Memory recall: ${recallRingText()}`}>
+            <span class="dock-ring-text">{recallRingText()}</span>
+          </div>
+
+          <button
+            type="button"
+            class="dock-btn"
+            aria-label={`Theme: ${themeMode()}. Click to switch.`}
+            title={`Theme: ${themeMode()}`}
+            onClick={cycleTheme}
+          >
+            <Show
+              when={themeMode() === "dark"}
+              fallback={
+                <Show when={themeMode() === "light"} fallback={<Monitor size={17} />}>
+                  <Sun size={17} />
+                </Show>
+              }
+            >
+              <Moon size={17} />
+            </Show>
+          </button>
+
+          <button
+            type="button"
+            class="dock-btn"
+            aria-label="Help"
+            title="Help"
+            onClick={() => openPanelTo("help")}
+          >
+            <HelpCircle size={18} />
+          </button>
+        </div>
+      </nav>
+
+      {/* Main Conversation Stage */}
+      <div class="stage-column">
+        <header class="stage-header">
+          <div class="header-left">
+            <div class="header-avatar-wrap">
+              <AgentAvatar
+                size="sm"
+                mood={avatarMood()}
+                provider={snapshot()?.selected_provider}
+              />
+              <span
+                class={`presence-dot dot-${statusTone()}`}
+                aria-hidden="true"
+              />
+            </div>
+
+            <div class="header-identity">
+              <span id="conn-badge" class="conn-badge">
+                {snapshot()
+                  ? `${activeConnLabel()} · ${snapshot()!.startup_session}`
+                  : "Connecting…"}
+              </span>
+              <Show when={connections().length > 1}>
+                <select
+                  id="conn-select"
+                  class="ctrl-select conn-select"
+                  aria-label="Backend connection"
+                  value={activeConnId() || ""}
+                  onChange={(e) => {
+                    setActiveConnId(e.currentTarget.value);
+                    void loadSnapshotAndStream();
+                  }}
+                >
+                  <For each={connections()}>
+                    {(c) => <option value={c.id}>{c.label}</option>}
+                  </For>
+                </select>
+              </Show>
+            </div>
+
+            <span
+              id="conn-status"
+              class={`status-pill status-${statusTone()}`}
+              role="status"
+              aria-live="polite"
+            >
+              <span class="status-dot" aria-hidden="true" />
+              <span>
+                {activeTurnId() ? "Working…" : statusLabel()}
+              </span>
+            </span>
+          </div>
+
+          <div class="header-right">
+            <button
+              type="button"
+              class="model-effort-pill"
+              aria-label="Open command palette for model and effort"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Sparkles size={13} class="pill-spark" />
+              <span class="pill-model">{modelEffortSummary().primary}</span>
+              <Show when={modelEffortSummary().effort}>
+                <span class="pill-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span class="pill-effort">{modelEffortSummary().effort}</span>
+              </Show>
+              <ChevronDown size={13} class="pill-chev" />
+            </button>
+
+            <button
+              type="button"
+              class="icon-btn theme-header-btn"
+              aria-label={`Theme: ${themeMode()}`}
+              title={`Theme: ${themeMode()}`}
+              onClick={cycleTheme}
+            >
+              <Show
+                when={themeMode() === "dark"}
+                fallback={
+                  <Show when={themeMode() === "light"} fallback={<Monitor size={15} />}>
+                    <Sun size={15} />
+                  </Show>
+                }
+              >
+                <Moon size={15} />
+              </Show>
+            </button>
+
+            <button
+              id="mobile-controls-btn"
+              type="button"
+              class="icon-btn"
+              aria-expanded={!panelCollapsed() || mobilePanelOpen()}
+              aria-controls="context-panel"
+              aria-label="Toggle workspace panel"
+              title="Toggle context panel"
+              onClick={() => {
+                if (window.matchMedia("(max-width: 1024px)").matches) {
+                  setMobilePanelOpen((v) => !v);
+                } else {
+                  setPanelCollapsed((v) => !v);
+                }
+              }}
+            >
+              <PanelRight size={17} />
+            </button>
+          </div>
+        </header>
+
+        {/* Top Banner Region */}
+        <div id="banner-region" class="banner-region" aria-live="polite">
+          <For each={banners}>
+            {(b) => (
+              <div class={`banner banner-${b.kind}`}>
+                <span class="banner-text">
+                  {b.resolvedText || b.text}
+                </span>
+                <Show when={b.checkTurnId && !b.resolvedText}>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    disabled={b.checking}
+                    onClick={() => void runBannerCheck(b.id, b.checkTurnId!)}
+                  >
+                    {b.checking ? "Checking…" : "Check status"}
+                  </button>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
+
+        {/* Conversation Timeline */}
+        <main
+          id="chat"
+          class="chat-stage"
+          aria-label="Conversation"
+          ref={scrollEl}
+          onScroll={() => {
+            if (!scrollEl) return;
+            const near =
+              scrollEl.scrollHeight -
+                scrollEl.scrollTop -
+                scrollEl.clientHeight <
+              52;
+            setPinnedToBottom(near);
+          }}
+        >
+          <div class="chat-measure">
+            <Show
+              when={entries.length > 0}
+              fallback={
+                <section id="empty-state" class="empty-state">
+                  <div class="empty-hero-halo">
+                    <AgentAvatar
+                      size="xl"
+                      mood={avatarMood()}
+                      provider={snapshot()?.selected_provider}
+                    />
+                  </div>
+                  <h1 id="empty-title" class="empty-title">
+                    {snapshot()
+                      ? `Connected to ${snapshot()!.selected_provider || "h-agent"}`
+                      : "Connecting to h-agent…"}
+                  </h1>
+                  <p class="empty-sub">
+                    {snapshot()
+                      ? `Single served session (${snapshot()!.startup_session}) · manage sessions and host settings on the CLI.`
+                      : "Establishing authenticated loopback session…"}
+                  </p>
+
+                  <Show when={snapshot() && !sessionExpired()}>
+                    <div class="suggestion-grid">
+                      <For each={SUGGESTIONS}>
+                        {(item) => (
+                          <button
+                            type="button"
+                            class="suggestion-card"
+                            onClick={() => {
+                              setDraft(item.prompt);
+                              promptEl?.focus();
+                            }}
+                          >
+                            <span class="sug-title">{item.title}</span>
+                            <span class="sug-desc">{item.desc}</span>
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </section>
+              }
+            >
+              <div id="timeline" class="timeline">
+                <For each={entries}>
+                  {(entry) => {
+                    if (entry.kind === "notice") {
+                      return (
+                        <div
+                          class={`msg-notice notice-${entry.tone}`}
+                          role="status"
+                        >
+                          {entry.text}
+                        </div>
+                      );
+                    }
+
+                    if (entry.kind === "user") {
+                      return (
+                        <article class="turn-user-wrap">
+                          <div class="turn-user-bubble-box">
+                            <div class="turn-user-pill">
+                              <span class="sr-only">You: </span>
+                              <RichContent text={entry.text} />
+                            </div>
+                            <Show when={entry.accepted}>
+                              <span
+                                class="receipt-float"
+                                title="Accepted by agent"
+                                aria-label="Accepted"
+                              >
+                                👀
+                              </span>
+                            </Show>
+                          </div>
+                          <span class="turn-ts">{entry.timestamp}</span>
+                        </article>
+                      );
+                    }
+
+                    const isRunning = () => !entry.settled;
+                    const phaseText = () => {
+                      switch (entry.phase) {
+                        case "thinking":
+                          return "thinking…";
+                        case "working":
+                          return "working…";
+                        case "stopping":
+                          return "stopping…";
+                        case "cancelled":
+                          return "stopped";
+                        case "failed":
+                          return "failed";
+                        case "uncertain":
+                          return "outcome unknown";
+                        case "busy":
+                          return "busy";
+                        case "rejected":
+                          return "rejected";
+                        default:
+                          return entry.recoveredNote || "";
+                      }
+                    };
+
+                    return (
+                      <article class="turn-assistant-card">
+                        <div class="assistant-head">
+                          <div class="assistant-who">
+                            <span
+                              class={`prov-dot ${isRunning() ? "is-pulsing" : ""}`}
+                              aria-hidden="true"
+                            />
+                            <span class="assistant-prov">{entry.provider}</span>
+                            <Show when={phaseText()}>
+                              <span class="assistant-sep">·</span>
+                              <span class="assistant-phase">{phaseText()}</span>
+                            </Show>
+                            <span class="turn-ts">{entry.timestamp}</span>
+                          </div>
+
+                          <div class="assistant-head-actions">
+                            <Show when={entry.settled && entry.bodyText.trim()}>
+                              <button
+                                type="button"
+                                class="ghost-mini-btn"
+                                aria-label="Copy reply"
+                                onClick={() =>
+                                  void handleCopyReply(
+                                    entry.turnId,
+                                    entry.bodyText,
+                                  )
+                                }
+                              >
+                                <Show
+                                  when={copiedTurnId() === entry.turnId}
+                                  fallback={<Copy size={13} />}
+                                >
+                                  <Check size={13} />
+                                </Show>
+                                <span>
+                                  {copiedTurnId() === entry.turnId
+                                    ? "Copied"
+                                    : "Copy"}
+                                </span>
+                              </button>
+                            </Show>
+
+                            <Show when={isRunning() && entry.cancellable}>
+                              <button
+                                type="button"
+                                class="stop-mini-btn"
+                                disabled={entry.stopping}
+                                onClick={() => void requestStop(entry.turnId)}
+                              >
+                                <Square size={10} />
+                                <span>
+                                  {entry.stopping ? "Stopping…" : "Stop"}
+                                </span>
+                              </button>
+                            </Show>
+                          </div>
+                        </div>
+
+                        <Show
+                          when={
+                            snapshot()?.activity_enabled &&
+                            entry.steps.length > 0
+                          }
+                        >
+                          <ActivityTimeline
+                            provider={entry.provider}
+                            steps={entry.steps}
+                            open={entry.activityOpen}
+                            settled={entry.settled}
+                            outcomeLabel={
+                              entry.settled ? entry.phase : null
+                            }
+                            onToggle={() => {
+                              const i = findAssistantIndex(entry.turnId);
+                              if (i >= 0) {
+                                setEntries(
+                                  i,
+                                  produce((e) => {
+                                    if (e.kind === "assistant") {
+                                      e.activityOpen = !e.activityOpen;
+                                    }
+                                  }),
+                                );
+                              }
+                            }}
+                          />
+                        </Show>
+
+                        <div class="assistant-body">
+                          <Show
+                            when={entry.bodyText.trim()}
+                            fallback={
+                              <Show when={isRunning()}>
+                                <div
+                                  class="streaming-dots"
+                                  aria-label="Waiting for reply"
+                                >
+                                  <span />
+                                  <span />
+                                  <span />
+                                </div>
+                              </Show>
+                            }
+                          >
+                            <RichContent
+                              text={entry.bodyText}
+                              onExpand={(b) => {
+                                setExpandedMode(
+                                  b.kind === "code" ? "code" : "preview",
+                                );
+                                setExpandedBlock(b);
+                              }}
+                              onCopied={(ok) =>
+                                pushToast(
+                                  ok ? "Copied to clipboard" : "Copy failed",
+                                  ok ? "ok" : "error",
+                                  1600,
+                                )
+                              }
+                            />
+                          </Show>
+                        </div>
+
+                        <Show
+                          when={
+                            entry.warningText ||
+                            entry.errorText ||
+                            entry.canCheckStatus
+                          }
+                        >
+                          <div class="turn-footer">
+                            <Show when={entry.warningText}>
+                              <div class="turn-callout callout-warn">
+                                <span>{entry.warningText}</span>
+                                <Show when={entry.canCheckStatus}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-sm"
+                                    disabled={entry.checkInFlight}
+                                    onClick={() =>
+                                      void runTurnCheck(entry.turnId)
+                                    }
+                                  >
+                                    {entry.checkInFlight
+                                      ? "Checking…"
+                                      : "Check status"}
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
+                            <Show when={entry.errorText}>
+                              <div class="turn-callout callout-err">
+                                {entry.errorText}
+                              </div>
+                            </Show>
+                          </div>
+                        </Show>
+                      </article>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </main>
+
+        {/* Floating Jump-to-Latest Button */}
+        <Show when={!pinnedToBottom() && entries.length > 0}>
+          <button
+            id="jump-latest"
+            type="button"
+            class="jump-latest-btn"
+            aria-label="Jump to latest message"
+            onClick={() => {
+              setPinnedToBottom(true);
+              maybeAutoScroll();
+            }}
+          >
+            <ArrowDown size={15} />
+            <span>Latest</span>
+          </button>
+        </Show>
+
+        {/* Tactile Floating Capsule Composer */}
+        <footer class="composer-dock">
+          <div class="composer-measure">
+            <form
+              id="composer-form"
+              class="composer-capsule"
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                void submitPrompt();
+              }}
+            >
+              <button
+                type="button"
+                class="composer-plus-btn"
+                aria-label="Open command palette"
+                title="Commands & controls (Ctrl/Cmd+K)"
+                onClick={() => setPaletteOpen(true)}
+              >
+                <Plus size={16} />
+              </button>
+
+              <textarea
+                id="prompt-input"
+                ref={promptEl}
+                class="composer-input"
+                rows={1}
+                placeholder={
+                  snapshot()?.selected_provider
+                    ? `Message ${snapshot()!.selected_provider} in ${snapshot()!.startup_session}…`
+                    : "Send a message…"
+                }
+                aria-label="Message prompt"
+                disabled={sessionExpired() || !snapshot()}
+                value={draft()}
+                onInput={(e) => setDraft(e.currentTarget.value)}
+                onKeyDown={(ev) => {
+                  const isCoarse =
+                    window.matchMedia &&
+                    window.matchMedia("(pointer: coarse)").matches;
+                  if (ev.key === "Enter" && !ev.shiftKey && !isCoarse) {
+                    ev.preventDefault();
+                    void submitPrompt();
+                  }
+                }}
+              />
+
+              <div class="composer-actions">
+                <Show
+                  when={!activeTurnId()}
+                  fallback={
+                    <button
+                      id="stop-btn"
+                      type="button"
+                      class="composer-stop-btn"
+                      disabled={Boolean(activeTurnEntry()?.stopping)}
+                      onClick={() => void requestStop(activeTurnId())}
+                    >
+                      <Square size={12} />
+                      <span>
+                        {activeTurnEntry()?.stopping ? "Stopping…" : "Stop"}
+                      </span>
+                    </button>
+                  }
+                >
+                  <button
+                    id="send-btn"
+                    type="submit"
+                    class="composer-send-btn"
+                    aria-label="Send message"
+                    disabled={!canSend() || !draft().trim()}
+                  >
+                    <ArrowUp size={17} />
+                  </button>
+                </Show>
+              </div>
+            </form>
+            <div id="composer-hint" class="composer-hint">
+              Enter to send · Shift+Enter for newline · Ctrl/Cmd+K commands · Esc
+              to close or stop
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      {/* Desktop Resize Handle */}
+      <Show when={!panelCollapsed()}>
+        <button
+          type="button"
+          class="panel-resizer"
+          aria-label="Cycle context panel width"
+          title="Click to cycle inspector width"
+          onClick={cyclePanelWidth}
+        />
+      </Show>
+
+      {/* Mobile Backdrop */}
+      <Show when={mobilePanelOpen()}>
+        <div
+          class="overlay-backdrop mobile-panel-backdrop"
+          onClick={() => setMobilePanelOpen(false)}
+        />
+      </Show>
+
+      {/* Collapsible Right-Hand Context Panel */}
+      <ContextPanel
+        snapshot={snapshot()}
+        connectionLabel={activeConnLabel()}
+        statusLabel={statusLabel()}
+        statusTone={statusTone()}
+        avatarMood={avatarMood()}
+        busy={Boolean(activeTurnId())}
+        sessionExpired={sessionExpired()}
+        activeTab={inspectorTab()}
+        onTabChange={handleTabChange}
+        mobileOpen={mobilePanelOpen()}
+        onCloseMobile={() => setMobilePanelOpen(false)}
+        usage={usage()}
+        usageLoading={usageLoading()}
+        usageError={usageError()}
+        onRefreshUsage={() => void loadUsage()}
+        historyRows={historyRows()}
+        historyHasMore={historyHasMore()}
+        historyLoading={historyLoading()}
+        historyError={historyError()}
+        historyCanReset={historyCanReset()}
+        onLoadHistory={(append) => void loadHistory(append)}
+        onApplyCli={(val) =>
+          void applySetting(
+            "cli",
+            val,
+            (s) =>
+              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+          )
+        }
+        onApplyModel={(val) => void applySetting("model", val)}
+        onApplyEffort={(val) => void applySetting("effort", val)}
+        onApplyMemory={(val) => void applySetting("memory", val)}
+        onToggleRecall={() => {
+          const cur = snapshot()?.tuning?.history_turns;
+          void applySetting("memory", cur === 0 ? null : 0);
+        }}
+        onToggleActivity={() =>
+          void applySetting("activity", !snapshot()?.activity_enabled)
+        }
+        onSignOut={() => void handleSignOut()}
+        onExpandBlock={(b) => {
+          setExpandedMode(b.kind === "code" ? "code" : "preview");
+          setExpandedBlock(b);
+        }}
+        onCopied={(ok) =>
+          pushToast(
+            ok ? "Copied to clipboard" : "Copy failed",
+            ok ? "ok" : "error",
+            1600,
+          )
+        }
+      />
+
+      {/* Command Palette (Ctrl/Cmd-K) */}
+      <CommandPalette
+        open={paletteOpen()}
+        commands={paletteCommands()}
+        onClose={() => setPaletteOpen(false)}
+      />
+
+      {/* Expanded Rich Block Lightbox */}
+      <Show when={expandedBlock()}>
+        {(blk) => {
+          const graph = () =>
+            blk().kind === "mermaid" ? parseMermaidFlowchart(blk().raw) : null;
+          return (
+            <>
+              <div
+                class="overlay-backdrop"
+                onClick={() => setExpandedBlock(null)}
+              />
+              <div
+                class="expand-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${blk().title} expanded view`}
+              >
+                <div class="expand-dialog-head">
+                  <div class="expand-dialog-title-group">
+                    <span class="rich-badge">{blk().title}</span>
+                    <div class="seg-toggle" role="group">
+                      <button
+                        type="button"
+                        class={`seg-btn ${expandedMode() === "preview" ? "is-active" : ""}`}
+                        onClick={() => setExpandedMode("preview")}
+                      >
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        class={`seg-btn ${expandedMode() === "code" ? "is-active" : ""}`}
+                        onClick={() => setExpandedMode("code")}
+                      >
+                        Code
+                      </button>
+                    </div>
+                  </div>
+                  <div class="expand-dialog-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onClick={async () => {
+                        const ok = await copyText(blk().raw);
+                        pushToast(
+                          ok ? "Copied to clipboard" : "Copy failed",
+                          ok ? "ok" : "error",
+                          1600,
+                        );
+                      }}
+                    >
+                      <Copy size={13} />
+                      <span>Copy</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      aria-label="Close expanded view"
+                      onClick={() => setExpandedBlock(null)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+                <div class="expand-dialog-body">
+                  <Show
+                    when={expandedMode() === "preview"}
+                    fallback={
+                      <HighlightedCode
+                        code={blk().raw}
+                        lang={blk().lang}
+                        wrapped={true}
+                      />
+                    }
+                  >
+                    <Show
+                      when={blk().kind === "table" && blk().tableHeaders}
+                      fallback={
+                        <Show
+                          when={graph()}
+                          fallback={
+                            <HighlightedCode
+                              code={blk().raw}
+                              lang={blk().lang}
+                              wrapped={true}
+                            />
+                          }
+                        >
+                          {(g) => <MermaidSvgView graph={g()} />}
+                        </Show>
+                      }
+                    >
+                      <TablePreview
+                        headers={blk().tableHeaders!}
+                        rows={blk().tableRows || []}
+                      />
+                    </Show>
+                  </Show>
+                </div>
+              </div>
+            </>
+          );
+        }}
+      </Show>
+
+      {/* Animated Toast Stack */}
+      <div class="toast-stack" aria-live="polite">
+        <For each={toasts}>
+          {(t) => <div class={`toast-item toast-${t.tone}`}>{t.text}</div>}
+        </For>
+      </div>
+    </div>
+  );
+}

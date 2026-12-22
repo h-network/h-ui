@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from tools.demo_web import DemoSession, launch_web_demo
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "h_ui" / "surfaces" / "web" / "static"
+WEB_UI_SRC_DIR = Path(__file__).resolve().parent.parent / "web-ui" / "src"
 AGENT_SOURCE = os.environ.get("H_UI_AGENT_SOURCE")
 
 
@@ -82,19 +83,58 @@ class WebUiStaticAssetsTests(unittest.TestCase):
         css = (STATIC_DIR / "app.css").read_text(encoding="utf-8")
         self.assertNotRegex(css, r"@import\b")
         self.assertNotRegex(css, r"url\(\s*['\"]?https?://")
-        self.assertIn("prefers-color-scheme: dark", css)
+        self.assertRegex(css, r"prefers-color-scheme:\s*dark")
+        self.assertRegex(css, r"prefers-color-scheme:\s*light")
         self.assertIn("prefers-reduced-motion", css)
         self.assertIn("100dvh", css)
         self.assertIn(".demo-banner", css)
         self.assertIn(".sr-copy-buf", css)
 
     def test_js_enforces_no_innerhtml_no_storage_csrf_and_full_contract(self) -> None:
-        js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
-        # Strip block/line comments before checking forbidden APIs.
-        code_only = re.sub(r"/\*.*?\*/", "", js, flags=re.DOTALL)
-        code_only = re.sub(r"//.*", "", code_only)
+        # 1. Authored source files must never use raw HTML sinks, storage, eval, or unsafe crypto APIs.
+        src_files = sorted(
+            p for p in WEB_UI_SRC_DIR.rglob("*") if p.suffix in (".ts", ".tsx")
+        )
+        self.assertTrue(src_files, f"Missing web-ui source files in {WEB_UI_SRC_DIR}")
+        combined_src = "\n".join(p.read_text(encoding="utf-8") for p in src_files)
+        src_code = re.sub(r"/\*.*?\*/", "", combined_src, flags=re.DOTALL)
+        src_code = re.sub(r"//.*", "", src_code)
         for forbidden in (
             "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "dangerouslySetInnerHTML",
+            "document.write",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "eval(",
+            "new Function",
+            "crypto.subtle",
+            "randomUUID",
+        ):
+            self.assertNotIn(
+                forbidden, src_code, f"Forbidden pattern {forbidden!r} found in web-ui/src"
+            )
+
+        for src_required in (
+            'applySetting(\n                "cli"',
+            'applySetting("model"',
+            'applySetting("effort"',
+            'applySetting("memory"',
+            'applySetting("activity"',
+            'path === "/api/session" && method === "POST"',
+            'ev.scope === "external"',
+            'turn.phase === "busy"',
+            'turn.phase === "rejected"',
+        ):
+            self.assertIn(
+                src_required, combined_src, f"Missing expected contract symbol {src_required!r} in web-ui/src"
+            )
+
+        # 2. Compiled static bundle must also stay free of storage, eval, document.write, and unsafe crypto.
+        js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        for forbidden in (
             "outerHTML",
             "insertAdjacentHTML",
             "document.write",
@@ -106,9 +146,9 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             "crypto.subtle",
             "randomUUID",
         ):
-            self.assertNotIn(forbidden, code_only, f"Forbidden pattern {forbidden!r} found in app.js")
+            self.assertNotIn(forbidden, js, f"Forbidden pattern {forbidden!r} found in app.js")
 
-        # Required auth, CSRF, launch fragment stripping, SSE events, and recovery paths.
+        # Required runtime auth, CSRF, launch fragment stripping, SSE events, and recovery paths.
         for required in (
             "#launch=",
             "history.replaceState",
@@ -118,11 +158,6 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             "/snapshot",
             "/send",
             "/stop",
-            'applySetting("cli"',
-            'applySetting("model"',
-            'applySetting("effort"',
-            'applySetting("memory"',
-            'applySetting("activity"',
             "/usage",
             "/history",
             "/check",
@@ -140,13 +175,7 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             '"reset"',
             "storage_failed",
             "can_check_status",
-            'scope === "external"',
-            'path === "/api/session" && method === "POST"',
-            'turn.phase === "busy"',
-            'turn.phase === "rejected"',
-            "textContent",
             "crypto.getRandomValues",
-            "copyTextFallback",
             'execCommand("copy")',
             "sr-copy-buf",
             "noopener noreferrer",
