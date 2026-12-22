@@ -58,6 +58,38 @@ def greet(name):
 > Nothing was changed in the workspace.
 """
 
+DIFF = """Updated the shell and the composer.
+
+```diff
+diff --git a/desktop/shared/Sources/UI/Agent/PhoneShell.swift b/desktop/shared/Sources/UI/Agent/PhoneShell.swift
+--- a/desktop/shared/Sources/UI/Agent/PhoneShell.swift
++++ b/desktop/shared/Sources/UI/Agent/PhoneShell.swift
+@@ -14,9 +14,8 @@ struct PhoneMainView: View {
+     ToolbarItem(placement: .topBarLeading) {
+         Button { model.showStatus = true } label: { Image(systemName: "sidebar.left") }
+     }
+     ToolbarItem(placement: .principal) { Title(model: model) }
+-    ToolbarItem(placement: .topBarTrailing) {
+-        Button { model.showHistory = true } label: { Image(systemName: "clock") }
+-    }
++    // History moved to the composer quick row
++    // .topBarTrailing stays clear for recovery actions
+ }
+```
+
+And the row:
+
+```diff
+--- a/desktop/shared/Sources/UI/Agent/ComposerChips.swift
++++ b/desktop/shared/Sources/UI/Agent/ComposerChips.swift
+@@ -1,3 +1,5 @@
+ import SwiftUI
++
++struct ComposerChips: View {}
+ // end
+```
+"""
+
 RUNS = {}
 HISTORY = []
 LOCK = threading.Lock()
@@ -108,7 +140,7 @@ class Run:
                 time.sleep(0.5)
             self.emit("run.completed", response=text, model="mock-small", duration_ms=20000, usage={"input_tokens": 20, "output_tokens": 900})
             return
-        answer = RICH if self.prompt.strip() == "rich" else "echo: " + self.prompt
+        answer = RICH if self.prompt.strip() == "rich" else DIFF if self.prompt.strip() == "diff" else "echo: " + self.prompt
         self.emit("tool.started", tool="Read", call_id="call-1")
         time.sleep(0.4)
         self.emit("tool.completed", tool="Read", call_id="call-1", outcome="ok")
@@ -117,7 +149,7 @@ class Run:
                 self.emit("run.cancelled")
                 return
             self.emit("assistant.delta", text=word)
-            time.sleep(0.01 if self.prompt.strip() == "rich" else 0.15)
+            time.sleep(0.01 if self.prompt.strip() in ("rich", "diff") else 0.15)
         with LOCK:
             HISTORY.append({"run_id": self.id, "prompt": self.prompt, "response": answer,
                             "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})

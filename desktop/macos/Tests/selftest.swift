@@ -80,6 +80,48 @@ if let loop = FlowDiagram.parse("graph LR\n  A[Write code] --> B{Compiles?}\n  B
 }
 expect(FlowDiagram.parse("sequenceDiagram\n A->>B: hi") == nil, "other diagram types are not previewed")
 
+// MARK: Diff
+
+let patch = """
+diff --git a/desktop/Phone.swift b/desktop/Phone.swift
+index 1a2b3c4..5d6e7f8 100644
+--- a/desktop/Phone.swift
++++ b/desktop/Phone.swift
+@@ -14,5 +14,4 @@ struct Phone
+ keep one
+ keep two
+-removed a
+-removed b
++added a
+ keep three
+\\ No newline at end of file
+diff --git a/tools/run.py b/tools/run.py
+--- a/tools/run.py
++++ b/tools/run.py
+@@ -1,2 +1,3 @@
+ import os
++import sys
+ print(1)
+"""
+let parsed = DiffParser.parse(patch)
+expect(parsed.count == 2, "two files, got \(parsed.count)")
+if parsed.count == 2 {
+    expect(parsed[0].name == "desktop/Phone.swift" && parsed[1].name == "tools/run.py", "file names from the +++ headers")
+    expect(parsed[0].added == 1 && parsed[0].removed == 2, "counts for the first file: +\(parsed[0].added) -\(parsed[0].removed)")
+    let removedA = parsed[0].lines.first { $0.text == "removed a" }
+    expect(removedA?.kind == .removed && removedA?.old == 16 && removedA?.new == nil, "removed line keeps its old number")
+    let addedA = parsed[0].lines.first { $0.text == "added a" }
+    expect(addedA?.kind == .added && addedA?.new == 16 && addedA?.old == nil, "added line takes the next new number")
+    expect(parsed[0].lines.contains { $0.kind == .note }, "no-newline marker kept as a note")
+    expect(parsed[1].language == "python" && parsed[0].language == "swift", "language from the extension")
+    expect(parsed[0].patch.contains("removed a") && !parsed[0].patch.contains("import sys"), "Copy Patch is per file")
+    expect(DiffParser.totals(parsed) == (2, 2), "turn totals")
+}
+let bare = DiffParser.parse("-old line\n+new line\n+another")
+expect(bare.count == 1 && bare[0].added == 2 && bare[0].removed == 1 && bare[0].name == nil, "a bare diff without headers still parses")
+expect(DiffParser.parse("not a diff at all").isEmpty, "plain text is not a diff")
+expect(DiffParser.parse("<script>alert(1)</script>").isEmpty, "markup is only ever text")
+
 // MARK: Step card and Jump pill
 
 do {

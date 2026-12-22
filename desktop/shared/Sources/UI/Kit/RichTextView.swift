@@ -24,15 +24,24 @@ struct RichTextView: View {
                 case .cards(_, let blocks): CardRow(blocks: blocks)
                 }
             }
+            if diffFiles.count > 1 { TurnDiffFooter(files: diffFiles) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
         .environment(\.openURL, linkPolicy)
     }
 
+    /// Every file from every diff block in the reply, for the Turn Diff footer.
+    private var diffFiles: [DiffFile] {
+        Markdown.parse(source).flatMap { block -> [DiffFile] in
+            if case .code(let language, let text) = block, ["diff", "patch"].contains(language.lowercased()) { return DiffParser.parse(text) }
+            return []
+        }
+    }
+
     private func isCard(_ block: MarkdownBlock) -> Bool {
         switch block {
-        case .code(let language, _): return language.lowercased() != "mermaid"
+        case .code(let language, _): return !["mermaid", "diff", "patch"].contains(language.lowercased())
         case .table: return true
         default: return false
         }
@@ -108,6 +117,8 @@ private struct BlockView: View {
         case .code(let language, let text):
             if language.lowercased() == "mermaid" {
                 MermaidCard(source: text)
+            } else if ["diff", "patch"].contains(language.lowercased()), case let files = DiffParser.parse(text), !files.isEmpty {
+                VStack(spacing: 10) { ForEach(Array(files.enumerated()), id: \.offset) { _, file in DiffCard(file: file) } }
             } else {
                 CodeCard(language: language, text: text)
             }
@@ -161,6 +172,7 @@ struct CardHeader<Trailing: View>: View {
 
 struct CopyButton: View {
     let text: String
+    var title = "Copy"
     @State private var copied = false
 
     var body: some View {
@@ -169,7 +181,7 @@ struct CopyButton: View {
             copied = true
             Task { try? await Task.sleep(nanoseconds: 1_500_000_000); copied = false }
         } label: {
-            Text(copied ? "Copied" : "Copy").font(.caption)
+            Text(copied ? "Copied" : title).font(.caption)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
