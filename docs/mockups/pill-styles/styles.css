@@ -31,6 +31,10 @@
   --navy-bg: #081222;
 }
 
+html:has(body.theme-light) {
+  background: #eef2f7;
+}
+
 body.theme-light {
   --bg-page: #eef2f7;
   --bg-surface: #ffffff;
