@@ -3353,6 +3353,11 @@ kbd, .kbd-chip {
   border-radius: var(--r-pill);
   background: var(--bg-inset);
   border: 1px solid var(--pill-outline);
+  transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+.ht-search-wrap:focus-within {
+  border-color: var(--accent-border-strong);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .ht-search-ico { color: var(--accent-text); flex-shrink: 0; }
 .ht-search-input {
@@ -3361,6 +3366,10 @@ kbd, .kbd-chip {
   border: none;
   background: transparent;
   font-size: 13.5px;
+  outline: none;
+}
+.ht-search-input:focus,
+.ht-search-input:focus-visible {
   outline: none;
 }
 .ht-search-scope {
