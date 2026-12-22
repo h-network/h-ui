@@ -60,6 +60,15 @@ struct PhoneStatusSheet: View {
                 .padding(16)
             }
             .background(Platform.groupedBackground)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 4) {
+                    BrandWordmark()
+                    Text("PolyForm Noncommercial · H-Network").font(.caption2).foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Platform.groupedBackground)
+            }
             .navigationTitle("\(model.agentName) · \(model.chat.snapshot?.startupSession ?? "")")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

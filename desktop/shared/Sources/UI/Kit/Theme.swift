@@ -166,7 +166,8 @@ struct IconTile: View {
 extension View {
     /// Rounded grouped surface used for sidebar sections.
     func groupSurface() -> some View {
-        padding(10)
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
             .background(Platform.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary, lineWidth: 0.5))
     }
