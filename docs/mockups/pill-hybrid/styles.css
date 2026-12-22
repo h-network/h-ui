@@ -425,8 +425,9 @@ body.mode-after .mb-pill {
   display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--text-3);
 }
 .url-pill {
-  flex: 1; max-width: 340px; height: 22px; border-radius: 6px; background: var(--card-inset);
-  border: 0.5px solid var(--border); display: flex; align-items: center; padding: 0 9px; font-family: var(--font-mono); font-size: 11px;
+  flex: 1; max-width: 460px; height: 22px; border-radius: 6px; background: var(--card-inset);
+  border: 0.5px solid var(--border); display: flex; align-items: center; padding: 0 9px;
+  font-family: var(--font-mono); font-size: 11px; white-space: nowrap; overflow: hidden;
 }
 .web-mobile-frame {
   width: 390px; border-radius: 24px; overflow: hidden; border: 1.5px solid var(--border-strong);
