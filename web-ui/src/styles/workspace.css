@@ -2877,7 +2877,16 @@ kbd, .kbd-chip {
     gap: 5px;
     flex-shrink: 0;
   }
-  .header-left:has(.status-pill.is-working-pill) .session-pill { display: none; }
+  .header-left:has(.status-pill.is-working-pill) .session-pill,
+  .header-left:has(.status-pill.is-working-pill) .conn-badge { display: none; }
+  .header-left:has(.status-pill.is-working-pill) .header-agent-chip {
+    padding: 2px 6px;
+    flex-shrink: 0;
+  }
+  .header-left:has(.status-pill.is-working-pill) .mascot-style-pill.mascot-size-sm {
+    width: 34px;
+    height: 22px;
+  }
   .conn-badge { font-size: 13px; }
   .session-pill { font-size: 10px; padding: 1px 6px; }
   .model-effort-pill { padding: 0 9px; font-size: 11.5px; height: 30px; }
