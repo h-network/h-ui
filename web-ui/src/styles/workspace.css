@@ -4127,7 +4127,9 @@ kbd, .kbd-chip {
 /* SwiftUI NavigationSplitView Shell: Left Vibrancy Sidebar | Center Stage | Trailing History Inspector */
 .workspace-shell.native-mac-shell {
   --panel-w: 274px;
-  grid-template-columns: var(--panel-w) 4px minmax(0, 1fr);
+  display: flex;
+  flex-direction: row;
+  width: 100%;
   background: var(--bg-canvas);
 }
 
@@ -4135,19 +4137,20 @@ kbd, .kbd-chip {
 .workspace-shell.native-mac-shell.panel-w-md { --panel-w: 274px; }
 .workspace-shell.native-mac-shell.panel-w-lg { --panel-w: 312px; }
 
-.workspace-shell.native-mac-shell.is-history-open {
-  grid-template-columns: var(--panel-w) 4px minmax(0, 1fr) 308px;
+.workspace-shell.native-mac-shell .stage-column {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
 }
 
-.workspace-shell.native-mac-shell.is-panel-collapsed {
-  grid-template-columns: 0px 0px minmax(0, 1fr);
-}
-
-.workspace-shell.native-mac-shell.is-panel-collapsed.is-history-open {
-  grid-template-columns: 0px 0px minmax(0, 1fr) 308px;
+.workspace-shell.native-mac-shell .panel-resizer {
+  flex: 0 0 4px;
+  width: 4px;
 }
 
 .workspace-shell.native-mac-shell.is-panel-collapsed .mac-left-sidebar {
+  flex: 0 0 0px;
+  width: 0;
   opacity: 0;
   visibility: hidden;
   border-inline-end-width: 0;
@@ -4156,6 +4159,9 @@ kbd, .kbd-chip {
 
 /* Left Translucent Vibrancy Sidebar */
 .context-panel.mac-left-sidebar {
+  flex: 0 0 var(--panel-w);
+  width: var(--panel-w);
+  min-width: 0;
   background: var(--bg-rail);
   backdrop-filter: blur(36px) saturate(165%);
   border-inline-start: none;
@@ -4164,6 +4170,7 @@ kbd, .kbd-chip {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  transition: width 180ms var(--ease-out), flex-basis 180ms var(--ease-out), opacity 150ms var(--ease-out);
 }
 
 .sidebar-top-chrome {
@@ -4494,9 +4501,16 @@ kbd, .kbd-chip {
 }
 
 /* Open Native Transcript & Native Cards (mirrors macos-main.png) */
+.native-mac-shell .chat-stage {
+  padding: 18px 24px 24px;
+  scrollbar-gutter: stable both-edges;
+}
+
 .native-mac-shell .chat-measure {
-  max-width: 860px;
-  padding: 20px 26px 24px;
+  max-width: 840px;
+  width: 100%;
+  margin-inline: auto;
+  padding: 0;
 }
 
 .native-mac-shell .user-bubble {
@@ -4595,11 +4609,13 @@ kbd, .kbd-chip {
   background: var(--bg-glass);
   backdrop-filter: blur(24px);
   border-top: 1px solid var(--border);
-  padding: 8px 20px 12px;
+  padding: 8px 24px 12px;
 }
 
 .native-mac-shell .composer-measure {
-  max-width: 860px;
+  max-width: 840px;
+  width: 100%;
+  margin-inline: auto;
   gap: 6px;
 }
 
@@ -4672,7 +4688,9 @@ kbd, .kbd-chip {
   left: auto;
   right: auto;
   bottom: auto;
+  flex: 0 0 308px;
   width: 308px;
+  min-width: 0;
   height: 100%;
   z-index: 4;
   background: var(--bg-rail);
@@ -4683,6 +4701,12 @@ kbd, .kbd-chip {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  animation: inspector-slide-in 170ms var(--ease-out);
+}
+
+@keyframes inspector-slide-in {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 .ios-sheet-grabber {
@@ -4761,7 +4785,15 @@ kbd, .kbd-chip {
   .workspace-shell.native-mac-shell.is-history-open,
   .workspace-shell.native-mac-shell.is-panel-collapsed,
   .workspace-shell.native-mac-shell.is-panel-collapsed.is-history-open {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: row;
+  }
+
+  .workspace-shell.native-mac-shell.is-panel-collapsed .mac-left-sidebar.is-mobile-open {
+    width: min(320px, 88vw);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
   }
 
   .panel-resizer,
@@ -4902,12 +4934,17 @@ kbd, .kbd-chip {
     flex-shrink: 0;
   }
 
-  .native-mac-shell .chat-measure {
+  .native-mac-shell .chat-stage {
     padding: 12px 14px 18px;
+    scrollbar-gutter: auto;
+  }
+
+  .native-mac-shell .chat-measure {
+    padding: 0;
   }
 
   .native-mac-shell .composer-dock {
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    padding: 8px 14px calc(10px + env(safe-area-inset-bottom));
   }
 }
 
