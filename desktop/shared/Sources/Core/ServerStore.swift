@@ -50,6 +50,7 @@ enum ProfileStore {
     static let serverAccount = "agent-url"
     static let tokenAccount = "agent-token"
     static let pinAccount = "agent-pin"
+    static let deviceAccount = "agent-device"
 
     /// `H_UI_AGENT_URL`, `H_UI_AGENT_TOKEN` (or `H_UI_AGENT_TOKEN_FILE`) and `H_UI_AGENT_PIN` override the Keychain.
     static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> BackendProfile? {
@@ -84,7 +85,8 @@ enum ProfileStore {
     }
 
     @discardableResult
-    static func save(server: URL, token: String, pin: String? = nil) -> Bool {
+    static func save(server: URL, token: String, pin: String? = nil, deviceID: String? = nil) -> Bool {
+        if let deviceID { Keychain.write(deviceAccount, deviceID) } else { Keychain.delete(deviceAccount) }
         if let pin { Keychain.write(pinAccount, pin) } else { Keychain.delete(pinAccount) }
         return Keychain.write(serverAccount, server.absoluteString) && Keychain.write(tokenAccount, token)
     }
@@ -93,6 +95,7 @@ enum ProfileStore {
         Keychain.delete(tokenAccount)
         Keychain.delete(serverAccount)
         Keychain.delete(pinAccount)
+        Keychain.delete(deviceAccount)
     }
 
     /// Private checkpoint folder: Application Support/H-UI/state.

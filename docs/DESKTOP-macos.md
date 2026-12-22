@@ -47,6 +47,17 @@ Modules (one-way dependencies, Core ← Kit ← Agent): **Core** is the engine w
 
 Source layout: `desktop/shared/Sources/Core` (JSON, models, backend, controller, stores; no UI framework), `desktop/shared/Sources/UI` (SwiftUI views and models; platform calls only in `Platform.swift`), `desktop/macos/Sources` (app, commands, menu-bar pill, development snapshot hook).
 
+## Pairing (v1)
+
+The Connect sheet has two methods: **Pair with code** (default) and **Use a token** (the manual connection, unchanged). Pairing follows h-agent's frozen v1 contract (`docs/pairing.md` in h-agent): the host shows a QR with `{"v":1,"url","cert_sha256","code"}`; the app trades the 10-character code for its own device token with `POST /api/v1/pair`.
+
+- **Input.** iPhone and iPad: **Scan QR code** (VisionKit; hidden where there is no camera, e.g. the simulator). Everywhere, including the Mac: paste the QR JSON, or enter address, certificate fingerprint and code by hand. The camera text says what it is for; nothing is recorded.
+- **Checks.** Integer version 1 and all four fields, duplicate keys and other versions refused, unknown keys ignored. The address must be an `https://` origin (name or IPv4, optional port; no userinfo, path, query or fragment). Codes are case-insensitive, with or without the middle hyphen. The device name is the system name reduced to printable ASCII, 1 to 64 characters.
+- **Pin first.** The certificate's SHA-256 is compared with the QR's pin during the TLS handshake, **before any request byte (and so the code) is sent**. A mismatch is a hard failure; redirects are refused. Every later connection, including the event stream, checks the same pin again.
+- **One attempt.** The POST is never retried. The token is stored once in the Keychain with the origin, pin and device id, and is never shown or logged; codes are never logged.
+- **Errors** map to fixed texts: `invalid_code` (401), `code_spent` (410), `pairing_throttled` (429), `pairing_unavailable` (503), `invalid_request` (400), a pin mismatch, an unreachable host.
+- **Test.** `desktop/macos/Tests/pairing.sh` runs the client against h-agent's disposable HTTPS fixture (`Tests/fixtures/pair_mock.py`) for the scenarios ok, expired, used and throttled, including a wrong pin (code stays valid), a wrong code, reuse and the token over the pinned connection.
+
 ## Pills: gel and matte
 
 `HUIPill` (`UI/Kit/Pill.swift`) is the one pill component, with the two materials from the pill-hybrid spec and shared hue tokens (CLI: claude, codex, agy, grok; state: idle, working, done, stalled, failed). **Gel** is glossy (four-stop gradient, seam, specular gloss, bounce light, rim, a coloured halo and a contact shadow) and is used for identity and live motion: the mascot, the Activity Bottle steps and the menu-bar pill. **Matte** is flat satin with an embossed seam and no blur or filter, for dense lists; the recall meter uses its look. Below 34 pt a gel pill drops the glint, the halo and the face. The mascot's face follows the state (smile, squint when done, cross eyes when failed, dashes and a `?` badge when the outcome is uncertain).

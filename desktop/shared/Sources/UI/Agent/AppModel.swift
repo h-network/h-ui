@@ -222,6 +222,27 @@ final class AppModel {
         }
     }
 
+    /// Pairs this device with the agent from an invite, then connects. Returns a problem to show, or nil.
+    /// One attempt only: the host spends the code on the first successful use.
+    func pair(_ invite: PairingInvite) async -> String? {
+        do {
+            let result = try await Pairing.pair(invite, deviceName: DeviceName.current)
+            guard ProfileStore.save(server: invite.server, token: result.token, pin: invite.pin, deviceID: result.deviceID) else {
+                return "The pairing worked, but it could not be saved to the Keychain. Pair again with a new code."
+            }
+            Preferences.lastServer = invite.server.absoluteString
+            Preferences.lastPin = invite.pin
+            profile = BackendProfile(server: invite.server, token: result.token, pin: invite.pin, fromEnvironment: false)
+            showConnect = false
+            connect()
+            return nil
+        } catch let failure as PairingError {
+            return failure.message
+        } catch {
+            return "Pairing failed."
+        }
+    }
+
     func forget() {
         ProfileStore.forget()
         profile = nil

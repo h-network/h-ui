@@ -185,8 +185,21 @@ struct ConnectView: View {
     @State private var server = ""
     @State private var token = ""
     @State private var pin = ""
+    @State private var code = ""
+    @State private var pasted = ""
+    @State private var mode = Mode.pair
+    @State private var scanning = false
+    @State private var working = false
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
+
+    private enum Mode: String, CaseIterable { case pair = "Pair with code", token = "Use a token" }
+
+    private var canSubmit: Bool {
+        if working { return false }
+        return mode == .pair ? (!server.isEmpty && CertificatePin.normalize(pin) != nil && PairingCode.normalize(code) != nil)
+                             : (!server.isEmpty && !token.isEmpty)
+    }
 
     private var secure: Bool { server.lowercased().hasPrefix("https://") || (!server.contains("://") && !server.isEmpty) }
 
@@ -204,7 +217,27 @@ struct ConnectView: View {
             .padding(18)
             Divider()
 
+            Picker("Method", selection: $mode) {
+                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 18).padding(.top, 14)
+
             VStack(alignment: .leading, spacing: 12) {
+                if mode == .pair {
+                    if QRScanner.isAvailable {
+                        Button { scanning = true } label: { Label("Scan QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity) }
+                            .buttonStyle(.bordered).controlSize(.large)
+                    }
+                    labeled("Pairing") {
+                        TextField("Paste the pairing JSON (optional)", text: $pasted, axis: .vertical)
+                            .labelsHidden().textFieldStyle(.plain).font(.system(.caption, design: .monospaced)).lineLimit(1...3)
+                            .autocorrectionDisabled()
+                            .fieldSurface()
+                            .onChange(of: pasted) { fillFromPasted() }
+                    }
+                }
                 labeled("Server URL") {
                     HStack {
                         TextField("Server URL", text: $server, prompt: Text("https://agent.local:8443"))
@@ -213,6 +246,7 @@ struct ConnectView: View {
                     }
                     .fieldSurface()
                 }
+                if mode == .token {
                 labeled("Token") {
                     HStack {
                         SecureField("Token", text: $token).labelsHidden().textFieldStyle(.plain)
@@ -220,10 +254,27 @@ struct ConnectView: View {
                     }
                     .fieldSurface()
                 }
-                if secure {
+                }
+                if mode == .pair {
+                    labeled("Code") {
+                        HStack {
+                            TextField("ABCDE-FGHJK", text: $code).labelsHidden().textFieldStyle(.plain)
+                                .font(.system(.body, design: .monospaced)).autocorrectionDisabled()
+                                #if os(iOS)
+                                .textInputAutocapitalization(.characters)
+                                #endif
+                            if !code.isEmpty {
+                                Text(PairingCode.normalize(code) == nil ? "10 characters" : "ok").font(.caption2.weight(.semibold))
+                                    .foregroundStyle(PairingCode.normalize(code) == nil ? Color.orange : Color.green)
+                            }
+                        }
+                        .fieldSurface()
+                    }
+                }
+                if secure || mode == .pair {
                     labeled("Pin") {
                         HStack {
-                            TextField("Certificate SHA-256 (optional)", text: $pin)
+                            TextField(mode == .pair ? "Certificate SHA-256 (required)" : "Certificate SHA-256 (optional)", text: $pin)
                                 .labelsHidden().textFieldStyle(.plain).font(.system(.caption, design: .monospaced)).autocorrectionDisabled()
                             if !pin.isEmpty { Text(CertificatePin.normalize(pin) == nil ? "invalid" : "pinned")
                                 .font(.caption2.weight(.semibold)).foregroundStyle(CertificatePin.normalize(pin) == nil ? Color.red : Color.green) }
@@ -259,15 +310,12 @@ struct ConnectView: View {
                 if model.profile != nil || model.phase != .needsSetup {
                     Button("Cancel", role: .cancel) { model.showConnect = false; dismiss() }.keyboardShortcut(.cancelAction)
                 }
-                Button {
-                    problem = model.saveConnection(server: server, token: token, pin: pin)
-                    if problem == nil { token = ""; pin = "" }
-                } label: {
-                    Label("Connect", systemImage: "return")
+                Button { submit() } label: {
+                    if working { ProgressView().controlSize(.small) } else { Label(mode == .pair ? "Pair" : "Connect", systemImage: "return") }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .disabled(server.isEmpty || token.isEmpty)
+                .disabled(!canSubmit)
             }
             .padding(14)
         }
@@ -278,11 +326,63 @@ struct ConnectView: View {
         .presentationDetents([.large])
         #endif
         .interactiveDismissDisabled(model.profile == nil)
+        #if os(iOS)
+        .fullScreenCover(isPresented: $scanning) {
+            ZStack(alignment: .topTrailing) {
+                QRScanner { text in
+                    scanning = false
+                    pasted = text
+                    fillFromPasted()
+                    if canSubmit { submit() }
+                }
+                .ignoresSafeArea()
+                Button("Cancel") { scanning = false }.buttonStyle(.borderedProminent).padding()
+            }
+        }
+        #endif
         .onAppear {
             server = model.profile?.server.absoluteString ?? Preferences.lastServer
             pin = model.profile?.pin ?? Preferences.lastPin
         }
         .onDisappear { model.connectMessage = nil }
+    }
+
+    /// Fills the fields from a pasted or scanned pairing JSON. The text is cleared once it is read.
+    private func fillFromPasted() {
+        guard !pasted.isEmpty else { return }
+        do {
+            let invite = try Pairing.parseQR(pasted)
+            server = invite.server.absoluteString
+            pin = invite.pin
+            code = invite.code
+            problem = nil
+            pasted = ""
+        } catch let failure as PairingError {
+            if pasted.contains("}") { problem = failure.message }
+        } catch {}
+    }
+
+    private func submit() {
+        problem = nil
+        if mode == .token {
+            problem = model.saveConnection(server: server, token: token, pin: pin)
+            if problem == nil { token = ""; pin = "" }
+            return
+        }
+        working = true
+        Task {
+            defer { working = false }
+            do {
+                let invite = PairingInvite(server: try Pairing.origin(server), pin: CertificatePin.normalize(pin) ?? "",
+                                           code: PairingCode.normalize(code) ?? "")
+                problem = await model.pair(invite)
+                if problem == nil { code = ""; pin = "" }
+            } catch let failure as PairingError {
+                problem = failure.message
+            } catch {
+                problem = "Pairing failed."
+            }
+        }
     }
 
     private func labeled<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {

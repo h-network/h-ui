@@ -35,6 +35,18 @@ enum Platform {
     }
 }
 
+/// The name this device offers the host when pairing: printable ASCII, 1 to 64 characters.
+enum DeviceName {
+    static var current: String {
+        #if canImport(AppKit)
+        let raw = Host.current().localizedName ?? ""
+        return Pairing.sanitizedName(raw, fallback: "H-UI Mac")
+        #else
+        return Pairing.sanitizedName(UIDevice.current.name, fallback: "H-UI iPhone")
+        #endif
+    }
+}
+
 enum Keyboard {
     /// Ends text entry in whatever field has focus (a no-op on the Mac).
     @MainActor

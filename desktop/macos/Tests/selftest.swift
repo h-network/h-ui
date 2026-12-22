@@ -471,5 +471,81 @@ expect(blocks.last == .code(language: "unterminated", text: "tail"), "unterminat
 let tail = Feed.decodeTail(Array(("é" + String(repeating: "a", count: 10)).utf8), limit: 10)
 expect(tail == String(repeating: "a", count: 10), "split character dropped at the cut")
 
+// MARK: Pairing (pure)
+
+do {
+    let pin = String(repeating: "ab", count: 32)
+    let good = #"{"v":1,"url":"https://agent.lan:8765","cert_sha256":"\#(pin)","code":"ABCD2345EF"}"#
+    let invite = try? Pairing.parseQR(good)
+    expect(invite?.server.absoluteString == "https://agent.lan:8765" && invite?.pin == pin && invite?.code == "ABCD2345EF", "QR parses")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: "ABCD2345EF", with: "abcd2-345ef")))?.code == "ABCD2345EF", "code is case and hyphen tolerant")
+    expect((try? Pairing.parseQR(#"{"v":1,"url":"https://a.lan","cert_sha256":"\#(pin)","code":"ABCD2345EF","extra":[1,2]}"#)) != nil, "unknown keys are ignored")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: #""v":1"#, with: #""v":2"#))) == nil, "version 2 refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: #""v":1"#, with: #""v":1.0"#))) == nil, "non-integer version refused")
+    expect((try? Pairing.parseQR(good.dropLast() + #","code":"ZZZZZ22222"}"#)) == nil, "duplicate keys refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: "\"code\":\"ABCD2345EF\"", with: "\"code\":\"ABCD2345E\""))) == nil, "short code refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: "ABCD2345EF", with: "ABCD2345IO"))) == nil, "characters outside the alphabet refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: "https://agent.lan:8765", with: "http://agent.lan:8765"))) == nil, "http refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: "https://agent.lan:8765", with: "https://agent.lan:8765/x"))) == nil, "path refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: "https://agent.lan:8765", with: "https://u:p@agent.lan"))) == nil, "userinfo refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: "https://agent.lan:8765", with: "https://agent.lan:8765?a=1"))) == nil, "query refused")
+    expect((try? Pairing.parseQR(good.replacingOccurrences(of: pin, with: "abc"))) == nil, "bad pin refused")
+    expect((try? Pairing.parseQR("not json")) == nil && (try? Pairing.parseQR("{}")) == nil, "garbage refused")
+    expect(PairingCode.normalize("abcde-23456") == "ABCDE23456" && PairingCode.normalize("ABCDE 23456") == "ABCDE23456", "code spellings")
+    expect(PairingCode.normalize("ABCDE2345") == nil && PairingCode.normalize("ABCDE234567") == nil, "code length")
+    expect(Pairing.validName("Halil-iPhone") && !Pairing.validName(" lead") && !Pairing.validName("trail ") && !Pairing.validName("") && !Pairing.validName(String(repeating: "x", count: 65)) && !Pairing.validName("café"), "device name rules")
+    expect(Pairing.sanitizedName("Halil’s iPhone 📱", fallback: "H-UI iPhone") == "Halils iPhone", "curly quote and emoji dropped: \(Pairing.sanitizedName("Halil’s iPhone 📱", fallback: "x"))")
+    expect(Pairing.sanitizedName("📱", fallback: "H-UI iPhone") == "H-UI iPhone", "fallback when nothing printable is left")
+    expect(PairingError.failure(code: "code_spent", status: 410).message.contains("already used"), "fixed texts for errors")
+}
+
+// MARK: Pairing against the fixture (only when H_UI_PAIR_QR is set; see Tests/pairing.sh)
+
+if let qr = ProcessInfo.processInfo.environment["H_UI_PAIR_QR"] {
+    let scenario = ProcessInfo.processInfo.environment["H_UI_PAIR_SCENARIO"] ?? "ok"
+    do {
+        let invite = try Pairing.parseQR(qr)
+        func attempt(_ candidate: PairingInvite) async -> Result<PairingResult, PairingError> {
+            do { return .success(try await Pairing.pair(candidate, deviceName: "Selftest-Mac")) }
+            catch let failure as PairingError { return .failure(failure) }
+            catch { return .failure(.invalidResponse) }
+        }
+        switch scenario {
+        case "ok":
+            let wrongPin = PairingInvite(server: invite.server, pin: String(repeating: "0", count: 64), code: invite.code)
+            if case .failure(let error) = await attempt(wrongPin) { expect(error == .pinMismatch, "wrong pin is a hard failure: \(error)") } else { expect(false, "wrong pin must fail") }
+            let wrongCode = PairingInvite(server: invite.server, pin: invite.pin, code: "ZZZZZ22222")
+            if case .failure(let error) = await attempt(wrongCode) { expect(error == .failure(code: "invalid_code", status: 401), "wrong code is 401: \(error)") } else { expect(false, "wrong code must fail") }
+            switch await attempt(invite) {
+            case .success(let result):
+                expect(result.token.count >= 32 && result.deviceID.count == 16 && result.name == "Selftest-Mac", "pairing returns token, device id and name (the pin check came first, so the code was still valid)")
+                // The token works on the paired origin with the pin, and not without it.
+                func status(pin: String?, token: String) async -> Int? {
+                    let guardian = SessionGuard(pin: pin)
+                    let session = URLSession(configuration: .ephemeral, delegate: guardian, delegateQueue: nil)
+                    defer { session.invalidateAndCancel() }
+                    var request = URLRequest(url: invite.server.appendingPathComponent("api/v1/capabilities"))
+                    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+                    return (try? await session.data(for: request)).flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
+                }
+                expect(await status(pin: invite.pin, token: result.token) == 200, "the new token opens the API over the pinned connection")
+                expect(await status(pin: String(repeating: "1", count: 64), token: result.token) == nil, "a changed pin fails the connection, whatever the token")
+                expect(await status(pin: invite.pin, token: "wrong") == 401, "a wrong token is 401")
+            case .failure(let error):
+                expect(false, "pairing failed: \(error)")
+            }
+            if case .failure(let error) = await attempt(invite) { expect(error == .failure(code: "code_spent", status: 410), "a used code is 410: \(error)") } else { expect(false, "reuse must fail") }
+        case "expired", "used":
+            if case .failure(let error) = await attempt(invite) { expect(error == .failure(code: "code_spent", status: 410), "\(scenario) code is 410: \(error)") } else { expect(false, "\(scenario) must fail") }
+        case "throttled":
+            if case .failure(let error) = await attempt(invite) { expect(error == .failure(code: "pairing_throttled", status: 429), "throttled is 429: \(error)") } else { expect(false, "throttled must fail") }
+        default:
+            expect(false, "unknown scenario")
+        }
+    } catch {
+        expect(false, "pairing fixture scenario threw \(error)")
+    }
+}
+
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
