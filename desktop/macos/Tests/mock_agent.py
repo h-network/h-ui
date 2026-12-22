@@ -2,8 +2,9 @@
 
     python3 -I desktop/macos/Tests/mock_agent.py [--port 8765] [--token TOKEN]
 
-Prints READY and the token's presence (never its value). Prompts: "slow" runs
-for 60 s unless cancelled, "fail" fails, anything else answers "echo: <prompt>".
+Prints READY and the token's presence (never its value). Prompts: "rich" answers with markdown, "slow" runs
+for 60 s unless cancelled, "fail" fails, "rich" answers with markdown (list, code, table),
+anything else answers "echo: <prompt>".
 No inference, no network beyond loopback.
 """
 import argparse
@@ -34,6 +35,28 @@ CAPS = {
                            "age_seconds": {"default": None, "max": 86400}},
                "prompt_bytes": 100000, "body_bytes": 150000},
 }
+
+RICH = """## Workspace summary
+
+The **service** is healthy. Key points:
+
+- Three CLIs are configured (`claude`, `codex`, `gemini`)
+- History recall keeps *three* turns
+- See [the docs](https://example.org/docs) for details
+
+```python
+def greet(name):
+    return f"hello {name}"
+```
+
+| CLI | Status | Streaming |
+| --- | --- | --- |
+| claude | available | deltas |
+| codex | available | messages |
+| gemini | not installed | - |
+
+> Nothing was changed in the workspace.
+"""
 
 RUNS = {}
 HISTORY = []
@@ -71,16 +94,16 @@ class Run:
         if self.prompt.strip() == "fail":
             self.emit("run.failed", error={"code": "provider_error"})
             return
-        answer = "echo: " + self.prompt
+        answer = RICH if self.prompt.strip() == "rich" else "echo: " + self.prompt
         self.emit("tool.started", tool="Read", call_id="call-1")
         time.sleep(0.4)
         self.emit("tool.completed", tool="Read", call_id="call-1", outcome="ok")
-        for word in answer.split(" "):
+        for word in re.findall(r"[^ \n]*\n+|[^ \n]+ ?|\n", answer):
             if self.cancelled.is_set():
                 self.emit("run.cancelled")
                 return
-            self.emit("assistant.delta", text=word + " ")
-            time.sleep(0.15)
+            self.emit("assistant.delta", text=word)
+            time.sleep(0.01 if self.prompt.strip() == "rich" else 0.15)
         with LOCK:
             HISTORY.append({"run_id": self.id, "prompt": self.prompt, "response": answer,
                             "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})

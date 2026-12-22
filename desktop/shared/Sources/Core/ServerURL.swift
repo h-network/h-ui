@@ -56,34 +56,3 @@ enum ServerURL {
         return trimmed
     }
 }
-
-/// The webview may load only the app's own scheme. The network is reached
-/// only by the native gateway.
-enum AppOrigin {
-    static let scheme = "hui"
-    static let host = "app"
-    static let prefix = "hui://app/"
-
-    static func allows(_ url: URL) -> Bool {
-        url.absoluteString.lowercased().hasPrefix(prefix)
-    }
-
-    static func entryURL(launchToken: String) -> URL {
-        URL(string: "\(prefix)#launch=\(launchToken)")!
-    }
-
-    /// WebKit content rules: block every http(s) load. Second line of defence
-    /// behind the navigation delegate and the page's own CSP.
-    static let contentRules = """
-    [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},\
-    {"trigger":{"url-filter":"^hui://app/"},"action":{"type":"ignore-previous-rules"}}]
-    """
-}
-
-enum ExternalLink {
-    /// Links that leave the app go to the default browser or mail client.
-    static func opensExternally(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased() else { return false }
-        return ["http", "https", "mailto"].contains(scheme)
-    }
-}

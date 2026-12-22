@@ -50,12 +50,6 @@ expect(parses("ftp://example.org") == nil, "other schemes refused")
 expect((try? ServerURL.validateToken("abc def")) == nil, "token with space refused")
 expect((try? ServerURL.validateToken("  abc-123_DEF  ")) == "abc-123_DEF", "token trimmed")
 
-expect(AppOrigin.allows(URL(string: "hui://app/")!), "app root allowed")
-expect(AppOrigin.allows(URL(string: "hui://app/api/x?y=1#z")!), "app path allowed")
-expect(!AppOrigin.allows(URL(string: "hui://appx/")!), "sibling host refused")
-expect(!AppOrigin.allows(URL(string: "https://app/")!), "other scheme refused")
-expect(!AppOrigin.allows(URL(string: "https://evil.org/hui://app/")!), "embedded origin refused")
-expect(((try? JSON.parse(Data(AppOrigin.contentRules.utf8)))?.array?.count) == 2, "content rules are JSON")
 
 // MARK: Error mapping
 
@@ -122,150 +116,119 @@ final class ScriptedBackend: AgentBackend {
     }
 }
 
-func request(_ method: String, _ path: String, query: String? = nil, headers: [String: String] = [:], body: JSON? = nil) -> GatewayRequest {
-    var all = headers
-    if body != nil { all["content-type"] = "application/json" }
-    return GatewayRequest(method: method, path: path, query: query, headers: all, body: body?.serialized() ?? Data())
-}
-
-func json(_ response: GatewayResponse) -> JSON { (try? JSON.parse(response.body)) ?? .null }
-
 let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("h-ui-selftest-\(UUID().uuidString)")
 defer { try? FileManager.default.removeItem(at: temporary) }
-let assets = AppAssets(files: ["/": (Data("<html></html>".utf8), "text/html; charset=utf-8"),
-                               "/app.js": (Data("1".utf8), "text/javascript"), "/app.css": (Data("a{}".utf8), "text/css")])
 let backend = ScriptedBackend()
 let key1 = String(repeating: "1", count: 32)
 let key2 = String(repeating: "2", count: 32)
 
+func settle(_ condition: @MainActor () -> Bool) async -> Bool {
+    for _ in 0..<150 {
+        if await condition() { return true }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+    return false
+}
+
 do {
-    let gateway = try await AppGateway.start(backend: backend, stateDirectory: temporary, scope: ["https://t.example"], assets: assets)
+    let caps = try await backend.discover()
+    let store = try StateStore(directory: temporary, scope: ["https://t.example", caps.session])
+    let (stream, continuation) = AsyncStream<UiEvent>.makeStream()
+    let controller = try Controller(api: backend, caps: caps, store: store, emit: { continuation.yield($0) })
+    let chat = ChatStore()
+    let reader = Task { for await event in stream { chat.apply(event) } }
 
-    // Assets and policy
-    var response = await gateway.handle(request("GET", "/"))
-    expect(response.status == 200 && text(response.body) == "<html></html>", "index served")
-    response = await gateway.handle(request("GET", "/api/connections/agent/snapshot"))
-    expect(response.status == 401, "snapshot needs a session")
-    response = await gateway.handle(request("GET", "/api/../x"))
-    expect(response.status == 400, "path traversal refused")
-    response = await gateway.handle(request("POST", "/app.js"))
-    expect(response.status == 405, "assets are GET only")
-    response = await gateway.handle(request("GET", "/api/session", headers: ["origin": "https://evil.example"]))
-    expect(response.status == 403, "foreign origin refused")
-    response = await gateway.handle(request("GET", "/nothing"))
-    expect(response.status == 404, "unknown route")
+    let first = await controller.snapshot()
+    expect(first.selectedProvider == "claude" && first.providers.map(\.name) == ["claude", "codex"], "default provider, order kept")
+    expect(first.effectiveActions.contains("submit") && first.effectiveActions.contains("model"), "actions offered")
+    expect(first.json["tuning"]?["history_turns"]?.isNull == true, "tuning nulls in the snapshot JSON")
 
-    // Login once
-    let launch = gateway.newLaunchToken()
-    response = await gateway.handle(request("POST", "/api/session", body: ["launch_token": "wrong"]))
-    expect(response.status == 401, "wrong launch token refused")
-    response = await gateway.handle(request("POST", "/api/session", body: ["launch_token": .string(launch)]))
-    let csrf = json(response)["csrf"]?.string ?? ""
-    expect(response.status == 200 && !csrf.isEmpty, "launch token exchanged")
-    response = await gateway.handle(request("POST", "/api/session", body: ["launch_token": .string(launch)]))
-    expect(response.status == 401, "launch token is single use")
-    let auth = ["x-h-ui-csrf": csrf]
-
-    // Snapshot shape
-    response = await gateway.handle(request("GET", "/api/connections/agent/snapshot"))
-    var view = json(response)
-    let snapshot = view["snapshot"]
-    expect(snapshot?["selected_provider"]?.string == "claude", "default provider selected")
-    expect(snapshot?["providers"]?.array?.count == 2, "providers kept in order")
-    expect(snapshot?["effective_actions"]?.array?.compactMap(\.string).contains("submit") == true, "submit available")
-    expect(snapshot?["tuning"]?["history_turns"]?.isNull == true, "tuning nulls present")
-    let cursor = view["cursor"]?.string ?? ""
-    expect(cursor.count > 24, "cursor present")
-
-    // Writes need CSRF and valid bodies
-    let sendBody: JSON = ["dedup_key": .string(key1), "revision": 0, "text": "hi"]
-    response = await gateway.handle(request("POST", "/api/connections/agent/send", body: sendBody))
-    expect(response.status == 403, "write without csrf refused")
-    response = await gateway.handle(request("POST", "/api/connections/agent/send", headers: auth, body: ["text": "hi"]))
-    expect(response.status == 400, "wrong fields refused")
-    response = await gateway.handle(request("POST", "/api/connections/agent/send", headers: auth,
-                                            body: ["dedup_key": .string(key1), "revision": 5, "text": "hi"]))
-    expect(response.status == 409 && json(response)["error"]?["code"]?.string == "stale_revision", "stale revision")
-
-    // Send and follow to completion
-    response = await gateway.handle(request("POST", "/api/connections/agent/send", headers: auth, body: sendBody))
-    let turn = json(response)["turn_id"]?.string ?? ""
-    expect(response.status == 202 && turn.count == 32, "send accepted")
-    response = await gateway.handle(request("POST", "/api/connections/agent/send", headers: auth, body: sendBody))
-    expect(response.status == 409 && json(response)["error"]?["code"]?.string == "duplicate", "duplicate key refused")
-    var phase = ""
-    for _ in 0..<100 {
-        view = json(await gateway.handle(request("GET", "/api/connections/agent/snapshot")))
-        phase = view["turn"]?["phase"]?.string ?? ""
-        if phase == "completed" { break }
-        try await Task.sleep(nanoseconds: 20_000_000)
+    // A send, followed to completion through the reducer
+    chat.addUser("hi")
+    var turnID = ""
+    do { turnID = try await controller.send(text: "hi", key: key1, revision: 0) } catch { expect(false, "send threw \(error)") }
+    expect(turnID.count == 32, "send returns a turn id")
+    let done = await settle { if case .assistant(let turn)? = chat.entries.last { return turn.phase == .completed }; return false }
+    expect(done, "turn completed")
+    if case .assistant(let turn)? = chat.entries.last {
+        expect(turn.text == "hello" && turn.message == nil, "final text shown, got \(turn.text)")
+        expect(turn.provider == "claude" && turn.accepted, "provider and admission recorded")
     }
-    expect(phase == "completed", "turn completed, phase \(phase)")
-    expect(view["turn"]?["terminal"]?["final_text"]?.string == "hello", "final text")
-    expect(view["turn"]?["draft"]?.string == "", "draft cleared")
-    expect(backend.submitted.count == 1 && text(backend.submitted[0]).contains("\"prompt\":\"hi\""), "backend got the prompt")
-    expect(!text(backend.submitted[0]).contains("\"provider\""), "default provider not repeated")
+    if case .user(let message)? = chat.entries.first { expect(message.turnID == turnID, "user message bound to its turn") }
+    let sent = String(decoding: backend.submitted.first ?? Data(), as: UTF8.self)
+    expect(sent.contains("\"prompt\":\"hi\"") && !sent.contains("\"provider\""), "backend got the prompt, default provider not repeated")
 
-    // Event replay from the first cursor
-    response = await gateway.handle(request("GET", "/api/connections/agent/events", query: "after=" + cursor))
-    var names = [String]()
-    if let stream = response.stream {
-        for await frame in stream {
-            let frameText = text(frame)
-            if let line = frameText.split(separator: "\n").first(where: { $0.hasPrefix("event: ") }) { names.append(String(line.dropFirst(7))) }
-            if names.contains("TurnTerminal") && names.last == "StateChanged" { break }
-        }
-    }
-    expect(names.contains("TurnStarted") && names.contains("TurnTextDelta") && names.contains("TurnTerminal"), "events replayed: \(names)")
-    response = await gateway.handle(request("GET", "/api/connections/agent/events", query: "after=" + String(repeating: "0", count: 24) + ":0"))
-    var firstFrame = ""
-    if let stream = response.stream { for await frame in stream { firstFrame = text(frame); break } }
-    expect(firstFrame.hasPrefix("event: reset"), "unknown epoch resets")
+    // Guards
+    do { _ = try await controller.send(text: "again", key: key1, revision: 1); expect(false, "duplicate key should throw") }
+    catch let problem as Problem { expect(problem.code == "duplicate", "duplicate key refused") } catch { expect(false, "wrong error \(error)") }
+    do { _ = try await controller.send(text: "again", key: key2, revision: 0); expect(false, "stale revision should throw") }
+    catch let problem as Problem { expect(problem.code == "stale_revision", "stale revision refused") } catch { expect(false, "wrong error \(error)") }
+    do { _ = try await controller.send(text: "   ", key: key2, revision: 99); expect(false, "blank text should throw") }
+    catch { expect(true, "blank or stale text refused") }
 
     // Usage and history
-    response = await gateway.handle(request("GET", "/api/connections/agent/usage"))
-    expect(json(response)["session_totals_by_provider"]?["claude"]?["input_tokens"]?.int == 3, "usage totals")
-    response = await gateway.handle(request("GET", "/api/connections/agent/history", query: "limit=5"))
-    let rows = json(response)["exchanges"]?.array
-    expect(rows?.count == 1 && rows?[0]["run_id"] == nil, "history hides run ids")
-    response = await gateway.handle(request("GET", "/api/connections/agent/history", query: "limit=0"))
-    expect(response.status == 400, "bad limit refused")
+    let usage = try await controller.usageSnapshot()
+    expect(usage.json["session_totals_by_provider"]?["claude"]?["input_tokens"]?.int == 3, "usage totals")
+    let page = try await controller.history(limit: 5, before: nil)
+    expect(page.exchanges.count == 1 && page.json["exchanges"]?.array?[0]["run_id"] == nil, "history hides run ids")
 
     // Settings
-    let revision = json(await gateway.handle(request("GET", "/api/connections/agent/snapshot")))["snapshot"]?["revision"]?.int ?? -1
-    response = await gateway.handle(request("POST", "/api/connections/agent/model", headers: auth,
-                                            body: ["dedup_key": .string(key2), "revision": .int(revision), "value": "m2"]))
-    expect(response.status == 200 && json(response)["snapshot"]?["tuning"]?["model"]?.string == "m2", "model set")
-    response = await gateway.handle(request("POST", "/api/connections/agent/model", headers: auth,
-                                            body: ["dedup_key": .string(String(repeating: "3", count: 32)), "revision": .int(revision + 1), "value": "nope"]))
-    expect(response.status == 400, "model outside the allowed list refused")
+    let revision = await controller.snapshot().revision
+    let changed = try await controller.change(action: "model", value: "m2", key: String(repeating: "3", count: 32), revision: revision)
+    expect(changed.tuning.model == "m2", "model set")
+    do { _ = try await controller.change(action: "model", value: "nope", key: String(repeating: "4", count: 32), revision: changed.revision); expect(false, "bad model should throw") }
+    catch let error as ControllerError { expect(error.code == "invalid_model", "model outside the allowed list refused") } catch { expect(false, "wrong error \(error)") }
 
-    // Uncertain outcome when the submit is lost
+    // Uncertain outcome when the submit is lost, never retried
     backend.submitError = ControllerError("transport", "Backend connection interrupted.")
-    let revision2 = json(await gateway.handle(request("GET", "/api/connections/agent/snapshot")))["snapshot"]?["revision"]?.int ?? -1
-    response = await gateway.handle(request("POST", "/api/connections/agent/send", headers: auth,
-                                            body: ["dedup_key": .string(String(repeating: "4", count: 32)), "revision": .int(revision2), "text": "again"]))
-    expect(response.status == 202, "second send accepted")
-    for _ in 0..<100 {
-        view = json(await gateway.handle(request("GET", "/api/connections/agent/snapshot")))
-        phase = view["turn"]?["phase"]?.string ?? ""
-        if phase == "uncertain" { break }
-        try await Task.sleep(nanoseconds: 20_000_000)
-    }
-    expect(phase == "uncertain", "lost submit is uncertain, phase \(phase)")
-    expect(view["turn"]?["terminal"]?["can_check_status"]?.bool == false, "no status check without a run id")
+    chat.addUser("again")
+    let revision2 = await controller.snapshot().revision
+    _ = try await controller.send(text: "again", key: String(repeating: "5", count: 32), revision: revision2)
+    let uncertain = await settle { if case .assistant(let turn)? = chat.entries.last { return turn.phase == .uncertain }; return false }
+    expect(uncertain, "lost submit is uncertain")
+    if case .assistant(let turn)? = chat.entries.last { expect(!turn.canCheckStatus, "no status check without a run id") }
     expect(backend.submitted.count == 1, "uncertain send is never retried")
 
-    // Sign out ends the session
-    response = await gateway.handle(request("DELETE", "/api/session", headers: auth))
-    expect(response.status == 204, "sign out")
-    response = await gateway.handle(request("GET", "/api/connections/agent/snapshot"))
-    expect(response.status == 401, "session gone after sign out")
-
-    await gateway.close()
+    reader.cancel()
+    await controller.shutdown(timeout: 1)
 } catch {
-    expect(false, "gateway scenario threw \(error)")
+    expect(false, "controller scenario threw \(error)")
 }
+
+// MARK: Markdown
+
+let blocks = Markdown.parse("""
+# Title
+
+Some *text* with `code`.
+
+- one
+- two
+
+1. first
+2. second
+
+```swift
+let x = 1
+```
+
+| a | b |
+| - | - |
+| 1 | 2 |
+
+> quoted
+---
+```unterminated
+tail
+""")
+expect(blocks.count == 9, "block count \(blocks.count)")
+expect(blocks.first == .heading(level: 1, text: "Title"), "heading")
+expect(blocks.contains(.bullets(["one", "two"])), "bullets")
+expect(blocks.contains(.numbered(start: 1, items: ["first", "second"])), "numbered")
+expect(blocks.contains(.code(language: "swift", text: "let x = 1")), "fenced code")
+expect(blocks.contains(.table(header: ["a", "b"], rows: [["1", "2"]])), "table")
+expect(blocks.contains(.rule), "rule")
+expect(blocks.last == .code(language: "unterminated", text: "tail"), "unterminated fence is code")
 
 // MARK: Draft tail
 

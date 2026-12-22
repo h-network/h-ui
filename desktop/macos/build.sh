@@ -8,9 +8,10 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 shared="$root/desktop/shared/Sources"
+shared_files=$(find "$shared" -name '*.swift' | sort)
 build="${BUILD_DIR:-$here/build}"
 arch=$(uname -m)
-target="$arch-apple-macos13.0"
+target="$arch-apple-macos15.0"
 swiftc="xcrun --sdk macosx swiftc"
 flags="-swift-version 5 -target $target"
 # SNAPSHOTS=1 adds a development hook that captures the app's own views. Never for a release.
@@ -20,25 +21,20 @@ if [ "${1:-}" = "--test" ]; then
     rm -rf "$build/selftest-src"
     mkdir -p "$build/selftest-src"
     cp "$here/Tests/selftest.swift" "$build/selftest-src/main.swift"
-    $swiftc $flags -o "$build/selftest" "$shared"/*.swift "$build/selftest-src/main.swift"
+    $swiftc $flags -o "$build/selftest" $shared_files "$build/selftest-src/main.swift"
     "$build/selftest"
     exit 0
 fi
 
 app="$build/H-UI.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/web"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-$swiftc $flags -O -o "$app/Contents/MacOS/H-UI" "$shared"/*.swift "$here"/Sources/*.swift
+$swiftc $flags -O -parse-as-library -o "$app/Contents/MacOS/H-UI" $shared_files "$here"/Sources/*.swift
 
 cp "$here/Resources/Info.plist" "$app/Contents/Info.plist"
 revision=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $revision" "$app/Contents/Info.plist"
-
-# The web front end, exactly as the Python gateway serves it.
-for name in index.html app.js app.css; do
-    cp "$root/h_ui/surfaces/web/static/$name" "$app/Contents/Resources/web/$name"
-done
 
 # Notices shown by About and the Help menu.
 cp "$root/NOTICE" "$root/LICENSE" "$root/docs/THIRD-PARTY.md" "$app/Contents/Resources/"
