@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>h-ui Pill Hybrid — Zoomed Family Harmony Sheet (Gel + Matte)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark mode-after">
+  <div id="mount"></div>
+  <script src="hybrid-pills.js"></script>
+  <script>
+  (function () {
+    var p = new URLSearchParams(window.location.search);
+    var theme = p.get("theme") || "dark";
+    document.body.className = (theme === "light" ? "theme-light" : "theme-dark") + " mode-after";
+    var HP = window.HybridPill;
+    var STATES = ["idle", "working", "done", "failed", "stalled"];
+
+    var rows = STATES.map(function (st) {
+      var lbl = HP.STATE[st].label;
+      return (
+        '<tr class="fam-scale-row">' +
+          '<td>' +
+            '<div style="font-size:13.5px;font-weight:700">' + lbl + '</div>' +
+            '<div style="font-size:11px;color:var(--text-3)">Claude · ' + st + '</div>' +
+          '</td>' +
+          '<td><div class="fam-cell-pair">' + HP.pill({ mode: "gel", cli: "claude", state: st, width: 136 }) + '<span class="fam-lbl is-gel">Gel · 2×</span></div></td>' +
+          '<td><div class="fam-cell-pair">' + HP.pill({ mode: "matte", cli: "claude", state: st, width: 136 }) + '<span class="fam-lbl is-matte">Matte · 2×</span></div></td>' +
+          '<td><div class="fam-cell-pair">' + HP.pill({ mode: "gel", cli: "claude", state: st, width: 68 }) + HP.pill({ mode: "matte", cli: "claude", state: st, width: 68 }) + '</div></td>' +
+          '<td><div class="fam-cell-pair">' +
+            '<span class="working-chip" style="height:24px;font-size:11px;padding:0 8px 0 5px">' + HP.pill({ mode: "gel", cli: "claude", state: st, width: 22 }) + '<span>' + lbl + '</span></span>' +
+            '<span class="matte-pill t-' + (st === "working" ? "blue" : st === "failed" ? "red" : st === "stalled" ? "orange" : "green") + '">' + HP.pill({ mode: "matte", cli: "claude", state: st, width: 20 }) + '<span>' + lbl + '</span></span>' +
+          '</div></td>' +
+        '</tr>'
+      );
+    }).join("");
+
+    document.getElementById("mount").innerHTML =
+      '<div class="family-page">' +
+        '<header class="fam-header">' +
+          '<div>' +
+            '<div style="display:flex;align-items:center;gap:10px">' +
+              '<span class="matte-pill t-blue">HYBRID FAMILY SHEET</span>' +
+              '<h1 style="margin:0;font-size:20px;font-family:var(--font-display)">Liquid Gel (Identity) + Matte Soft-Touch (Dense Status)</h1>' +
+            '</div>' +
+            '<p style="margin:4px 0 0;font-size:12.5px;color:var(--text-2)">One shared Pill family: identical hue tokens, 12 o\'clock top lighting, 1.72:1 capsule ratio, and matched split-seam language — differing only in specular gloss and elevation.</p>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:12px">' +
+            '<span class="matte-pill t-neutral">' + (theme === "light" ? "Light Mode" : "Dark Mode") + '</span>' +
+            '<span class="logo-pill-wrap">' + HP.HNET_SVG + '</span>' +
+          '</div>' +
+        '</header>' +
+
+        '<div class="fam-grid-2">' +
+          '<section class="fam-panel">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center">' +
+              '<span class="sb-kicker">GEL NEXT TO MATTE — 2× (136PX) · 1× (68PX) · 14PX CHIP</span>' +
+              '<span style="font-size:11.5px;color:var(--text-2)">All 5 states · same hue &amp; seam axis</span>' +
+            '</div>' +
+            '<table class="fam-scale-table">' +
+              '<thead><tr><th>State</th><th>Gel (2× Hero)</th><th>Matte (2× Reference)</th><th>1× Stacked (Gel / Matte)</th><th>14px Chip Scale</th></tr></thead>' +
+              '<tbody>' + rows + '</tbody>' +
+            '</table>' +
+          '</section>' +
+
+          '<section class="fam-panel">' +
+            '<span class="sb-kicker">SURFACE ASSIGNMENT RULE</span>' +
+            '<div class="clash-card">' +
+              '<strong style="color:var(--accent-text)">GEL (Focal &amp; Live Motion · ≤15 on screen)</strong>' +
+              '<p>Two-tone Mascot (all states, hero + tiny), Working · N pills chip, Activity Bottle pills, Dock &amp; Menu-Bar icon pill, Logo pill rim, Composer progress strip.</p>' +
+            '</div>' +
+            '<div class="clash-card">' +
+              '<strong>MATTE (Dense &amp; Scannable · 60fps lists)</strong>' +
+              '<p>Office roster presence pills, Ticket pills (todo/doing/hold/done), History &amp; delivery badges (In chat, delivered, delivering), Usage/recall segments, CLI dots, Table status, Alert severity.</p>' +
+            '</div>' +
+
+            '<span class="sb-kicker" style="margin-top:4px">CLASHES RESOLVED</span>' +
+            '<div class="clash-card">' +
+              '<strong>1. Gel Bottle above Matte Recall Meter</strong>' +
+              '<p>Damped Gel outer halo inside the bottle (0.18 opacity) and gave Matte recall segments the exact same CLI→accent hue + 1px top bevel so they read as glass vial above matte gauge.</p>' +
+            '</div>' +
+            '<div class="clash-card">' +
+              '<strong>2. Matte Office Roster next to Gel Active Chat</strong>' +
+              '<p>Roster colleagues stay calm Matte; only the selected agent\'s header &amp; bottle upgrade to Gel — creating clear focus hierarchy instead of 5 competing glossy rows.</p>' +
+            '</div>' +
+            '<div class="clash-card">' +
+              '<strong>3. Legibility &amp; Scroll FPS at 14px</strong>' +
+              '<p>Matte uses zero blur filters (pure gradients + 1px bevel). Gel drops glint ellipse &amp; colored shadow below 24px so tiny chips stay crisp and scrolling lists stay 60/120fps.</p>' +
+            '</div>' +
+          '</section>' +
+        '</div>' +
+      '</div>';
+  })();
+  </script>
+</body>
+</html>
