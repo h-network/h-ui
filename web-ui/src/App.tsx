@@ -13,21 +13,16 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
-  BarChart3,
   Check,
   ChevronDown,
   Clock,
-  Command,
   Copy,
-  HelpCircle,
-  MessageSquare,
   Monitor,
   Moon,
-  PanelRight,
+  PanelLeft,
   Plus,
   RotateCw,
-  Settings,
-  Sparkles,
+  SlidersHorizontal,
   Square,
   Sun,
   X,
@@ -38,12 +33,17 @@ import {
   SplitPillMascot,
   type AvatarMood,
 } from "./components/AgentAvatar";
-import { HNetworkDockGlyph, HNetworkPillLogo } from "./components/BrandMarks";
+import { HNetworkPillLogo } from "./components/BrandMarks";
 import {
   CommandPalette,
   type PaletteCommand,
 } from "./components/CommandPalette";
 import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
+import { HistoryDrawer, PillLoader } from "./components/HistoryDrawer";
+import {
+  ExchangeStageTab,
+  HistoryTimelineTab,
+} from "./components/HistoryStageView";
 import {
   HighlightedCode,
   MermaidSvgView,
@@ -66,23 +66,27 @@ import {
   randomHex32,
 } from "./lib/gateway";
 import { parseMermaidFlowchart } from "./lib/markdown";
-import type {
-  ActivityStep,
-  AssistantTurnEntry,
-  BannerItem,
-  ChatSnapshot,
-  ConnectionItem,
-  ExpandedBlockState,
-  HistoryExchange,
-  MascotStyle,
-  SnapshotResponse,
-  StatusCheckResult,
-  ThemeMode,
-  TimelineEntry,
-  ToastItem,
-  TurnTerminalPayload,
-  UsagePayload,
+import {
+  historyExchangeKey,
+  type ActivityStep,
+  type AssistantTurnEntry,
+  type BannerItem,
+  type ChatSnapshot,
+  type ConnectionItem,
+  type ExpandedBlockState,
+  type HistoryExchange,
+  type MascotStyle,
+  type SnapshotResponse,
+  type StageTab,
+  type StatusCheckResult,
+  type ThemeMode,
+  type TimelineEntry,
+  type ToastItem,
+  type TurnTerminalPayload,
+  type UsagePayload,
 } from "./lib/types";
+
+const MAX_EXTRA_STAGE_TABS = 6;
 
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
@@ -171,6 +175,15 @@ export function App() {
   const [historyLoading, setHistoryLoading] = createSignal(false);
   const [historyError, setHistoryError] = createSignal<string | null>(null);
   const [historyCanReset, setHistoryCanReset] = createSignal(false);
+  const [historyLoadedOnce, setHistoryLoadedOnce] = createSignal(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = createSignal(false);
+  const [loadingOlderInChat, setLoadingOlderInChat] = createSignal(false);
+
+  const [stageTabs, setStageTabs] = createSignal<StageTab[]>([
+    { id: "chat", kind: "chat", title: "Chat" },
+  ]);
+  const [activeStageTabId, setActiveStageTabId] = createSignal<string>("chat");
+  const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
 
   const [copiedTurnId, setCopiedTurnId] = createSignal<string | null>(null);
 
@@ -1107,9 +1120,10 @@ export function App() {
     }
   }
 
-  async function loadHistory(append: boolean): Promise<void> {
+  async function loadHistory(append: boolean): Promise<HistoryExchange[]> {
     const connId = activeConnId();
-    if (!connId || sessionExpired()) return;
+    if (!connId || sessionExpired()) return [];
+    if (historyLoading()) return [];
     const cursor = append ? historyNextCursor() : null;
     setHistoryLoading(true);
     setHistoryError(null);
@@ -1121,16 +1135,256 @@ export function App() {
           res.data?.error?.message || "History unavailable.",
         );
         setHistoryCanReset(Boolean(cursor));
-        return;
+        return [];
       }
-      const rows = Array.isArray(res.data.exchanges) ? res.data.exchanges : [];
-      setHistoryRows(append ? [...historyRows(), ...rows] : rows);
+      const incoming = Array.isArray(res.data.exchanges)
+        ? res.data.exchanges
+        : [];
+      setHistoryLoadedOnce(true);
+      if (append) {
+        const seen = new Set(historyRows().map((r) => historyExchangeKey(r)));
+        const fresh = incoming.filter((r) => {
+          const k = historyExchangeKey(r);
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+        setHistoryRows([...historyRows(), ...fresh]);
+        setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
+        setHistoryNextCursor(res.data.next_cursor || null);
+        return fresh;
+      }
+      const seen = new Set<string>();
+      const deduped = incoming.filter((r) => {
+        const k = historyExchangeKey(r);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      setHistoryRows(deduped);
       setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
       setHistoryNextCursor(res.data.next_cursor || null);
+      return deduped;
     } catch {
       setHistoryError("Could not load history.");
+      return [];
     } finally {
       setHistoryLoading(false);
+    }
+  }
+
+  // Track which history exchanges are already rendered in the live Chat timeline
+  const loadedChatKeys = createMemo(() => {
+    const set = new Set<string>();
+    const livePairs = new Set<string>();
+    let lastUserPrompt = "";
+    for (const e of entries) {
+      if (e.kind === "user") {
+        if (e.historyKey) set.add(e.historyKey);
+        lastUserPrompt = (e.text || "").trim().slice(0, 160);
+      } else if (e.kind === "assistant") {
+        if (e.historyKey) set.add(e.historyKey);
+        if (e.settled && e.bodyText.trim()) {
+          const resp = e.bodyText.trim().slice(0, 160);
+          livePairs.add(`${lastUserPrompt}::${resp}`);
+        }
+      }
+    }
+    for (const row of historyRows()) {
+      const k = historyExchangeKey(row);
+      const pairKey = `${(row.prompt || "").trim().slice(0, 160)}::${(row.response || "").trim().slice(0, 160)}`;
+      if (set.has(k) || livePairs.has(pairKey)) {
+        set.add(k);
+      }
+    }
+    return set;
+  });
+
+  async function prependOlderIntoChat(): Promise<void> {
+    const snap = snapshot();
+    if (
+      !snap?.effective_actions.includes("history") ||
+      sessionExpired() ||
+      loadingOlderInChat() ||
+      historyLoading()
+    ) {
+      return;
+    }
+    if (historyLoadedOnce() && !historyHasMore()) return;
+
+    setLoadingOlderInChat(true);
+    const prevHeight = scrollEl ? scrollEl.scrollHeight : 0;
+    const prevTop = scrollEl ? scrollEl.scrollTop : 0;
+    try {
+      const batch = await loadHistory(historyLoadedOnce());
+      if (batch.length === 0) return;
+
+      const existingKeys = new Set(loadedChatKeys());
+      // Reverse newest-first page into chronological oldest-first order for chat prepend
+      const toPrepend: TimelineEntry[] = [];
+      for (const ex of [...batch].reverse()) {
+        const key = historyExchangeKey(ex);
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        const ts = ex.completed_at || "";
+        toPrepend.push(
+          {
+            id: nextId("huser"),
+            kind: "user",
+            turnId: null,
+            historyKey: key,
+            text: ex.prompt || "",
+            timestamp: ts,
+            accepted: true,
+          },
+          {
+            id: nextId("hasst"),
+            kind: "assistant",
+            turnId: nextId("hturn"),
+            historyKey: key,
+            provider: snap.selected_provider || "history",
+            phase: "completed",
+            cancellable: false,
+            stopping: false,
+            settled: true,
+            timestamp: ts,
+            segmentId: null,
+            bodyText: ex.response || "",
+            steps: [],
+            activityOpen: false,
+            warningText: null,
+            errorText: null,
+            canCheckStatus: false,
+            checkInFlight: false,
+            recoveredNote: null,
+          },
+        );
+      }
+      if (toPrepend.length > 0) {
+        setEntries(
+          produce((list) => {
+            list.unshift(...toPrepend);
+          }),
+        );
+        // Preserve stable viewport position after prepending older exchanges
+        window.requestAnimationFrame(() => {
+          if (!scrollEl) return;
+          const delta = scrollEl.scrollHeight - prevHeight;
+          if (delta > 0) {
+            scrollEl.scrollTop = prevTop + delta;
+          }
+        });
+      }
+    } finally {
+      setLoadingOlderInChat(false);
+    }
+  }
+
+  function openHistoryDrawer(): void {
+    setPopoverOpen(false);
+    setHistoryDrawerOpen(true);
+    if (!historyLoadedOnce() && !historyLoading()) {
+      void loadHistory(false);
+    }
+  }
+
+  function addOrFocusStageTab(newTab: StageTab): void {
+    const existing = stageTabs().find((t) => {
+      if (t.id === newTab.id) return true;
+      if (
+        t.kind === "exchange" &&
+        newTab.kind === "exchange" &&
+        t.exchangeKey === newTab.exchangeKey
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (existing) {
+      setActiveStageTabId(existing.id);
+      return;
+    }
+    const current = stageTabs();
+    const chatTab = current[0];
+    const extras = current.slice(1);
+    if (extras.length >= MAX_EXTRA_STAGE_TABS) {
+      extras.shift();
+      pushToast(`Tab limit (${MAX_EXTRA_STAGE_TABS}) reached; replaced oldest tab.`, "info", 2000);
+    }
+    setStageTabs([chatTab, ...extras, newTab]);
+    setActiveStageTabId(newTab.id);
+  }
+
+  function closeStageTab(tabId: string): void {
+    if (tabId === "chat") return;
+    const current = stageTabs();
+    const idx = current.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    const next = current.filter((t) => t.id !== tabId);
+    setStageTabs(next);
+    if (activeStageTabId() === tabId) {
+      const fallback = next[Math.max(0, idx - 1)] || next[0];
+      setActiveStageTabId(fallback.id);
+    }
+  }
+
+  function openHistoryTimelineTab(): void {
+    setHistoryDrawerOpen(false);
+    if (!historyLoadedOnce() && !historyLoading()) {
+      void loadHistory(false);
+    }
+    addOrFocusStageTab({
+      id: "history-all",
+      kind: "history-all",
+      title: "History",
+    });
+  }
+
+  function openExchangeAsTab(ex: HistoryExchange): void {
+    setHistoryDrawerOpen(false);
+    const key = historyExchangeKey(ex);
+    const rawTitle = (ex.prompt || "Saved exchange").replace(/\s+/g, " ").trim();
+    const title =
+      rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle || "Saved exchange";
+    addOrFocusStageTab({
+      id: nextId("extab"),
+      kind: "exchange",
+      title,
+      exchangeKey: key,
+      exchange: ex,
+    });
+  }
+
+  function jumpToExchangeInChat(ex: HistoryExchange): void {
+    const key = historyExchangeKey(ex);
+    setActiveStageTabId("chat");
+    setHistoryDrawerOpen(false);
+    setHighlightedKey(key);
+    queueMicrotask(() => {
+      const target = scrollEl?.querySelector(`[data-history-key="${CSS.escape(key)}"]`);
+      if (target && "scrollIntoView" in target) {
+        (target as HTMLElement).scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+    window.setTimeout(() => {
+      if (highlightedKey() === key) setHighlightedKey(null);
+    }, 2200);
+  }
+
+  function onStageTabKeyDown(ev: KeyboardEvent, idx: number): void {
+    const tabs = stageTabs();
+    if (ev.key === "ArrowRight") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[(idx + 1) % tabs.length].id);
+    } else if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[(idx - 1 + tabs.length) % tabs.length].id);
+    } else if (ev.key === "Home") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[0].id);
+    } else if (ev.key === "End") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[tabs.length - 1].id);
     }
   }
 
@@ -1326,9 +1580,6 @@ export function App() {
 
   function handleTabChange(tab: InspectorTab): void {
     setInspectorTab(tab);
-    if (tab === "history" && historyRows().length === 0 && !historyLoading()) {
-      void loadHistory(false);
-    }
   }
 
   function openPanelTo(tab?: InspectorTab): void {
@@ -1524,10 +1775,19 @@ export function App() {
       },
       {
         id: "open-history",
-        group: "Inspect",
-        label: "Open Saved History",
+        group: "History",
+        label: "Open History (trailing inspector)",
+        hint: "Inspector",
         disabled: !actions.has("history"),
-        run: () => openPanelTo("history"),
+        run: () => openHistoryDrawer(),
+      },
+      {
+        id: "open-history-tab",
+        group: "History",
+        label: "Open History as tab (with search)",
+        hint: "Stage tab",
+        disabled: !actions.has("history"),
+        run: () => openHistoryTimelineTab(),
       },
       {
         id: "sign-out",
@@ -1560,6 +1820,9 @@ export function App() {
         } else if (popoverOpen()) {
           ev.preventDefault();
           setPopoverOpen(false);
+        } else if (historyDrawerOpen()) {
+          ev.preventDefault();
+          setHistoryDrawerOpen(false);
         } else if (mobilePanelOpen()) {
           ev.preventDefault();
           setMobilePanelOpen(false);
@@ -1623,180 +1886,120 @@ export function App() {
   return (
     <div
       id="app"
-      class={`workspace-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""}`}
+      class={`workspace-shell native-mac-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""} ${historyDrawerOpen() ? "is-history-open" : ""}`}
       data-provider={snapshot()?.selected_provider || "default"}
       data-mascot={mascotStyle()}
     >
-      {/* Far-Left Slim Utility Dock (H-Network 'H' mark + single-agent views) */}
-      <nav class="icon-dock" aria-label="Workspace navigation">
-        <div class="dock-group">
-          <div class="dock-h-mark" title="H-Network · h-ui">
-            <HNetworkDockGlyph />
-          </div>
+      {/* Mobile Backdrop for Left Sidebar Sheet */}
+      <Show when={mobilePanelOpen()}>
+        <div
+          class="overlay-backdrop mobile-panel-backdrop"
+          onClick={() => setMobilePanelOpen(false)}
+        />
+      </Show>
 
-          <button
-            type="button"
-            class="dock-btn is-active"
-            aria-label="Conversation"
-            title="Conversation"
-            onClick={() => promptEl?.focus()}
-          >
-            <MessageSquare size={18} />
-          </button>
+      {/* Native Left Translucent Vibrancy Sidebar (mirrors macos-main.png) */}
+      <ContextPanel
+        snapshot={snapshot()}
+        connectionLabel={activeConnLabel()}
+        statusLabel={statusLabel()}
+        statusTone={statusTone()}
+        avatarMood={avatarMood()}
+        mascotStyle={mascotStyle()}
+        onMascotChange={(s) => {
+          setMascotStyle(s);
+          pushToast(
+            s === "pill"
+              ? "Mascot: Pill + Activity Bottle"
+              : "Mascot: Round + Activity Ledger",
+            "info",
+            1800,
+          );
+        }}
+        themeMode={themeMode()}
+        onThemeChange={(m) => setThemeMode(m)}
+        busy={Boolean(activeTurnId())}
+        externalBusy={hasExternalBusy()}
+        sessionExpired={sessionExpired()}
+        activeTab={inspectorTab()}
+        onTabChange={handleTabChange}
+        mobileOpen={mobilePanelOpen()}
+        desktopCollapsed={panelCollapsed()}
+        onCloseMobile={() => setMobilePanelOpen(false)}
+        onToggleDesktopSidebar={() => setPanelCollapsed((v) => !v)}
+        onOpenPalette={() => setPaletteOpen(true)}
+        latestActivitySteps={latestAssistantEntry()?.steps || []}
+        latestActivityPhase={latestAssistantEntry()?.phase || null}
+        latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
+        usage={usage()}
+        usageLoading={usageLoading()}
+        usageError={usageError()}
+        onRefreshUsage={() => void loadUsage()}
+        onApplyCli={(val) =>
+          void applySetting(
+            "cli",
+            val,
+            (s) =>
+              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+          )
+        }
+        onApplyModel={(val) => void applySetting("model", val)}
+        onApplyEffort={(val) => void applySetting("effort", val)}
+        onApplyMemory={(val) => void applySetting("memory", val)}
+        onToggleRecall={() => {
+          const cur = snapshot()?.tuning?.history_turns;
+          void applySetting("memory", cur === 0 ? null : 0);
+        }}
+        onToggleActivity={() =>
+          void applySetting("activity", !snapshot()?.activity_enabled)
+        }
+        onSignOut={() => void handleSignOut()}
+      />
 
-          <Show when={snapshot()?.activity_enabled}>
+      {/* Desktop Sidebar Resize Handle */}
+      <Show when={!panelCollapsed()}>
+        <button
+          type="button"
+          class="panel-resizer"
+          aria-label="Cycle sidebar width"
+          title="Click to cycle sidebar width"
+          onClick={cyclePanelWidth}
+        />
+      </Show>
+
+      {/* Main Conversation Detail Pane */}
+      <div class="stage-column">
+        <header class="stage-header mac-unified-toolbar">
+          <div class="header-left">
             <button
+              id="mobile-controls-btn"
               type="button"
-              class="dock-btn"
-              aria-label={
-                mascotStyle() === "pill" ? "Activity Bottle" : "Live Activity"
-              }
-              title={
-                mascotStyle() === "pill"
-                  ? "Activity Bottle (12-step window)"
-                  : "Live Activity (12-step ledger)"
-              }
-              onClick={() => openPanelTo()}
-            >
-              <Activity size={18} />
-              <Show when={activeTurnId()}>
-                <span class="dock-live-dot" aria-hidden="true" />
-              </Show>
-            </button>
-          </Show>
-
-          <Show when={snapshot()?.effective_actions.includes("usage")}>
-            <button
-              id="usage-btn"
-              type="button"
-              class="dock-btn"
-              aria-label="Usage"
-              title="Usage"
+              class={`icon-btn toolbar-sidebar-btn ${panelCollapsed() ? "is-desktop-visible" : ""}`}
+              aria-expanded={!panelCollapsed() || mobilePanelOpen()}
+              aria-controls="context-panel"
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar"
               onClick={() => {
-                openPanelTo();
-                void loadUsage();
+                if (window.matchMedia("(max-width: 1024px)").matches) {
+                  setMobilePanelOpen((v) => !v);
+                } else {
+                  setPanelCollapsed((v) => !v);
+                }
               }}
             >
-              <BarChart3 size={18} />
+              <PanelLeft size={16} />
             </button>
-          </Show>
 
-          <Show when={snapshot()?.effective_actions.includes("history")}>
-            <button
-              type="button"
-              class={`dock-btn ${inspectorTab() === "history" && !panelCollapsed() ? "is-accent" : ""}`}
-              aria-label="History"
-              title="History (read-only)"
-              onClick={() => openPanelTo("history")}
-            >
-              <Clock size={18} />
-            </button>
-          </Show>
-
-          <button
-            type="button"
-            class={`dock-btn ${inspectorTab() === "settings" && !panelCollapsed() ? "is-accent" : ""}`}
-            aria-label="Settings"
-            title="Settings (read-only)"
-            onClick={() => openPanelTo("settings")}
-          >
-            <Settings size={18} />
-          </button>
-
-          <button
-            type="button"
-            class="dock-btn"
-            aria-label="Command palette"
-            title="Command palette (Ctrl/Cmd+K)"
-            onClick={() => setPaletteOpen(true)}
-          >
-            <Command size={18} />
-          </button>
-        </div>
-
-        <div class="dock-group">
-          <Show
-            when={mascotStyle() === "pill"}
-            fallback={
-              <div class="dock-ring" title={`Memory recall: ${recallRingText()}`}>
-                <span class="dock-ring-text">{recallRingText()}</span>
-              </div>
-            }
-          >
-            <div
-              class="dock-jar-pill"
-              title={`Memory recall bottle: ${recallRingText()}`}
-            >
-              <span class="dj-lbl">{recallRingText()}</span>
-              <span class="dj-seg" />
-              <span class="dj-seg warm" />
-              <span class="dj-seg ok" />
-            </div>
-          </Show>
-
-          <button
-            type="button"
-            class="dock-btn"
-            aria-label={`Theme: ${themeMode()}. Click to switch.`}
-            title={`Theme: ${themeMode()}`}
-            onClick={cycleTheme}
-          >
-            <Show
-              when={themeMode() === "dark"}
-              fallback={
-                <Show
-                  when={themeMode() === "light"}
-                  fallback={<Monitor size={17} />}
-                >
-                  <Sun size={17} />
-                </Show>
-              }
-            >
-              <Moon size={17} />
-            </Show>
-          </button>
-
-          <button
-            type="button"
-            class="dock-btn"
-            aria-label="Help"
-            title="Help"
-            onClick={() => openPanelTo("help")}
-          >
-            <HelpCircle size={18} />
-          </button>
-        </div>
-      </nav>
-
-      {/* Main Conversation Stage */}
-      <div class="stage-column">
-        <header class="stage-header">
-          <div class="header-left">
-            <div class="brand-lockup" aria-label="H-Network h-ui">
-              <HNetworkPillLogo class="hnet-pill-logo" />
-              <span class="brand-sep" aria-hidden="true">/</span>
-              <span class="brand-prod">h-ui</span>
-            </div>
-
-            <span class="hdr-divider" aria-hidden="true" />
-
-            <div class="header-agent-chip">
-              <div class="header-avatar-wrap">
-                <AgentAvatar
-                  style={mascotStyle()}
-                  size="sm"
-                  mood={avatarMood()}
-                  provider={snapshot()?.selected_provider}
-                />
-                <Show when={mascotStyle() === "round"}>
-                  <span
-                    class={`presence-dot dot-${statusTone()}`}
-                    aria-hidden="true"
+            <div class="toolbar-title-stack">
+              <div class="toolbar-title-row">
+                <span class="mobile-nav-mascot" aria-hidden="true">
+                  <AgentAvatar
+                    style={mascotStyle()}
+                    size="xs"
+                    mood={avatarMood()}
+                    provider={snapshot()?.selected_provider}
                   />
-                </Show>
-              </div>
-
-              <div class="header-identity">
+                </span>
                 <span id="conn-badge" class="conn-badge">
                   {activeConnLabel()}
                 </span>
@@ -1822,26 +2025,35 @@ export function App() {
                   </select>
                 </Show>
               </div>
+              <div class="toolbar-subtitle-row">
+                <button
+                  id="conn-status"
+                  type="button"
+                  class={`status-pill status-${statusTone()} ${activeTurnId() ? "is-working-pill" : ""}`}
+                  aria-live="polite"
+                  title={
+                    activeTurnId()
+                      ? "Open Activity Bottle"
+                      : `Connection: ${statusLabel()}`
+                  }
+                  onClick={() => openPanelTo()}
+                >
+                  <span
+                    class={`status-dot ${activeTurnId() ? "is-pulsing" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span>{workingChipLabel()}</span>
+                </button>
+                <span class="tb-sub-meta">
+                  <span aria-hidden="true">·</span>
+                  <span>{modelEffortSummary().primary}</span>
+                  <Show when={modelEffortSummary().effort}>
+                    <span aria-hidden="true">·</span>
+                    <span>{modelEffortSummary().effort} effort</span>
+                  </Show>
+                </span>
+              </div>
             </div>
-
-            <button
-              id="conn-status"
-              type="button"
-              class={`status-pill status-${statusTone()} ${activeTurnId() ? "is-working-pill" : ""}`}
-              aria-live="polite"
-              title={
-                activeTurnId()
-                  ? "Open Activity Bottle"
-                  : `Connection: ${statusLabel()}`
-              }
-              onClick={() => openPanelTo()}
-            >
-              <span
-                class={`status-dot ${activeTurnId() ? "is-pulsing" : ""}`}
-                aria-hidden="true"
-              />
-              <span>{workingChipLabel()}</span>
-            </button>
           </div>
 
           <div class="header-right">
@@ -1849,20 +2061,16 @@ export function App() {
               <button
                 id="quick-controls-btn"
                 type="button"
-                class={`model-effort-pill ${popoverOpen() ? "is-open" : ""}`}
+                class={`model-effort-pill mac-cli-picker ${popoverOpen() ? "is-open" : ""}`}
                 aria-expanded={popoverOpen()}
                 aria-controls="quick-popover"
                 aria-label="Open quick session controls"
                 onClick={() => setPopoverOpen((v) => !v)}
               >
-                <Sparkles size={13} class="pill-spark" />
-                <span class="pill-model">{modelEffortSummary().primary}</span>
-                <Show when={modelEffortSummary().effort}>
-                  <span class="pill-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span class="pill-effort">{modelEffortSummary().effort}</span>
-                </Show>
+                <span class="cli-dot-badge" aria-hidden="true" />
+                <span class="pill-model">
+                  {snapshot()?.selected_provider || modelEffortSummary().primary}
+                </span>
                 <ChevronDown size={13} class="pill-chev" />
               </button>
 
@@ -2096,45 +2304,119 @@ export function App() {
               </Show>
             </div>
 
-            <button
-              type="button"
-              class="icon-btn theme-header-btn"
-              aria-label={`Theme: ${themeMode()}`}
-              title={`Theme: ${themeMode()}`}
-              onClick={cycleTheme}
-            >
-              <Show
-                when={themeMode() === "dark"}
-                fallback={
-                  <Show when={themeMode() === "light"} fallback={<Monitor size={15} />}>
-                    <Sun size={15} />
-                  </Show>
-                }
+            {/* Grouped Native macOS Toolbar Pill (Quick Controls | Theme | History) */}
+            <div class="mac-tb-pill-group">
+              <button
+                type="button"
+                class={`mac-tb-icon-btn ${popoverOpen() ? "is-active" : ""}`}
+                aria-label="Quick controls"
+                title="Quick controls"
+                onClick={() => setPopoverOpen((v) => !v)}
               >
-                <Moon size={15} />
-              </Show>
-            </button>
+                <SlidersHorizontal size={14} />
+              </button>
 
-            <button
-              id="mobile-controls-btn"
-              type="button"
-              class="icon-btn"
-              aria-expanded={!panelCollapsed() || mobilePanelOpen()}
-              aria-controls="context-panel"
-              aria-label="Toggle workspace panel"
-              title="Toggle context panel"
-              onClick={() => {
-                if (window.matchMedia("(max-width: 1024px)").matches) {
-                  setMobilePanelOpen((v) => !v);
-                } else {
-                  setPanelCollapsed((v) => !v);
-                }
-              }}
-            >
-              <PanelRight size={17} />
-            </button>
+              <button
+                type="button"
+                class="mac-tb-icon-btn theme-header-btn"
+                aria-label={`Theme: ${themeMode()}`}
+                title={`Theme: ${themeMode()}`}
+                onClick={cycleTheme}
+              >
+                <Show
+                  when={themeMode() === "dark"}
+                  fallback={
+                    <Show when={themeMode() === "light"} fallback={<Monitor size={14} />}>
+                      <Sun size={14} />
+                    </Show>
+                  }
+                >
+                  <Moon size={14} />
+                </Show>
+              </button>
+
+              <Show when={snapshot()?.effective_actions.includes("history")}>
+                <button
+                  id="history-btn"
+                  type="button"
+                  class={`mac-tb-icon-btn toolbar-history-btn ${historyDrawerOpen() || activeStageTabId() === "history-all" ? "is-active" : ""}`}
+                  aria-expanded={historyDrawerOpen()}
+                  aria-controls="history-drawer"
+                  aria-label="Toggle history inspector"
+                  title="History inspector"
+                  onClick={() => {
+                    if (historyDrawerOpen()) {
+                      setHistoryDrawerOpen(false);
+                    } else {
+                      openHistoryDrawer();
+                    }
+                  }}
+                >
+                  <Clock size={14} />
+                </button>
+              </Show>
+            </div>
+
+            <Show when={activeTurnId() && activeTurnEntry()?.cancellable !== false}>
+              <button
+                type="button"
+                class="mac-tb-stop-btn"
+                disabled={Boolean(activeTurnEntry()?.stopping)}
+                onClick={() => void requestStop(activeTurnId())}
+              >
+                <Square size={10} />
+                <span>{activeTurnEntry()?.stopping ? "Stopping…" : "Stop"}</span>
+              </button>
+            </Show>
           </div>
         </header>
+
+        {/* Main-Stage Tabs (Chat | History / saved exchange tabs, up to 6 closable) */}
+        <Show when={stageTabs().length > 1}>
+          <div
+            id="stage-tab-bar"
+            class="stage-tab-bar"
+            role="tablist"
+            aria-label="Workspace stage tabs"
+          >
+            <For each={stageTabs()}>
+              {(tab, idx) => {
+                const isActive = () => activeStageTabId() === tab.id;
+                return (
+                  <div class={`stage-tab-wrap ${isActive() ? "is-active" : ""}`}>
+                    <button
+                      type="button"
+                      role="tab"
+                      class="stage-tab-btn"
+                      aria-selected={isActive()}
+                      tabIndex={isActive() ? 0 : -1}
+                      onKeyDown={(ev) => onStageTabKeyDown(ev, idx())}
+                      onClick={() => setActiveStageTabId(tab.id)}
+                    >
+                      <Show when={tab.kind === "chat" && activeTurnId()}>
+                        <span class="st-live-dot" aria-hidden="true" />
+                      </Show>
+                      <Show when={tab.kind === "history-all"}>
+                        <Clock size={12} />
+                      </Show>
+                      <span class="st-label">{tab.title}</span>
+                    </button>
+                    <Show when={tab.kind !== "chat"}>
+                      <button
+                        type="button"
+                        class="stage-tab-close"
+                        aria-label={`Close ${tab.title} tab`}
+                        onClick={() => closeStageTab(tab.id)}
+                      >
+                        <X size={11} />
+                      </button>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
 
         {/* Top Banner Region */}
         <div id="banner-region" class="banner-region" aria-live="polite">
@@ -2159,6 +2441,63 @@ export function App() {
           </For>
         </div>
 
+        {/* Main Stage Body: Chat OR Open History Timeline Tab OR Saved Exchange Tab */}
+        <Show
+          when={activeStageTabId() === "chat"}
+          fallback={
+            <Show
+              when={stageTabs().find((t) => t.id === activeStageTabId())}
+              keyed
+            >
+              {(current) =>
+                current.kind === "history-all" ? (
+                  <HistoryTimelineTab
+                    sessionName={snapshot()?.startup_session || "session"}
+                    rows={historyRows()}
+                    hasMore={historyHasMore()}
+                    loading={historyLoading()}
+                    error={historyError()}
+                    canReset={historyCanReset()}
+                    onLoadOlder={() => void loadHistory(true)}
+                    onReloadPage1={() => void loadHistory(false)}
+                    onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+                    onBackToChat={() => setActiveStageTabId("chat")}
+                    onExpandBlock={(b) => {
+                      setExpandedMode(b.kind === "code" ? "code" : "preview");
+                      setExpandedBlock(b);
+                    }}
+                    onCopied={(ok) =>
+                      pushToast(
+                        ok ? "Copied to clipboard" : "Copy failed",
+                        ok ? "ok" : "error",
+                        1600,
+                      )
+                    }
+                  />
+                ) : current.kind === "exchange" ? (
+                  <ExchangeStageTab
+                    sessionName={snapshot()?.startup_session || "session"}
+                    exchange={current.exchange}
+                    inChat={loadedChatKeys().has(current.exchangeKey)}
+                    onJumpToChat={() => jumpToExchangeInChat(current.exchange)}
+                    onBackToChat={() => setActiveStageTabId("chat")}
+                    onExpandBlock={(b) => {
+                      setExpandedMode(b.kind === "code" ? "code" : "preview");
+                      setExpandedBlock(b);
+                    }}
+                    onCopied={(ok) =>
+                      pushToast(
+                        ok ? "Copied to clipboard" : "Copy failed",
+                        ok ? "ok" : "error",
+                        1600,
+                      )
+                    }
+                  />
+                ) : null
+              }
+            </Show>
+          }
+        >
         {/* Conversation Timeline */}
         <main
           id="chat"
@@ -2173,9 +2512,44 @@ export function App() {
                 scrollEl.clientHeight <
               52;
             setPinnedToBottom(near);
+            // Infinite scroll at top of chat: load older exchanges above while keeping stable scroll position
+            if (
+              scrollEl.scrollTop <= 18 &&
+              scrollEl.scrollHeight > scrollEl.clientHeight + 24 &&
+              snapshot()?.effective_actions.includes("history") &&
+              !loadingOlderInChat() &&
+              !historyLoading() &&
+              (!historyLoadedOnce() || historyHasMore())
+            ) {
+              void prependOlderIntoChat();
+            }
           }}
         >
           <div class="chat-measure">
+            <Show
+              when={
+                entries.length > 0 &&
+                snapshot()?.effective_actions.includes("history") &&
+                (loadingOlderInChat() || historyHasMore() || !historyLoadedOnce())
+              }
+            >
+              <div id="chat-top-history" class="chat-top-history">
+                <Show
+                  when={!loadingOlderInChat()}
+                  fallback={<PillLoader label="Loading older exchanges…" />}
+                >
+                  <button
+                    id="chat-load-older-btn"
+                    type="button"
+                    class="chat-older-pill-btn"
+                    onClick={() => void prependOlderIntoChat()}
+                  >
+                    <Clock size={12} />
+                    <span>Load older exchanges above</span>
+                  </button>
+                </Show>
+              </div>
+            </Show>
             <Show
               when={entries.length > 0}
               fallback={
@@ -2281,9 +2655,15 @@ export function App() {
                     }
 
                     if (entry.kind === "user") {
+                      const isHl = () =>
+                        Boolean(
+                          entry.historyKey &&
+                            highlightedKey() === entry.historyKey,
+                        );
                       return (
                         <article
-                          class={`turn-user-wrap ${entry.accepted ? "has-receipt" : ""}`}
+                          data-history-key={entry.historyKey}
+                          class={`turn-user-wrap ${entry.accepted ? "has-receipt" : ""} ${isHl() ? "is-jump-highlight" : ""}`}
                         >
                           <div class="turn-user-bubble-box">
                             <div class="turn-user-pill">
@@ -2398,7 +2778,8 @@ export function App() {
 
                     return (
                       <article
-                        class={`turn-assistant-card ${entry.phase === "failed" && !entry.bodyText.trim() ? "is-error-card" : ""}`}
+                        data-history-key={entry.historyKey}
+                        class={`turn-assistant-card ${entry.phase === "failed" && !entry.bodyText.trim() ? "is-error-card" : ""} ${entry.historyKey && highlightedKey() === entry.historyKey ? "is-jump-highlight" : ""}`}
                       >
                         <div class="assistant-head">
                           <div class="assistant-who">
@@ -2604,6 +2985,7 @@ export function App() {
             <span>Latest</span>
           </button>
         </Show>
+        </Show>
 
         {/* Tactile Floating Capsule Composer + Live Pill-Progress Strip */}
         <footer class="composer-dock">
@@ -2695,7 +3077,7 @@ export function App() {
                 rows={1}
                 placeholder={
                   snapshot()?.selected_provider
-                    ? `Message ${snapshot()!.selected_provider} in ${snapshot()!.startup_session}…`
+                    ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
                     : "Send a message…"
                 }
                 aria-label="Message prompt"
@@ -2712,6 +3094,12 @@ export function App() {
                   }
                 }}
               />
+
+              <Show when={snapshot()?.selected_provider}>
+                <span class="composer-cli-tag" aria-hidden="true">
+                  {snapshot()!.selected_provider}
+                </span>
+              </Show>
 
               <div class="composer-actions">
                 <Show
@@ -2751,85 +3139,22 @@ export function App() {
         </footer>
       </div>
 
-      {/* Desktop Resize Handle */}
-      <Show when={!panelCollapsed()}>
-        <button
-          type="button"
-          class="panel-resizer"
-          aria-label="Cycle context panel width"
-          title="Click to cycle inspector width"
-          onClick={cyclePanelWidth}
-        />
-      </Show>
-
-      {/* Mobile Backdrop */}
-      <Show when={mobilePanelOpen()}>
-        <div
-          class="overlay-backdrop mobile-panel-backdrop"
-          onClick={() => setMobilePanelOpen(false)}
-        />
-      </Show>
-
-      {/* Collapsible Right-Hand Context Panel */}
-      <ContextPanel
-        snapshot={snapshot()}
-        connectionLabel={activeConnLabel()}
-        statusLabel={statusLabel()}
-        statusTone={statusTone()}
-        avatarMood={avatarMood()}
-        mascotStyle={mascotStyle()}
-        onMascotChange={(s) => {
-          setMascotStyle(s);
-          pushToast(
-            s === "pill"
-              ? "Mascot: Pill + Activity Bottle"
-              : "Mascot: Round + Activity Ledger",
-            "info",
-            1800,
-          );
-        }}
-        themeMode={themeMode()}
-        onThemeChange={(m) => setThemeMode(m)}
-        busy={Boolean(activeTurnId())}
-        externalBusy={hasExternalBusy()}
-        sessionExpired={sessionExpired()}
-        activeTab={inspectorTab()}
-        onTabChange={handleTabChange}
-        mobileOpen={mobilePanelOpen()}
-        desktopCollapsed={panelCollapsed()}
-        onCloseMobile={() => setMobilePanelOpen(false)}
-        latestActivitySteps={latestAssistantEntry()?.steps || []}
-        latestActivityPhase={latestAssistantEntry()?.phase || null}
-        latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
-        usage={usage()}
-        usageLoading={usageLoading()}
-        usageError={usageError()}
-        onRefreshUsage={() => void loadUsage()}
-        historyRows={historyRows()}
-        historyHasMore={historyHasMore()}
-        historyLoading={historyLoading()}
-        historyError={historyError()}
-        historyCanReset={historyCanReset()}
-        onLoadHistory={(append) => void loadHistory(append)}
-        onApplyCli={(val) =>
-          void applySetting(
-            "cli",
-            val,
-            (s) =>
-              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
-          )
-        }
-        onApplyModel={(val) => void applySetting("model", val)}
-        onApplyEffort={(val) => void applySetting("effort", val)}
-        onApplyMemory={(val) => void applySetting("memory", val)}
-        onToggleRecall={() => {
-          const cur = snapshot()?.tuning?.history_turns;
-          void applySetting("memory", cur === 0 ? null : 0);
-        }}
-        onToggleActivity={() =>
-          void applySetting("activity", !snapshot()?.activity_enabled)
-        }
-        onSignOut={() => void handleSignOut()}
+      {/* Trailing Native macOS History Inspector (inline right column on desktop; full-height sheet on mobile) */}
+      <HistoryDrawer
+        open={historyDrawerOpen()}
+        sessionName={snapshot()?.startup_session || "session"}
+        rows={historyRows()}
+        hasMore={historyHasMore()}
+        loading={historyLoading()}
+        error={historyError()}
+        canReset={historyCanReset()}
+        loadedChatKeys={loadedChatKeys()}
+        onClose={() => setHistoryDrawerOpen(false)}
+        onLoadOlder={() => void loadHistory(true)}
+        onReloadPage1={() => void loadHistory(false)}
+        onJumpToChat={(ex) => jumpToExchangeInChat(ex)}
+        onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+        onOpenTimelineTab={() => openHistoryTimelineTab()}
         onExpandBlock={(b) => {
           setExpandedMode(b.kind === "code" ? "code" : "preview");
           setExpandedBlock(b);

@@ -3,22 +3,21 @@ import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import {
   Activity,
   BarChart3,
-  Clock,
+  Command,
   HelpCircle,
   LogOut,
+  PanelLeft,
   RefreshCw,
   Settings,
   X,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "./AgentAvatar";
-import { RichContent } from "./RichContent";
+import { HNetworkDockGlyph, HNetworkPillLogo } from "./BrandMarks";
 import { classifyStep, stepDisplayName, summarizeSteps } from "../lib/activity";
 import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
 import type {
   ActivityStep,
   ChatSnapshot,
-  ExpandedBlockState,
-  HistoryExchange,
   MascotStyle,
   ProviderInfo,
   ThemeMode,
@@ -26,7 +25,7 @@ import type {
   UsagePayload,
 } from "../lib/types";
 
-export type InspectorTab = "settings" | "history" | "help";
+export type InspectorTab = "settings" | "help";
 
 interface ContextPanelProps {
   snapshot: ChatSnapshot | null;
@@ -46,6 +45,8 @@ interface ContextPanelProps {
   mobileOpen: boolean;
   desktopCollapsed?: boolean;
   onCloseMobile: () => void;
+  onToggleDesktopSidebar: () => void;
+  onOpenPalette: () => void;
   latestActivitySteps: ActivityStep[];
   latestActivityPhase: TurnStatusPhase | null;
   latestActivitySettled: boolean;
@@ -53,12 +54,6 @@ interface ContextPanelProps {
   usageLoading: boolean;
   usageError: string | null;
   onRefreshUsage: () => void;
-  historyRows: HistoryExchange[];
-  historyHasMore: boolean;
-  historyLoading: boolean;
-  historyError: string | null;
-  historyCanReset: boolean;
-  onLoadHistory: (append: boolean) => void;
   onApplyCli: (value: string) => void;
   onApplyModel: (value: string | null) => void;
   onApplyEffort: (value: string | null) => void;
@@ -66,8 +61,6 @@ interface ContextPanelProps {
   onToggleRecall: () => void;
   onToggleActivity: () => void;
   onSignOut: () => void;
-  onExpandBlock: (b: ExpandedBlockState) => void;
-  onCopied: (ok: boolean) => void;
 }
 
 const TEN_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -239,10 +232,38 @@ export function ContextPanel(props: ContextPanelProps) {
   return (
     <aside
       id="context-panel"
-      class={`context-panel ${props.mobileOpen ? "is-mobile-open" : ""}`}
+      class={`context-panel mac-left-sidebar ${props.mobileOpen ? "is-mobile-open" : ""}`}
       aria-hidden={props.desktopCollapsed && !props.mobileOpen ? "true" : undefined}
-      aria-label="Agent identity, session controls, live activity, usage and read-only settings"
+      aria-label="Agent identity, activity bottle, usage and session settings"
     >
+      <div class="ios-sheet-grabber" aria-hidden="true" />
+      {/* Native macOS Sidebar Top Chrome (mirrors macos-main.png) */}
+      <div class="sidebar-top-chrome">
+        <div class="sidebar-brand-mini">
+          <HNetworkDockGlyph />
+          <span class="sidebar-app-name">h-ui</span>
+        </div>
+        <div class="sidebar-top-actions">
+          <button
+            type="button"
+            class="icon-btn icon-btn-xs desktop-sidebar-toggle"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+            onClick={() => props.onToggleDesktopSidebar()}
+          >
+            <PanelLeft size={15} />
+          </button>
+          <button
+            type="button"
+            class="icon-btn icon-btn-xs mobile-close-btn"
+            aria-label="Close session panel"
+            onClick={() => props.onCloseMobile()}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </div>
+
       <div class="panel-scroll">
         {/* Hero Identity Card */}
         <section class="panel-card hero-card">
@@ -283,325 +304,6 @@ export function ContextPanel(props: ContextPanelProps) {
               </div>
             </div>
           </div>
-        </section>
-
-        {/* Session Controls Card */}
-        <section class="panel-card" id="controls-bar">
-          <div class="card-head-row">
-            <h3 class="card-heading">Session Controls</h3>
-            <span class="card-sub">
-              {props.busy ? "Locked" : "Next prompt"}
-            </span>
-          </div>
-
-          <Show
-            when={props.snapshot}
-            fallback={
-              <div class="skeleton-stack" aria-hidden="true">
-                <div class="skeleton-line" />
-                <div class="skeleton-line" />
-                <div class="skeleton-line short" />
-              </div>
-            }
-          >
-            {(snap) => {
-              const prov = () => activeProvider();
-              const fixedModel = () => prov()?.model_fixed || null;
-              const canEditModel = () =>
-                actions().has("model") && Boolean(prov()) && !fixedModel();
-              const efforts = () => prov()?.efforts || [];
-              const turnsMax = () => snap().history_limits?.turns_max || 0;
-
-              return (
-                <div class="controls-stack">
-                  <Show when={usableProviders().length > 0}>
-                    <label class="ctrl-row" id="cli-wrap">
-                      <span class="ctrl-label">CLI</span>
-                      <select
-                        id="cli-select"
-                        class="ctrl-select"
-                        aria-label="CLI provider"
-                        disabled={
-                          props.sessionExpired ||
-                          props.busy ||
-                          !actions().has("cli")
-                        }
-                        value={snap().selected_provider || ""}
-                        onChange={(e) => props.onApplyCli(e.currentTarget.value)}
-                      >
-                        <For each={usableProviders()}>
-                          {(p) => (
-                            <option
-                              value={p.name}
-                              selected={p.name === snap().selected_provider}
-                            >
-                              {p.name}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </label>
-                  </Show>
-
-                  <Show when={fixedModel() || canEditModel()}>
-                    <div class="ctrl-block" id="model-wrap">
-                      <div class="ctrl-row">
-                        <span class="ctrl-label">Model</span>
-                        <Show when={fixedModel()}>
-                          <span id="model-fixed" class="readonly-pill">
-                            {fixedModel()} (fixed)
-                          </span>
-                        </Show>
-                        <Show when={canEditModel()}>
-                          <select
-                            id="model-select"
-                            class="ctrl-select"
-                            aria-label="Model"
-                            disabled={props.sessionExpired || props.busy}
-                            value={snap().tuning?.model || ""}
-                            onChange={(e) =>
-                              props.onApplyModel(e.currentTarget.value || null)
-                            }
-                          >
-                            <option value="" selected={!snap().tuning?.model}>
-                              Service default
-                            </option>
-                            <For each={modelChoices()}>
-                              {(m) => (
-                                <option
-                                  value={m}
-                                  selected={snap().tuning?.model === m}
-                                >
-                                  {m}
-                                </option>
-                              )}
-                            </For>
-                          </select>
-                        </Show>
-                      </div>
-
-                      <Show
-                        when={canEditModel() && prov()?.model_allowed === null}
-                      >
-                        <form
-                          id="model-custom-form"
-                          class="custom-model-form"
-                          onSubmit={submitCustomModel}
-                        >
-                          <input
-                            id="model-custom-input"
-                            type="text"
-                            class="ctrl-input"
-                            maxLength={200}
-                            placeholder={
-                              snap().tuning?.model || "Custom model name…"
-                            }
-                            aria-label="Custom model name"
-                            disabled={props.sessionExpired || props.busy}
-                            value={customModel()}
-                            onInput={(e) =>
-                              setCustomModel(e.currentTarget.value)
-                            }
-                          />
-                          <button
-                            id="model-custom-apply"
-                            type="submit"
-                            class="btn btn-sm"
-                            disabled={props.sessionExpired || props.busy}
-                          >
-                            Set
-                          </button>
-                        </form>
-                      </Show>
-                    </div>
-                  </Show>
-
-                  <Show when={efforts().length > 0}>
-                    <div class="ctrl-block" id="effort-wrap">
-                      <div class="ctrl-row">
-                        <span class="ctrl-label">Effort</span>
-                        <select
-                          id="effort-select"
-                          class="ctrl-select"
-                          aria-label="Reasoning effort"
-                          disabled={
-                            props.sessionExpired ||
-                            props.busy ||
-                            !actions().has("effort")
-                          }
-                          value={
-                            snap().tuning?.effort === null ||
-                            snap().tuning?.effort === undefined
-                              ? "__service_default__"
-                              : snap().tuning?.effort || ""
-                          }
-                          onChange={(e) => {
-                            const raw = e.currentTarget.value;
-                            props.onApplyEffort(
-                              raw === "__service_default__" ? null : raw,
-                            );
-                          }}
-                        >
-                          <option
-                            value="__service_default__"
-                            selected={
-                              snap().tuning?.effort === null ||
-                              snap().tuning?.effort === undefined
-                            }
-                          >
-                            Service default
-                          </option>
-                          <For each={efforts()}>
-                            {(eff) => (
-                              <option
-                                value={eff}
-                                selected={snap().tuning?.effort === eff}
-                              >
-                                {eff === "" ? "CLI default" : eff}
-                              </option>
-                            )}
-                          </For>
-                        </select>
-                      </div>
-                    </div>
-                  </Show>
-
-                  <Show when={turnsMax() > 0}>
-                    <div class="ctrl-block" id="memory-wrap">
-                      <label class="ctrl-row">
-                        <span class="ctrl-label">Memory</span>
-                        <select
-                          id="memory-select"
-                          class="ctrl-select"
-                          aria-label="Memory depth"
-                          disabled={
-                            props.sessionExpired ||
-                            props.busy ||
-                            !actions().has("memory")
-                          }
-                          value={currentMemoryValue()}
-                          onChange={(e) => {
-                            const raw = e.currentTarget.value;
-                            props.onApplyMemory(
-                              raw === "__default__" ? null : Number(raw),
-                            );
-                          }}
-                        >
-                          <For each={memoryPresets()}>
-                            {(p) => (
-                              <option
-                                value={p.val}
-                                selected={p.val === currentMemoryValue()}
-                              >
-                                {p.label}
-                              </option>
-                            )}
-                          </For>
-                        </select>
-                      </label>
-                    </div>
-                  </Show>
-
-                  <div class="toggle-grid">
-                    <Show when={turnsMax() > 0}>
-                      <button
-                        id="recall-btn"
-                        type="button"
-                        class={`toggle-pill ${recallOn() ? "is-on" : ""}`}
-                        aria-pressed={recallOn()}
-                        disabled={
-                          props.sessionExpired ||
-                          props.busy ||
-                          !actions().has("memory")
-                        }
-                        onClick={() => props.onToggleRecall()}
-                      >
-                        <span class="toggle-dot" aria-hidden="true" />
-                        <span>{recallOn() ? "Recall: On" : "Recall: Off"}</span>
-                      </button>
-                    </Show>
-
-                    <Show when={actions().has("activity")}>
-                      <button
-                        id="activity-btn"
-                        type="button"
-                        class={`toggle-pill ${snap().activity_enabled ? "is-on" : ""}`}
-                        aria-pressed={snap().activity_enabled}
-                        disabled={props.sessionExpired}
-                        onClick={() => props.onToggleActivity()}
-                      >
-                        <Activity size={13} />
-                        <span>
-                          {snap().activity_enabled
-                            ? props.mascotStyle === "pill"
-                              ? "Bottle: On"
-                              : "Activity: On"
-                            : props.mascotStyle === "pill"
-                              ? "Bottle: Off"
-                              : "Activity: Off"}
-                        </span>
-                      </button>
-                    </Show>
-                  </div>
-
-                  {/* Appearance: Swappable Mascot (Pill | Round) + Theme */}
-                  <div class="appearance-divider" />
-                  <div class="ctrl-row">
-                    <span class="ctrl-label">Mascot</span>
-                    <div class="seg-pills-2" role="group" aria-label="Mascot style">
-                      <button
-                        id="mascot-pill-btn"
-                        type="button"
-                        class={`seg-pill-btn ${props.mascotStyle === "pill" ? "is-active" : ""}`}
-                        aria-pressed={props.mascotStyle === "pill"}
-                        onClick={() => props.onMascotChange("pill")}
-                      >
-                        Pill
-                      </button>
-                      <button
-                        id="mascot-round-btn"
-                        type="button"
-                        class={`seg-pill-btn ${props.mascotStyle === "round" ? "is-active" : ""}`}
-                        aria-pressed={props.mascotStyle === "round"}
-                        onClick={() => props.onMascotChange("round")}
-                      >
-                        Round
-                      </button>
-                    </div>
-                  </div>
-                  <div class="ctrl-row">
-                    <span class="ctrl-label">Theme</span>
-                    <div class="seg-pills-3" role="group" aria-label="Color theme">
-                      <button
-                        type="button"
-                        class={`seg-pill-btn ${props.themeMode === "dark" ? "is-active" : ""}`}
-                        aria-pressed={props.themeMode === "dark"}
-                        onClick={() => props.onThemeChange("dark")}
-                      >
-                        Dark
-                      </button>
-                      <button
-                        type="button"
-                        class={`seg-pill-btn ${props.themeMode === "light" ? "is-active" : ""}`}
-                        aria-pressed={props.themeMode === "light"}
-                        onClick={() => props.onThemeChange("light")}
-                      >
-                        Light
-                      </button>
-                      <button
-                        type="button"
-                        class={`seg-pill-btn ${props.themeMode === "system" ? "is-active" : ""}`}
-                        aria-pressed={props.themeMode === "system"}
-                        onClick={() => props.onThemeChange("system")}
-                      >
-                        Auto
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            }}
-          </Show>
         </section>
 
         {/* Live 12-Step Activity Bottle (pill mode) / Activity Ledger (round mode) */}
@@ -1006,9 +708,328 @@ export function ContextPanel(props: ContextPanelProps) {
           </section>
         </Show>
 
-        {/* Tabbed Read-Only Settings / History / Help */}
+        {/* Session Controls Card */}
+        <section class="panel-card" id="controls-bar">
+          <div class="card-head-row">
+            <h3 class="card-heading">Session Controls</h3>
+            <span class="card-sub">
+              {props.busy ? "Locked" : "Next prompt"}
+            </span>
+          </div>
+
+          <Show
+            when={props.snapshot}
+            fallback={
+              <div class="skeleton-stack" aria-hidden="true">
+                <div class="skeleton-line" />
+                <div class="skeleton-line" />
+                <div class="skeleton-line short" />
+              </div>
+            }
+          >
+            {(snap) => {
+              const prov = () => activeProvider();
+              const fixedModel = () => prov()?.model_fixed || null;
+              const canEditModel = () =>
+                actions().has("model") && Boolean(prov()) && !fixedModel();
+              const efforts = () => prov()?.efforts || [];
+              const turnsMax = () => snap().history_limits?.turns_max || 0;
+
+              return (
+                <div class="controls-stack">
+                  <Show when={usableProviders().length > 0}>
+                    <label class="ctrl-row" id="cli-wrap">
+                      <span class="ctrl-label">CLI</span>
+                      <select
+                        id="cli-select"
+                        class="ctrl-select"
+                        aria-label="CLI provider"
+                        disabled={
+                          props.sessionExpired ||
+                          props.busy ||
+                          !actions().has("cli")
+                        }
+                        value={snap().selected_provider || ""}
+                        onChange={(e) => props.onApplyCli(e.currentTarget.value)}
+                      >
+                        <For each={usableProviders()}>
+                          {(p) => (
+                            <option
+                              value={p.name}
+                              selected={p.name === snap().selected_provider}
+                            >
+                              {p.name}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                    </label>
+                  </Show>
+
+                  <Show when={fixedModel() || canEditModel()}>
+                    <div class="ctrl-block" id="model-wrap">
+                      <div class="ctrl-row">
+                        <span class="ctrl-label">Model</span>
+                        <Show when={fixedModel()}>
+                          <span id="model-fixed" class="readonly-pill">
+                            {fixedModel()} (fixed)
+                          </span>
+                        </Show>
+                        <Show when={canEditModel()}>
+                          <select
+                            id="model-select"
+                            class="ctrl-select"
+                            aria-label="Model"
+                            disabled={props.sessionExpired || props.busy}
+                            value={snap().tuning?.model || ""}
+                            onChange={(e) =>
+                              props.onApplyModel(e.currentTarget.value || null)
+                            }
+                          >
+                            <option value="" selected={!snap().tuning?.model}>
+                              Service default
+                            </option>
+                            <For each={modelChoices()}>
+                              {(m) => (
+                                <option
+                                  value={m}
+                                  selected={snap().tuning?.model === m}
+                                >
+                                  {m}
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                        </Show>
+                      </div>
+
+                      <Show
+                        when={canEditModel() && prov()?.model_allowed === null}
+                      >
+                        <form
+                          id="model-custom-form"
+                          class="custom-model-form"
+                          onSubmit={submitCustomModel}
+                        >
+                          <input
+                            id="model-custom-input"
+                            type="text"
+                            class="ctrl-input"
+                            maxLength={200}
+                            placeholder={
+                              snap().tuning?.model || "Custom model name…"
+                            }
+                            aria-label="Custom model name"
+                            disabled={props.sessionExpired || props.busy}
+                            value={customModel()}
+                            onInput={(e) =>
+                              setCustomModel(e.currentTarget.value)
+                            }
+                          />
+                          <button
+                            id="model-custom-apply"
+                            type="submit"
+                            class="btn btn-sm"
+                            disabled={props.sessionExpired || props.busy}
+                          >
+                            Set
+                          </button>
+                        </form>
+                      </Show>
+                    </div>
+                  </Show>
+
+                  <Show when={efforts().length > 0}>
+                    <div class="ctrl-block" id="effort-wrap">
+                      <div class="ctrl-row">
+                        <span class="ctrl-label">Effort</span>
+                        <select
+                          id="effort-select"
+                          class="ctrl-select"
+                          aria-label="Reasoning effort"
+                          disabled={
+                            props.sessionExpired ||
+                            props.busy ||
+                            !actions().has("effort")
+                          }
+                          value={
+                            snap().tuning?.effort === null ||
+                            snap().tuning?.effort === undefined
+                              ? "__service_default__"
+                              : snap().tuning?.effort || ""
+                          }
+                          onChange={(e) => {
+                            const raw = e.currentTarget.value;
+                            props.onApplyEffort(
+                              raw === "__service_default__" ? null : raw,
+                            );
+                          }}
+                        >
+                          <option
+                            value="__service_default__"
+                            selected={
+                              snap().tuning?.effort === null ||
+                              snap().tuning?.effort === undefined
+                            }
+                          >
+                            Service default
+                          </option>
+                          <For each={efforts()}>
+                            {(eff) => (
+                              <option
+                                value={eff}
+                                selected={snap().tuning?.effort === eff}
+                              >
+                                {eff === "" ? "CLI default" : eff}
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </div>
+                    </div>
+                  </Show>
+
+                  <Show when={turnsMax() > 0}>
+                    <div class="ctrl-block" id="memory-wrap">
+                      <label class="ctrl-row">
+                        <span class="ctrl-label">Memory</span>
+                        <select
+                          id="memory-select"
+                          class="ctrl-select"
+                          aria-label="Memory depth"
+                          disabled={
+                            props.sessionExpired ||
+                            props.busy ||
+                            !actions().has("memory")
+                          }
+                          value={currentMemoryValue()}
+                          onChange={(e) => {
+                            const raw = e.currentTarget.value;
+                            props.onApplyMemory(
+                              raw === "__default__" ? null : Number(raw),
+                            );
+                          }}
+                        >
+                          <For each={memoryPresets()}>
+                            {(p) => (
+                              <option
+                                value={p.val}
+                                selected={p.val === currentMemoryValue()}
+                              >
+                                {p.label}
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </label>
+                    </div>
+                  </Show>
+
+                  <div class="toggle-grid">
+                    <Show when={turnsMax() > 0}>
+                      <button
+                        id="recall-btn"
+                        type="button"
+                        class={`toggle-pill ${recallOn() ? "is-on" : ""}`}
+                        aria-pressed={recallOn()}
+                        disabled={
+                          props.sessionExpired ||
+                          props.busy ||
+                          !actions().has("memory")
+                        }
+                        onClick={() => props.onToggleRecall()}
+                      >
+                        <span class="toggle-dot" aria-hidden="true" />
+                        <span>{recallOn() ? "Recall: On" : "Recall: Off"}</span>
+                      </button>
+                    </Show>
+
+                    <Show when={actions().has("activity")}>
+                      <button
+                        id="activity-btn"
+                        type="button"
+                        class={`toggle-pill ${snap().activity_enabled ? "is-on" : ""}`}
+                        aria-pressed={snap().activity_enabled}
+                        disabled={props.sessionExpired}
+                        onClick={() => props.onToggleActivity()}
+                      >
+                        <Activity size={13} />
+                        <span>
+                          {snap().activity_enabled
+                            ? props.mascotStyle === "pill"
+                              ? "Bottle: On"
+                              : "Activity: On"
+                            : props.mascotStyle === "pill"
+                              ? "Bottle: Off"
+                              : "Activity: Off"}
+                        </span>
+                      </button>
+                    </Show>
+                  </div>
+
+                  {/* Appearance: Swappable Mascot (Pill | Round) + Theme */}
+                  <div class="appearance-divider" />
+                  <div class="ctrl-row">
+                    <span class="ctrl-label">Mascot</span>
+                    <div class="seg-pills-2" role="group" aria-label="Mascot style">
+                      <button
+                        id="mascot-pill-btn"
+                        type="button"
+                        class={`seg-pill-btn ${props.mascotStyle === "pill" ? "is-active" : ""}`}
+                        aria-pressed={props.mascotStyle === "pill"}
+                        onClick={() => props.onMascotChange("pill")}
+                      >
+                        Pill
+                      </button>
+                      <button
+                        id="mascot-round-btn"
+                        type="button"
+                        class={`seg-pill-btn ${props.mascotStyle === "round" ? "is-active" : ""}`}
+                        aria-pressed={props.mascotStyle === "round"}
+                        onClick={() => props.onMascotChange("round")}
+                      >
+                        Round
+                      </button>
+                    </div>
+                  </div>
+                  <div class="ctrl-row">
+                    <span class="ctrl-label">Theme</span>
+                    <div class="seg-pills-3" role="group" aria-label="Color theme">
+                      <button
+                        type="button"
+                        class={`seg-pill-btn ${props.themeMode === "dark" ? "is-active" : ""}`}
+                        aria-pressed={props.themeMode === "dark"}
+                        onClick={() => props.onThemeChange("dark")}
+                      >
+                        Dark
+                      </button>
+                      <button
+                        type="button"
+                        class={`seg-pill-btn ${props.themeMode === "light" ? "is-active" : ""}`}
+                        aria-pressed={props.themeMode === "light"}
+                        onClick={() => props.onThemeChange("light")}
+                      >
+                        Light
+                      </button>
+                      <button
+                        type="button"
+                        class={`seg-pill-btn ${props.themeMode === "system" ? "is-active" : ""}`}
+                        aria-pressed={props.themeMode === "system"}
+                        onClick={() => props.onThemeChange("system")}
+                      >
+                        Auto
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }}
+          </Show>
+        </section>
+
+        {/* Tabbed Read-Only Settings / Help (History moved to left dock slide-over) */}
         <section class="panel-card">
-          <div class="inspector-tabs" role="tablist">
+          <div class="inspector-tabs inspector-tabs-2" role="tablist">
             <button
               id="settings-btn"
               type="button"
@@ -1020,19 +1041,6 @@ export function ContextPanel(props: ContextPanelProps) {
               <Settings size={13} />
               <span>Settings</span>
             </button>
-            <Show when={actions().has("history")}>
-              <button
-                id="history-btn"
-                type="button"
-                role="tab"
-                class={`ins-tab ${props.activeTab === "history" ? "is-active" : ""}`}
-                aria-selected={props.activeTab === "history"}
-                onClick={() => props.onTabChange("history")}
-              >
-                <Clock size={13} />
-                <span>History</span>
-              </button>
-            </Show>
             <button
               id="help-btn"
               type="button"
@@ -1154,73 +1162,6 @@ export function ContextPanel(props: ContextPanelProps) {
               </Show>
             </Match>
 
-            <Match when={props.activeTab === "history"}>
-              <div class="tab-body">
-                <Show
-                  when={props.historyLoading && props.historyRows.length === 0}
-                >
-                  <div class="skeleton-stack" aria-hidden="true">
-                    <div class="skeleton-line" />
-                    <div class="skeleton-line" />
-                    <div class="skeleton-line short" />
-                  </div>
-                </Show>
-                <Show when={props.historyError}>
-                  <p class="muted-note">{props.historyError}</p>
-                  <Show when={props.historyCanReset}>
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      onClick={() => props.onLoadHistory(false)}
-                    >
-                      Reload from page 1
-                    </button>
-                  </Show>
-                </Show>
-                <Show
-                  when={
-                    !props.historyLoading &&
-                    !props.historyError &&
-                    props.historyRows.length === 0
-                  }
-                >
-                  <p class="muted-note">
-                    No saved exchanges yet in{" "}
-                    {props.snapshot?.startup_session || "session"}.
-                  </p>
-                </Show>
-                <div class="history-list">
-                  <For each={props.historyRows}>
-                    {(row) => (
-                      <div class="history-card">
-                        <div class="history-ts">{row.completed_at || ""}</div>
-                        <div class="history-prompt">
-                          You: {row.prompt || ""}
-                        </div>
-                        <div class="history-reply">
-                          <RichContent
-                            text={row.response || ""}
-                            onExpand={props.onExpandBlock}
-                            onCopied={props.onCopied}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </For>
-                </div>
-                <Show when={props.historyHasMore}>
-                  <button
-                    type="button"
-                    class="btn btn-sm full-btn"
-                    disabled={props.historyLoading}
-                    onClick={() => props.onLoadHistory(true)}
-                  >
-                    {props.historyLoading ? "Loading…" : "Load older"}
-                  </button>
-                </Show>
-              </div>
-            </Match>
-
             <Match when={props.activeTab === "help"}>
               <div class="tab-body">
                 <ul class="help-list">
@@ -1263,6 +1204,20 @@ export function ContextPanel(props: ContextPanelProps) {
             <span>Sign out</span>
           </button>
         </div>
+      </div>
+
+      {/* Native Sidebar Footer Watermark (mirrors macos-main.png bottom-left) */}
+      <div class="sidebar-bottom-bar">
+        <HNetworkPillLogo class="sidebar-hnet-logo" />
+        <button
+          type="button"
+          class="sidebar-cmd-btn"
+          title="Command palette (Ctrl/Cmd+K)"
+          onClick={() => props.onOpenPalette()}
+        >
+          <Command size={12} />
+          <span>Commands</span>
+        </button>
       </div>
     </aside>
   );
