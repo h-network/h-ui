@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>h-ui Composer Quick-Button Row — iPad Split View (1180×820)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark">
+  <div id="mount"></div>
+  <script src="../pill-hybrid/hybrid-pills.js"></script>
+  <script>
+  (function () {
+    var p = new URLSearchParams(window.location.search);
+    var theme = p.get("theme") || "dark";
+    var state = p.get("state") || "idle"; // idle | keyboard | working | cli-menu | effort-menu | attach
+    document.body.className = theme === "light" ? "theme-light" : "theme-dark";
+    var HP = window.HybridPill;
+
+    var ICO = {
+      sliders: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.2" fill="var(--toolbar-bg)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2.2" fill="var(--toolbar-bg)"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="11" cy="17" r="2.2" fill="var(--toolbar-bg)"/></svg>',
+      mic: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/></svg>',
+      plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+      gauge: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5a8.5 8.5 0 1 1 15 0"/><line x1="12" y1="13" x2="16.5" y2="8.5"/><circle cx="12" cy="13" r="1.5" fill="currentColor"/></svg>',
+      clock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+      chev: '<span class="chev">▾</span>',
+      stopSq: '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/></svg>',
+      arrowUp: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>'
+    };
+
+    var isWorking = state === "working";
+    var isKbd = state === "keyboard";
+    var showInsp = state === "cli-menu" || state === "attach";
+
+    var recallSegs = "";
+    for (var i = 0; i < 16; i++) recallSegs += '<span class="rm-seg' + (i < 6 ? ' is-on' : '') + '"></span>';
+
+    function overlayHtml() {
+      if (state === "cli-menu") {
+        return (
+          '<div class="ios-menu" style="left:58px">' +
+            '<div class="ios-menu-head"><span>Switch CLI</span><span>Next prompt</span></div>' +
+            '<div class="ios-menu-row"><span class="ios-menu-check">✓</span><div class="ios-menu-main"><span class="ios-menu-title">Claude</span><span class="ios-menu-sub">claude-opus-4 · Available</span></div><span class="ios-menu-right"><span class="matte-dot" style="--dc:var(--claude)"></span></span></div>' +
+            '<div class="ios-menu-row"><span class="ios-menu-check"></span><div class="ios-menu-main"><span class="ios-menu-title">Codex</span><span class="ios-menu-sub">gpt-5-codex · Available</span></div><span class="ios-menu-right"><span class="matte-dot" style="--dc:var(--codex)"></span></span></div>' +
+            '<div class="ios-menu-row"><span class="ios-menu-check"></span><div class="ios-menu-main"><span class="ios-menu-title">AGY</span><span class="ios-menu-sub">gemini-2.5 · Available</span></div><span class="ios-menu-right"><span class="matte-dot" style="--dc:var(--agy)"></span></span></div>' +
+            '<div class="ios-menu-row is-disabled"><span class="ios-menu-check"></span><div class="ios-menu-main"><span class="ios-menu-title">Grok</span><span class="ios-menu-sub">Not installed on host</span></div><span class="ios-menu-right"><span class="matte-dot" style="--dc:var(--grok)"></span></span></div>' +
+          '</div>'
+        );
+      }
+      if (state === "effort-menu") {
+        var levels = [
+          { k: "Auto", s: "Provider default" },
+          { k: "Low", s: "Fast, minimal reasoning" },
+          { k: "Medium", s: "Balanced speed & depth" },
+          { k: "High", s: "Thorough multi-step", on: true },
+          { k: "XHigh", s: "Deep architectural pass" },
+          { k: "Max", s: "Maximum reasoning budget" }
+        ];
+        return (
+          '<div class="ios-menu" style="left:162px;width:246px">' +
+            '<div class="ios-menu-head"><span>Reasoning Effort</span><span>Claude</span></div>' +
+            levels.map(function (l) {
+              return '<div class="ios-menu-row"><span class="ios-menu-check">' + (l.on ? "✓" : "") + '</span><div class="ios-menu-main"><span class="ios-menu-title">' + l.k + '</span><span class="ios-menu-sub">' + l.s + '</span></div></div>';
+            }).join("") +
+          '</div>'
+        );
+      }
+      if (state === "attach") {
+        return (
+          '<div class="attach-popover" style="left:12px">' +
+            '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span class="matte-pill t-blue">Coming soon</span><strong style="font-size:13.5px">Attachments</strong></div>' +
+            '<div style="font-size:12.5px;line-height:1.42;color:var(--text-2)">Attach files, screenshots, or logs right from this reserved slot once gateway uploads land.</div>' +
+          '</div>'
+        );
+      }
+      return "";
+    }
+
+    function ipadKbdHtml() {
+      function r(keys) {
+        return '<div class="ipad-kbd-row">' + keys.map(function (k) {
+          return typeof k === "string" ? '<div class="ipad-k">' + k + '</div>' : '<div class="ipad-k ' + k.c + '">' + k.t + '</div>';
+        }).join("") + '</div>';
+      }
+      return (
+        '<div class="ipad-kbd">' +
+          r([{c:"fn",t:"tab"},"q","w","e","r","t","y","u","i","o","p",{c:"fn",t:"⌫"}]) +
+          r([{c:"fn",t:"caps"},"a","s","d","f","g","h","j","k","l",{c:"ret",t:"return"}]) +
+          r([{c:"fn",t:"⇧"},"z","x","c","v","b","n","m",",",".",{c:"fn",t:"⇧"}]) +
+          r([{c:"fn",t:".?123"},{c:"fn",t:"🌐"},{c:"space",t:"space"},{c:"fn",t:".?123"},{c:"fn",t:"⌨"}]) +
+        '</div>'
+      );
+    }
+
+    var captions = {
+      idle: ["iPad Split View (1180×820) — Idle", "Quick-button row under composer · de-duplicated top toolbar"],
+      keyboard: ["iPad Split View — On-Screen Keyboard Up", "Composer + quick-button row stay anchored directly above keyboard"],
+      working: ["iPad Split View — Agent Working", "Gel progress strip above · Stop visible in composer & toolbar · Row usable"],
+      "cli-menu": ["iPad Split View — CLI Menu + History Inspector", "Native upward Menu with availability · History chip reflects open inspector"],
+      "effort-menu": ["iPad Split View — Effort Menu Open", "Native Menu: Auto / Low / Medium / High / XHigh / Max"],
+      attach: ["iPad Split View — '+' Tapped ('Coming soon')", "Reserved attach slot popover + History inspector active"]
+    };
+    var meta = captions[state] || captions.idle;
+
+    var progressStrip = isWorking
+      ? '<div class="comp-progress">' +
+          '<span class="comp-progress-left">' +
+            HP.pill({ mode: "gel", cli: "claude", state: "done", width: 17 }) +
+            HP.pill({ mode: "gel", cli: "claude", state: "failed", width: 17 }) +
+            HP.pill({ mode: "gel", cli: "claude", state: "working", width: 17 }) +
+            '<span class="comp-progress-txt tabular">Working · 4/12 pills</span>' +
+            '<span class="comp-progress-step">— Verify CSP headers &amp; SwiftUI pill tokens</span>' +
+          '</span>' +
+          '<span class="comp-stop-text">Stop</span>' +
+        '</div>'
+      : '';
+
+    var inspHtml = showInsp
+      ? '<aside class="ipad-insp">' +
+          '<div style="height:50px;padding:0 14px;border-bottom:0.5px solid var(--border);display:flex;align-items:center;justify-content:space-between">' +
+            '<strong style="font-size:14px">History</strong>' +
+            '<span class="matte-pill t-blue">12 turns</span>' +
+          '</div>' +
+          '<div style="padding:10px;display:flex;flex-direction:column;gap:8px;overflow:hidden">' +
+            '<div style="height:30px;padding:0 10px;border-radius:8px;background:var(--control-bg);border:0.5px solid var(--control-border);display:flex;align-items:center;font-size:12px;color:var(--text-3)">Search loaded history…</div>' +
+            '<div class="insp-item" style="border-color:var(--accent-border);background:var(--accent-soft)">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px"><strong style="color:var(--text-1)">Audit CSP headers…</strong><span class="matte-pill t-green">In chat</span></div>' +
+              '<div style="font-size:11px;color:var(--text-2)">Claude · High · 4 pills · 9:40</div>' +
+            '</div>' +
+            '<div class="insp-item">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px"><strong style="color:var(--text-1)">Check SwiftUI tokens</strong><span class="matte-pill">Done</span></div>' +
+              '<div style="font-size:11px;color:var(--text-2)">Claude · High · 3 pills · 9:22</div>' +
+            '</div>' +
+            '<div class="insp-item">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px"><strong style="color:var(--text-1)">Compare Pill A vs C</strong><span class="matte-pill">Done</span></div>' +
+              '<div style="font-size:11px;color:var(--text-2)">Codex · Med · 6 pills · 8:55</div>' +
+            '</div>' +
+          '</div>' +
+        '</aside>'
+      : '';
+
+    document.getElementById("mount").innerHTML =
+      '<div class="ipad-stage">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;padding:0 6px;font-size:12.5px;color:var(--text-2)">' +
+          '<strong style="color:var(--text-1)">' + meta[0] + '</strong><span>' + meta[1] + '</span>' +
+        '</div>' +
+        '<div class="ipad-frame">' +
+          '<div class="ipad-sb"><span>9:41 AM · Tue Dec 22</span><span>Wi-Fi · 98%</span></div>' +
+          '<div class="ipad-split">' +
+            /* Left Status Sidebar */
+            '<aside class="ipad-sidebar">' +
+              '<div class="sb-card" style="flex-direction:row;align-items:center;gap:11px">' +
+                HP.pill({ mode: "gel", cli: "claude", state: isWorking ? "working" : "idle", width: 52 }) +
+                '<div style="min-width:0">' +
+                  '<div style="font-size:15px;font-weight:700">h-agent</div>' +
+                  '<div style="font-size:11.5px;color:var(--text-2)">Single session · demo</div>' +
+                  '<div style="margin-top:5px">' +
+                    (isWorking
+                      ? '<span class="working-chip">' + HP.pill({ mode: "gel", cli: "claude", state: "working", width: 17 }) + '<span>Working · 4 pills</span></span>'
+                      : '<span class="matte-pill t-green"><span class="matte-dot" style="--dc:var(--green)"></span>Idle · Connected</span>') +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="sb-card">' +
+                '<div class="sb-kicker"><span>ACTIVITY BOTTLE</span><span class="tabular">4 / 12</span></div>' +
+                '<div class="bottle-chamber">' +
+                  '<div class="bottle-step-row ' + (isWorking ? 'is-falling' : '') + '">' + HP.pill({ mode: "gel", cli: "claude", state: isWorking ? "working" : "done", width: 20, dampedShadow: true }) + '<span style="flex:1">04 · Verify CSP</span><span style="font-size:10px;color:' + (isWorking ? 'var(--accent-text)' : 'var(--text-3)') + '">' + (isWorking ? 'falling' : '✓') + '</span></div>' +
+                  '<div class="bottle-step-row is-failed">' + HP.pill({ mode: "gel", cli: "claude", state: "failed", width: 20, dampedShadow: true }) + '<span style="flex:1">03 · Lint timeout</span><span style="font-size:10px;color:var(--red)">failed</span></div>' +
+                  '<div class="bottle-step-row">' + HP.pill({ mode: "gel", cli: "claude", state: "done", width: 20, dampedShadow: true }) + '<span style="flex:1">02 · Read gateway</span><span style="font-size:10px;color:var(--text-3)">✓</span></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="sb-card">' +
+                '<div class="sb-kicker"><span>USAGE &amp; RECALL</span><span class="tabular">6 / 64 pills</span></div>' +
+                '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">' +
+                  '<div style="padding:6px 8px;border-radius:8px;background:var(--card-inset);border:0.5px solid var(--border)"><div style="font-size:10px;color:var(--text-3)">Last run</div><div style="font-size:12px;font-weight:650" class="tabular">9.4k / 2.3k</div></div>' +
+                  '<div style="padding:6px 8px;border-radius:8px;background:var(--card-inset);border:0.5px solid var(--border)"><div style="font-size:10px;color:var(--text-3)">Duration</div><div style="font-size:12px;font-weight:650" class="tabular">1.12 s</div></div>' +
+                '</div>' +
+                '<div class="recall-meter">' + recallSegs + '</div>' +
+              '</div>' +
+              '<div class="sb-card" style="gap:6px">' +
+                '<div class="sb-kicker"><span>SESSION</span><span>Full controls</span></div>' +
+                '<div style="display:flex;justify-content:space-between;font-size:12px"><span style="color:var(--text-2)">Model</span><span class="mono" style="font-size:11px">claude-opus-4</span></div>' +
+                '<div style="display:flex;justify-content:space-between;font-size:12px"><span style="color:var(--text-2)">Memory</span><span class="matte-pill t-green">On</span></div>' +
+                '<div style="display:flex;justify-content:space-between;font-size:12px"><span style="color:var(--text-2)">Activity</span><span class="matte-pill t-green">On</span></div>' +
+              '</div>' +
+            '</aside>' +
+
+            /* Center Detail Column */
+            '<section class="ipad-detail">' +
+              '<header class="ipad-toolbar">' +
+                '<div>' +
+                  '<div style="font-size:15px;font-weight:700">h-agent</div>' +
+                  '<div style="font-size:11.5px;color:var(--text-2)">Connected · claude-opus-4 · demo</div>' +
+                '</div>' +
+                '<div style="display:flex;align-items:center;gap:8px">' +
+                  '<span class="q-chip" style="height:30px;font-size:12px">' + ICO.sliders + '<span>Model &amp; Memory</span></span>' +
+                  '<span class="q-chip is-icon-only" style="width:32px;height:30px">' + ICO.mic + '</span>' +
+                  (isWorking ? '<span class="q-chip" style="height:30px;background:var(--red);border-color:transparent;color:#fff;font-weight:650">' + ICO.stopSq + '<span>Stop</span></span>' : '') +
+                '</div>' +
+              '</header>' +
+
+              '<main class="ios-transcript" style="padding:16px 22px 12px">' +
+                '<div class="user-bubble" style="max-width:460px">Audit CSP headers and verify the hybrid Gel + Matte pill tokens across iPhone &amp; iPad.</div>' +
+                '<div class="asst-head">' + HP.pill({ mode: "gel", cli: "claude", state: isWorking ? "working" : "done", width: 26 }) + '<strong>h-agent · Claude</strong><span class="matte-pill ' + (isWorking ? "t-blue" : "t-green") + '">' + (isWorking ? "4 pills ›" : "Done · 4 pills ›") + '</span></div>' +
+                '<p class="asst-p">All gates pass under <span class="mono" style="font-size:12px">default-src \'self\'</span>. Moving <strong>CLI</strong>, <strong>Effort</strong>, <strong>History</strong>, and the reserved <strong>+</strong> slot under the composer keeps thumb-reachable controls identical across iPhone and iPad while simplifying the top toolbar.</p>' +
+                (isKbd
+                  ? ''
+                  : '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+                      '<article class="native-card"><div class="native-card-h"><span class="mono" style="font-size:11px">swift · ComposerQuickRow.swift</span><span class="matte-pill">Copy</span></div><pre class="native-pre"><span style="color:var(--syn-kw)">HStack</span>(spacing: 6) {\n  <span style="color:var(--syn-type)">AttachChip</span>()   <span style="color:var(--text-3)">// coming soon</span>\n  <span style="color:var(--syn-type)">CLIMenu</span>()      <span style="color:var(--text-3)">// Claude ▾</span>\n  <span style="color:var(--syn-type)">EffortMenu</span>()   <span style="color:var(--text-3)">// High ▾</span>\n  <span style="color:var(--syn-type)">Spacer</span>(); <span style="color:var(--syn-type)">HistoryButton</span>()\n}</pre></article>' +
+                      '<article class="native-card"><div class="native-card-h"><span>Touch &amp; Accessibility</span><span class="matte-pill t-green">Pass</span></div><table class="ntbl"><tbody><tr><td>Minimum hit target</td><td style="text-align:right"><span class="matte-pill t-green">44 × 44 pt</span></td></tr><tr><td>Keyboard inset</td><td style="text-align:right"><span class="matte-pill t-blue">safeAreaInset</span></td></tr><tr><td>Controls</td><td style="text-align:right"><span class="matte-pill">Menu / Button</span></td></tr></tbody></table></article>' +
+                    '</div>') +
+              '</main>' +
+
+              /* Composer Dock with Quick-Button Row UNDER input */
+              '<footer class="composer-dock ' + (isKbd ? 'above-kbd' : 'with-home') + '" style="padding-left:18px;padding-right:18px">' +
+                overlayHtml() +
+                progressStrip +
+                '<div class="comp-input-row">' +
+                  (isKbd
+                    ? '<div class="comp-input-box has-text"><span>Switch to Codex for the next turn after this review finishes<span class="comp-caret"></span></span></div><span class="comp-action-btn is-send-ready">' + ICO.arrowUp + '</span>'
+                    : isWorking
+                      ? '<div class="comp-input-box"><span>Ask h-agent in demo…</span></div><span class="comp-action-btn is-stop">' + ICO.stopSq + '</span>'
+                      : '<div class="comp-input-box"><span>Ask h-agent in demo…</span></div><span class="comp-action-btn is-send-idle">' + ICO.arrowUp + '</span>') +
+                '</div>' +
+                '<div class="quick-row">' +
+                  '<div class="quick-slot"><span class="q-chip is-icon-only ' + (state === 'attach' ? 'is-open' : 'is-coming-soon') + '">' + ICO.plus + '</span></div>' +
+                  '<div class="quick-slot"><span class="q-chip' + (state === 'cli-menu' ? ' is-open' : '') + '"><span class="matte-dot" style="--dc:var(--claude)"></span><span>Claude</span>' + ICO.chev + '</span></div>' +
+                  '<div class="quick-slot"><span class="q-chip' + (state === 'effort-menu' ? ' is-open' : '') + '">' + ICO.gauge + '<span>High</span>' + ICO.chev + '</span></div>' +
+                  '<div class="quick-spacer"></div>' +
+                  '<div class="quick-slot"><span class="q-chip' + (showInsp ? ' is-active-panel' : '') + '">' + ICO.clock + '<span>History</span></span></div>' +
+                '</div>' +
+              '</footer>' +
+            '</section>' +
+
+            inspHtml +
+          '</div>' +
+          (isKbd ? ipadKbdHtml() : '') +
+          '<div class="home-indicator"></div>' +
+        '</div>' +
+      '</div>';
+  })();
+  </script>
+</body>
+</html>
