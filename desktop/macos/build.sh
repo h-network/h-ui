@@ -2,6 +2,7 @@
 # Builds H-UI.app with swiftc. No Xcode project. Run on the Mac.
 #   desktop/macos/build.sh           build build/H-UI.app (ad-hoc signed only)
 #   desktop/macos/build.sh --test    compile and run the logic self-test only
+#   SNAPSHOTS=1 desktop/macos/build.sh   development build with the screenshot hook
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,6 +13,8 @@ arch=$(uname -m)
 target="$arch-apple-macos13.0"
 swiftc="xcrun --sdk macosx swiftc"
 flags="-swift-version 5 -target $target"
+# SNAPSHOTS=1 adds a development hook that captures the app's own views. Never for a release.
+[ "${SNAPSHOTS:-}" = 1 ] && flags="$flags -D SNAPSHOTS"
 
 if [ "${1:-}" = "--test" ]; then
     rm -rf "$build/selftest-src"

@@ -7,6 +7,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var gateway: AppGateway?
     private var profile: BackendProfile?
     private var generation = 0
+    #if SNAPSHOTS
+    private var snapshots: SnapshotHook?
+    #endif
 
     // MARK: Lifecycle
 
@@ -22,6 +25,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setFrameAutosaveName("H-UI.main")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        #if SNAPSHOTS
+        if let path = ProcessInfo.processInfo.environment["H_UI_SNAPSHOT_DIR"] {
+            snapshots = SnapshotHook(directory: URL(fileURLWithPath: path), window: window, content: content)
+        }
+        #endif
         startup()
     }
 
@@ -99,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "H-UI — \(host)"
         content.showStatus(.connecting(host: host), actions: [])
 
-        Task { @MainActor in
+        Task { @MainActor [self] in
             await old?.close()
             guard current == generation else { return }
             do {

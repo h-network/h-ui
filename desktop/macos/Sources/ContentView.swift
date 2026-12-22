@@ -70,6 +70,7 @@ final class StatusView: NSView {
 final class ContentView: NSView {
     let status = StatusView()
     private var web: WKWebView?
+    var webView: WKWebView? { web }
 
     override init(frame: NSRect) {
         super.init(frame: frame)

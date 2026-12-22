@@ -54,7 +54,7 @@ final class AppGateway {
     private static let base = "/api/connections/agent/"
     private static let reads: Set<String> = ["snapshot", "usage", "history", "events"]
     private static let choices: Set<String> = ["cli", "model", "effort", "memory", "activity"]
-    private static let writes: Set<String> = ["send", "stop", "check"].union(choices)
+    private static let writes: Set<String> = Set(["send", "stop", "check"]).union(choices)
     private static let maxStreams = 4
 
     private let controller: Controller
@@ -89,10 +89,7 @@ final class AppGateway {
     }
 
     func close() async {
-        lock.lock()
-        csrf = nil
-        launchToken = nil
-        lock.unlock()
+        revoke()
         await controller.shutdown(timeout: 3)
         feed.close()
     }
@@ -177,7 +174,8 @@ final class AppGateway {
         if path == "/api/session" {
             if request.method == "DELETE" {
                 revoke()
-                DispatchQueue.main.async { self.onSignedOut?() }
+                let callback = onSignedOut
+                DispatchQueue.main.async { callback?() }
                 return .json(204, .null)
             }
             return .json(200, ["csrf": .string(token)])
