@@ -66,7 +66,7 @@
       }
       if (state === "attach") {
         return (
-          '<div class="attach-popover" style="left:12px">' +
+          '<div class="attach-popover" style="left:14px">' +
             '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span class="matte-pill t-blue">Coming soon</span><strong style="font-size:13.5px">Attachments</strong></div>' +
             '<div style="font-size:12.5px;line-height:1.42;color:var(--text-2)">Attach files, screenshots, or logs right from this reserved slot once gateway uploads land.</div>' +
           '</div>'
@@ -204,9 +204,9 @@
                 '<p class="asst-p">All gates pass under <span class="mono" style="font-size:12px">default-src \'self\'</span>. Moving <strong>CLI</strong>, <strong>Effort</strong>, <strong>History</strong>, and the reserved <strong>+</strong> slot under the composer keeps thumb-reachable controls identical across iPhone and iPad while simplifying the top toolbar.</p>' +
                 (isKbd
                   ? ''
-                  : '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-                      '<article class="native-card"><div class="native-card-h"><span class="mono" style="font-size:11px">swift · ComposerQuickRow.swift</span><span class="matte-pill">Copy</span></div><pre class="native-pre"><span style="color:var(--syn-kw)">HStack</span>(spacing: 6) {\n  <span style="color:var(--syn-type)">AttachChip</span>()   <span style="color:var(--text-3)">// coming soon</span>\n  <span style="color:var(--syn-type)">CLIMenu</span>()      <span style="color:var(--text-3)">// Claude ▾</span>\n  <span style="color:var(--syn-type)">EffortMenu</span>()   <span style="color:var(--text-3)">// High ▾</span>\n  <span style="color:var(--syn-type)">Spacer</span>(); <span style="color:var(--syn-type)">HistoryButton</span>()\n}</pre></article>' +
-                      '<article class="native-card"><div class="native-card-h"><span>Touch &amp; Accessibility</span><span class="matte-pill t-green">Pass</span></div><table class="ntbl"><tbody><tr><td>Minimum hit target</td><td style="text-align:right"><span class="matte-pill t-green">44 × 44 pt</span></td></tr><tr><td>Keyboard inset</td><td style="text-align:right"><span class="matte-pill t-blue">safeAreaInset</span></td></tr><tr><td>Controls</td><td style="text-align:right"><span class="matte-pill">Menu / Button</span></td></tr></tbody></table></article>' +
+                  : '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">' +
+                      '<article class="native-card"><div class="native-card-h"><span class="mono" style="font-size:11px">swift · ComposerQuickRow.swift</span><span class="matte-pill">Copy</span></div><pre class="native-pre" style="font-size:10.5px"><span style="color:var(--syn-kw)">HStack</span>(spacing: 6) {\n  <span style="color:var(--syn-type)">AttachChip</span>() <span style="color:var(--text-3)">// soon</span>\n  <span style="color:var(--syn-type)">CLIMenu</span>()    <span style="color:var(--text-3)">// Claude</span>\n  <span style="color:var(--syn-type)">EffortMenu</span>() <span style="color:var(--text-3)">// High</span>\n  <span style="color:var(--syn-type)">Spacer</span>(); <span style="color:var(--syn-type)">HistoryButton</span>()\n}</pre></article>' +
+                      '<article class="native-card"><div class="native-card-h"><span>Touch &amp; Accessibility</span><span class="matte-pill t-green">Pass</span></div><table class="ntbl"><tbody><tr><td>Min hit target</td><td style="text-align:right"><span class="matte-pill t-green">44 × 44 pt</span></td></tr><tr><td>Keyboard inset</td><td style="text-align:right"><span class="matte-pill t-blue">safeAreaInset</span></td></tr><tr><td>Controls</td><td style="text-align:right"><span class="matte-pill">Menu / Button</span></td></tr></tbody></table></article>' +
                     '</div>') +
               '</main>' +
 
