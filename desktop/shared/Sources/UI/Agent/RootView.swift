@@ -230,7 +230,11 @@ struct ConnectView: View {
                     }
                 }
                 labeled("Notifications") {
-                    Toggle("Notify when the agent finishes or needs input", isOn: $model.notificationsEnabled)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Notify when the agent finishes or needs input", isOn: $model.notificationsEnabled)
+                        Toggle("Show a short preview of the reply", isOn: $model.notificationPreview)
+                            .disabled(!model.notificationsEnabled)
+                    }
                 }
                 Label {
                     Text("The app connects to the agent directly over URLSession and shows replies with native views. No web content is loaded.")

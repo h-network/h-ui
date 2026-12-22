@@ -57,8 +57,12 @@ class DesktopSourceTests(unittest.TestCase):
             if path.name != "Platform.swift":
                 self.assertNotRegex(code(path), r"\bNS[A-Z]\w+|\bUI(Application|Pasteboard|Device)\b", path.name)
 
-    def test_notifications_say_that_a_run_ended_not_what_it_said(self):
+    def test_notification_preview_is_text_built_in_one_place_and_can_be_switched_off(self):
+        # The reply preview is approved (idea 5), but only NotificationText may see reply text, and
+        # the operator can turn it off.
         self.assertNotRegex(code(SHARED / "UI/Kit/Platform.swift"), r"finalText|lastAnswer|\.text\b")
+        self.assertIn("showPreview", code(SHARED / "UI/Kit/NotificationText.swift"))
+        self.assertIn("notificationPreview", code(SHARED / "UI/Kit/Preferences.swift"))
 
     def test_bundle_metadata_and_logo_are_well_formed(self):
         info = plistlib.loads((MACOS / "Resources/Info.plist").read_bytes())

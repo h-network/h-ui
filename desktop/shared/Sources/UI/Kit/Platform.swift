@@ -59,9 +59,9 @@ enum Clipboard {
     }
 }
 
-/// Run-finished notifications. They say that a run ended and quote the
-/// operator's own prompt, never the reply: reply text does not belong on a lock
-/// screen or in Notification Centre.
+/// Run-finished notifications: the state, the pill count and a two-line preview of the reply.
+/// The preview can be switched off in the Connect sheet; iOS also applies the system's
+/// "Show Previews" setting on the lock screen.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
@@ -97,24 +97,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         #endif
     }
 
-    /// A run ended while the app was in the background.
-    func finished(agent: String, session: String, prompt: String?, outcome: String) {
+    /// A run ended while the app was in the background. Local only: nothing here is a push.
+    func finished(_ text: NotificationText.Content) {
         guard Preferences.notifications, !Self.isAppActive, available else { return }
         let content = UNMutableNotificationContent()
-        let quoted = prompt.map { "“" + String($0.prefix(60)).replacingOccurrences(of: "\n", with: " ") + ($0.count > 60 ? "…" : "") + "”" }
-        switch outcome {
-        case "completed":
-            content.title = "\(agent) finished"
-            content.body = quoted.map { "\($0) completed in \(session)." } ?? "A run completed in \(session)."
-        case "cancelled":
-            return
-        case "uncertain":
-            content.title = "\(agent) needs you"
-            content.body = "Run outcome uncertain — check status."
-        default:
-            content.title = "\(agent) could not finish"
-            content.body = quoted.map { "\($0) failed in \(session)." } ?? "A run failed in \(session)."
-        }
+        content.title = text.title
+        content.body = text.body
         content.sound = .default
         content.categoryIdentifier = Self.category
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

@@ -80,6 +80,28 @@ if let loop = FlowDiagram.parse("graph LR\n  A[Write code] --> B{Compiles?}\n  B
 }
 expect(FlowDiagram.parse("sequenceDiagram\n A->>B: hi") == nil, "other diagram types are not previewed")
 
+// MARK: Notification text
+
+do {
+    let reply = "## Result\n\nAll **CSP gates** pass under `default-src 'self'` and the contrast audit of the matte chips finished clean in both light and dark mode, with no regressions anywhere else."
+    let done = NotificationText.make(agent: "h-agent", session: "mac", prompt: "audit", outcome: "completed", pills: 4,
+                                     reply: reply, errorMessage: nil, showPreview: true)
+    expect(done?.title == "h-agent finished", "title says finished")
+    expect(done?.body.hasPrefix("Done · 4 pills — Result All CSP gates pass") == true, "state, pills and plain preview: \(done?.body ?? "nil")")
+    expect((done?.body.count ?? 999) < 200 && done?.body.hasSuffix("…") == true, "preview is cut at a word with an ellipsis")
+    expect(done?.body.contains("**") == false && done?.body.contains("`") == false, "markup is stripped from the preview")
+    let hidden = NotificationText.make(agent: "h-agent", session: "mac", prompt: "audit", outcome: "completed", pills: 4,
+                                       reply: reply, errorMessage: nil, showPreview: false)
+    expect(hidden?.body == "“audit” completed in mac.", "no reply text when the preview is off: \(hidden?.body ?? "nil")")
+    let failed = NotificationText.make(agent: "h-agent", session: "mac", prompt: "x", outcome: "failed", pills: 1,
+                                       reply: nil, errorMessage: "The provider rate-limited the request.", showPreview: true)
+    expect(failed?.body == "Failed · 1 pill — The provider rate-limited the request.", "failure carries the fixed reason")
+    expect(NotificationText.make(agent: "a", session: "s", prompt: nil, outcome: "cancelled", pills: 0, reply: nil, errorMessage: nil, showPreview: true) == nil,
+           "a stop the operator asked for is silent")
+    expect(NotificationText.make(agent: "a", session: "s", prompt: nil, outcome: "uncertain", pills: 0, reply: "secret", errorMessage: nil, showPreview: true)?.body
+           == "Run outcome uncertain — check status.", "uncertain never quotes text")
+}
+
 // MARK: History grouping
 
 do {

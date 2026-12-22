@@ -9,6 +9,11 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: notificationsKey) }
     }
 
+    static var notificationPreview: Bool {
+        get { UserDefaults.standard.object(forKey: "notificationPreview") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "notificationPreview") }
+    }
+
     /// The last address and certificate pin used, to pre-fill the Connect sheet. Neither is secret.
     static var lastServer: String {
         get { UserDefaults.standard.string(forKey: "lastServer") ?? "" }

@@ -53,7 +53,7 @@ Source layout: `desktop/shared/Sources/Core` (JSON, models, backend, controller,
 - The backend bearer is read from the Keychain, held by `HAgentBackend` and written only into the `Authorization` header of its own requests. It is never in a URL, a log or a view. Redirects from the agent are refused so the bearer cannot follow one to another host. TLS failures are never bypassed.
 - The server address must be `https://`. Plain `http://` is accepted only for `127.0.0.1` and `localhost`, to try a local agent. No user info, path or query.
 - A lost submission is never retried: a dropped connection or 5xx becomes an *uncertain* turn with the fixed "Run outcome unknown" text. A 409 busy from the agent is shown as busy. Status lookups happen only when the operator asks.
-- Notifications say that a run ended and quote the operator's own prompt. They never contain the reply.
+- Notifications are local only (no push). They carry the state, the pill count and a short plain-text preview of the reply (`Done · 4 pills — All CSP gates pass…`), built in one place (`NotificationText`). The preview can be switched off in the Connect sheet, and iOS also applies the system's *Show Previews* setting on the lock screen. A run the operator stopped is silent, and an *uncertain* run never quotes text.
 - The only preference stored outside the Keychain is the notifications switch (`UserDefaults`); the window frame is kept by AppKit.
 
 ## States

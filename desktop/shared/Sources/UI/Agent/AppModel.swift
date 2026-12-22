@@ -55,6 +55,9 @@ final class AppModel {
     /// Development driver only: asks the transcript to scroll away from the end.
     var scrollAwayRequest = 0
     #endif
+    var notificationPreview = Preferences.notificationPreview {
+        didSet { Preferences.notificationPreview = notificationPreview }
+    }
     var notificationsEnabled = Preferences.notifications {
         didSet { Preferences.notifications = notificationsEnabled }
     }
@@ -247,8 +250,16 @@ final class AppModel {
         chat.apply(event)
         Notifier.shared.badge(chat.activeTurn == nil ? 0 : 1, attention: pillState == .error)
         if case .turnTerminal(let turnID, let result, _) = event {
-            Notifier.shared.finished(agent: agentName, session: chat.snapshot?.startupSession ?? "",
-                                     prompt: lastPrompt, outcome: result.outcome)
+            var pills = 0
+            var reply: String?
+            for entry in chat.entries.reversed() {
+                if case .assistant(let turn) = entry, turn.turnID == turnID { pills = turn.steps.count; reply = turn.text; break }
+            }
+            if let text = NotificationText.make(agent: agentName, session: chat.snapshot?.startupSession ?? "", prompt: lastPrompt,
+                                                outcome: result.outcome, pills: pills, reply: reply, errorMessage: result.errorMessage,
+                                                showPreview: Preferences.notificationPreview) {
+                Notifier.shared.finished(text)
+            }
             Task {
                 await refreshUsage()
                 if result.outcome == "completed", let run = usage?.lastRun { chat.setUsage(turnID, UsageSummary.text(run)) }
