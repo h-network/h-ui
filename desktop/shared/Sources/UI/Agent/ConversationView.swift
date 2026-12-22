@@ -73,6 +73,16 @@ struct ConversationView: View {
             }
             // Following is decided when the reader's own scroll ends: at the end keeps following,
             // anywhere else stops. Growth of the content and programmatic scrolls never change it.
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { Keyboard.dismiss() })
+            .onReceive(Keyboard.willShow) { _ in
+                // The composer rises with the keyboard; keep the newest message in view.
+                guard following else { return }
+                Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    proxy.scrollTo("end", anchor: .bottom)
+                }
+            }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.visibleRect.maxY >= geometry.contentSize.height - 48
                     || geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height + geometry.contentInsets.bottom - 48

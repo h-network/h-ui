@@ -26,6 +26,19 @@ enum Platform {
     }
 }
 
+enum Keyboard {
+    /// Ends text entry in whatever field has focus (a no-op on the Mac).
+    @MainActor
+    static func dismiss() {
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
+    }
+
+    /// Posted when the on-screen keyboard is about to appear (never on the Mac).
+    static let willShow = NotificationCenter.default.publisher(for: Notification.Name("UIKeyboardWillShowNotification"))
+}
+
 enum Clipboard {
     static func copy(_ text: String) {
         #if canImport(AppKit)
