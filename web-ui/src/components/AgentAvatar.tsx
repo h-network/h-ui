@@ -24,48 +24,48 @@ function cliPalette(provider?: string | null): PaletteStops {
   switch ((provider || "").toLowerCase()) {
     case "claude":
       return {
-        s0: "#ffedd5",
-        s1: "#e87a52",
-        s2: "#b44323",
-        s3: "#7c2d12",
-        ink: "#1b0e0a",
+        s0: "#f5a587",
+        s1: "#d97757",
+        s2: "#9f4328",
+        s3: "#ffb89e",
+        ink: "#13161e",
         blush: "#fda4af",
       };
     case "codex":
       return {
-        s0: "#f3e8ff",
-        s1: "#a78bfa",
-        s2: "#6d28d9",
-        s3: "#3b0764",
-        ink: "#170c2b",
+        s0: "#c9b5ff",
+        s1: "#9670ff",
+        s2: "#5d39c7",
+        s3: "#d7c7ff",
+        ink: "#13161e",
         blush: "#f9a8d4",
       };
     case "agy":
     case "gemini":
       return {
-        s0: "#e0f2fe",
+        s0: "#8be0ff",
         s1: "#38bdf8",
-        s2: "#0284c7",
-        s3: "#0c4a6e",
-        ink: "#071829",
+        s2: "#0b74b8",
+        s3: "#b3ecff",
+        ink: "#13161e",
         blush: "#93c5fd",
       };
     case "grok":
       return {
-        s0: "#d1fae5",
-        s1: "#34d399",
-        s2: "#059669",
-        s3: "#064e3b",
-        ink: "#08241c",
+        s0: "#7bf0c4",
+        s1: "#2ec990",
+        s2: "#117a55",
+        s3: "#a8fae0",
+        ink: "#13161e",
         blush: "#fda4af",
       };
     default:
       return {
-        s0: "#e0f2fe",
+        s0: "#8be0ff",
         s1: "#38bdf8",
-        s2: "#0284c7",
-        s3: "#0c4a6e",
-        ink: "#071829",
+        s2: "#0b74b8",
+        s3: "#b3ecff",
+        ink: "#13161e",
         blush: "#93c5fd",
       };
   }
@@ -81,69 +81,84 @@ function stateCapPalette(mood: AvatarMood): {
   switch (mood) {
     case "working":
       return {
-        s0: "#e0f2fe",
-        s1: "#38bdf8",
-        s2: "#0284c7",
-        s3: "#075985",
-        stroke: "rgba(125, 211, 252, 0.56)",
+        s0: "#7ac6ff",
+        s1: "#0a84ff",
+        s2: "#004db3",
+        s3: "#a8d8ff",
+        stroke: "rgba(255, 255, 255, 0.42)",
       };
     case "waiting":
       return {
-        s0: "#fef3c7",
-        s1: "#f59e0b",
-        s2: "#b45309",
-        s3: "#78350f",
-        stroke: "rgba(252, 211, 77, 0.56)",
+        s0: "#ffd073",
+        s1: "#ff9f0a",
+        s2: "#ad5d00",
+        s3: "#ffe2a6",
+        stroke: "rgba(255, 255, 255, 0.40)",
       };
     case "success":
       return {
-        s0: "#dcfce7",
-        s1: "#4ade80",
-        s2: "#16a34a",
-        s3: "#14532d",
-        stroke: "rgba(134, 239, 172, 0.54)",
+        s0: "#72f5bc",
+        s1: "#22c55e",
+        s2: "#0f7a38",
+        s3: "#b3ffd9",
+        stroke: "rgba(255, 255, 255, 0.40)",
       };
     case "error":
       return {
-        s0: "#fee2e2",
-        s1: "#ef4444",
-        s2: "#b91c1c",
-        s3: "#450a0a",
+        s0: "#ff8c85",
+        s1: "#ff453a",
+        s2: "#a61b14",
+        s3: "#ffb8b3",
         stroke: "rgba(252, 165, 165, 0.56)",
       };
     default:
       return {
-        s0: "#ffffff",
-        s1: "#e2e8f0",
-        s2: "#94a3b8",
-        s3: "#64748b",
-        stroke: "rgba(255, 255, 255, 0.34)",
+        s0: "#79f298",
+        s1: "#30d158",
+        s2: "#158034",
+        s3: "#a5ffbe",
+        stroke: "rgba(255, 255, 255, 0.38)",
       };
   }
 }
 
-function PillMascotSvg(props: { mood: AvatarMood; provider?: string | null }) {
+function PillMascotSvg(props: {
+  mood: AvatarMood;
+  provider?: string | null;
+  compact?: boolean;
+}) {
   const uid = createUniqueId();
   const lId = `pl-${uid}`;
   const rId = `pr-${uid}`;
+  const gId = `pg-${uid}`;
+  const bId = `pb-${uid}`;
   const cId = `pc-${uid}`;
   const cli = () => cliPalette(props.provider);
   const st = () => stateCapPalette(props.mood);
 
   return (
-    <svg class="mascot-svg mascot-pill-svg" viewBox="0 0 160 100" aria-hidden="true">
+    <svg class="mascot-svg mascot-pill-svg hui-pill--gel" viewBox="0 0 160 100" aria-hidden="true">
       <defs>
         <linearGradient id={lId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color={cli().s0} />
-          <stop offset="42%" stop-color={cli().s1} />
-          <stop offset="85%" stop-color={cli().s2} />
+          <stop offset="46%" stop-color={cli().s1} />
+          <stop offset="84%" stop-color={cli().s2} />
           <stop offset="100%" stop-color={cli().s3} />
         </linearGradient>
         <linearGradient id={rId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color={st().s0} />
-          <stop offset="42%" stop-color={st().s1} />
-          <stop offset="85%" stop-color={st().s2} />
+          <stop offset="46%" stop-color={st().s1} />
+          <stop offset="84%" stop-color={st().s2} />
           <stop offset="100%" stop-color={st().s3} />
+        </linearGradient>
+        <linearGradient id={gId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72" />
+          <stop offset="56%" stop-color="#ffffff" stop-opacity="0.16" />
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+        </linearGradient>
+        <linearGradient id={bId} x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.40" />
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
         </linearGradient>
         <clipPath id={cId}>
           <rect x="24" y="20" width="112" height="56" rx="28" />
@@ -262,33 +277,59 @@ function PillMascotSvg(props: { mood: AvatarMood; provider?: string | null }) {
             <rect x="24" y="20" width="56" height="56" fill={`url(#${lId})`} />
             <rect x="80" y="20" width="56" height="56" fill={`url(#${rId})`} />
             <line
-              x1="80"
+              x1="79.2"
               y1="20"
-              x2="80"
+              x2="79.2"
               y2="76"
               stroke="#040912"
-              stroke-opacity="0.24"
-              stroke-width="2"
+              stroke-opacity="0.34"
+              stroke-width="2.2"
+            />
+            <line
+              x1="81.4"
+              y1="20"
+              x2="81.4"
+              y2="76"
+              stroke="#ffffff"
+              stroke-opacity="0.44"
+              stroke-width="1.4"
             />
             <rect
-              x="35"
-              y="26"
-              width="90"
-              height="10"
-              rx="5"
-              fill="#ffffff"
-              fill-opacity="0.38"
+              x="31"
+              y="23"
+              width="98"
+              height="22"
+              rx="11"
+              fill={`url(#${gId})`}
+            />
+            <Show when={!props.compact}>
+              <ellipse
+                cx="52"
+                cy="30"
+                rx="14"
+                ry="3.6"
+                fill="#ffffff"
+                fill-opacity="0.50"
+              />
+            </Show>
+            <rect
+              x="34"
+              y="66"
+              width="92"
+              height="7"
+              rx="3.5"
+              fill={`url(#${bId})`}
             />
           </g>
           <rect
-            x="24"
-            y="20"
-            width="112"
-            height="56"
-            rx="28"
+            x="24.6"
+            y="20.6"
+            width="110.8"
+            height="54.8"
+            rx="27.4"
             fill="none"
             stroke={st().stroke}
-            stroke-width="1.8"
+            stroke-width={props.compact ? "2.4" : "1.4"}
           />
 
           <Switch>
@@ -678,7 +719,11 @@ export function AgentAvatar(props: AgentAvatarProps) {
         when={style() === "pill"}
         fallback={<RoundMascotSvg mood={mood()} provider={props.provider} />}
       >
-        <PillMascotSvg mood={mood()} provider={props.provider} />
+        <PillMascotSvg
+          mood={mood()}
+          provider={props.provider}
+          compact={size() === "xs" || size() === "sm"}
+        />
       </Show>
       <Show when={style() === "round"}>
         <span class="mascot-ring" />

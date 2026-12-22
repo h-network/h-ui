@@ -1456,6 +1456,127 @@ textarea:focus-visible {
   background: var(--bg-surface);
 }
 
+/* ==========================================================================
+   HYBRID PILL SYSTEM (.gel focal identity/motion + .matte dense status pills)
+   Per docs/mockups/pill-hybrid (94512f6). Strict CSP; zero blur on scroll rows.
+   ========================================================================== */
+
+/* .gel — Focal Working chip, Activity Bottle vial, Composer progress strip, Mascot */
+.native-mac-shell .status-pill.is-working-pill {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: var(--gel-chip-shadow);
+}
+
+.native-mac-shell .composer-pill-strip {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: var(--gel-chip-shadow);
+}
+
+.native-mac-shell .cps-dot {
+  border-radius: var(--r-pill);
+  border: 0.5px solid rgba(255, 255, 255, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+.native-mac-shell .cps-dot.is-running {
+  background: linear-gradient(180deg, #7ac6ff 0%, #0a84ff 52%, #004db3 100%);
+}
+
+.native-mac-shell .cps-dot.is-settled {
+  background: linear-gradient(180deg, #72f5bc 0%, #22c55e 52%, #0f7a38 100%);
+}
+
+.native-mac-shell .cps-dot.is-failed {
+  background: linear-gradient(180deg, #ff8c85 0%, #ff453a 52%, #a61b14 100%);
+}
+
+.native-mac-shell .bottle-body {
+  border-radius: 12px 12px 16px 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 3px 0 8px rgba(255, 255, 255, 0.04), 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+.native-mac-shell .bottle-pill {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+
+.native-mac-shell .bottle-pill.is-falling {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 2px 7px rgba(10, 132, 255, 0.18);
+}
+
+.native-mac-shell .bottle-pill.is-failed-capsule {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 7px rgba(255, 69, 58, 0.18);
+}
+
+.native-mac-shell .mini-pill-dot {
+  border: 0.5px solid rgba(255, 255, 255, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+}
+
+.native-mac-shell .mini-pill-dot .mp-l {
+  background: linear-gradient(180deg, var(--cli-pill-top) 0%, var(--cli-pill-mid) 50%, var(--cli-pill-bot) 100%);
+  border-right: 0.5px solid rgba(0, 0, 0, 0.32);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r {
+  background: linear-gradient(180deg, #7ac6ff 0%, #0a84ff 50%, #004db3 100%);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r.is-ok {
+  background: linear-gradient(180deg, #79f298 0%, #30d158 50%, #158034 100%);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r.is-err {
+  background: linear-gradient(180deg, #ff8c85 0%, #ff453a 50%, #a61b14 100%);
+}
+
+.native-mac-shell .hnet-pill-logo.logo-hero {
+  filter: drop-shadow(0 2px 6px rgba(56, 189, 248, 0.22));
+}
+
+/* .matte — Soft-Touch Ceramic for dense status badges, diff deltas, history badges, recall segments (zero blur!) */
+.native-mac-shell .act-count-chip,
+.native-mac-shell .diff-delta-pill,
+.native-mac-shell .hd-inchat-pill,
+.native-mac-shell .session-pill,
+.native-mac-shell .readonly-pill,
+.native-mac-shell .status-pill:not(.is-working-pill),
+.native-mac-shell .chip-status,
+.native-mac-shell .meta-pill,
+.native-mac-shell .usage-kv-chip,
+.native-mac-shell .jump-latest-btn {
+  background-image: var(--matte-surface-grad);
+  box-shadow: var(--matte-bevel-shadow);
+}
+
+.native-mac-shell .jump-latest-btn {
+  box-shadow: var(--matte-bevel-shadow), var(--shadow-float);
+}
+
+.native-mac-shell .cli-dot-badge {
+  background: linear-gradient(180deg, var(--cli-pill-top) 0%, var(--cli-pill-mid) 55%, var(--cli-pill-bot) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+.native-mac-shell .pc-pill.fill-ok {
+  background: var(--matte-surface-grad), linear-gradient(90deg, var(--cli-pill-mid) 46%, var(--ok) 54%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 1.5px rgba(0, 0, 0, 0.20);
+}
+
+.native-mac-shell .pc-pill.fill-sky {
+  background: var(--matte-surface-grad), linear-gradient(90deg, var(--cli-pill-mid) 46%, var(--accent) 54%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 1.5px rgba(0, 0, 0, 0.20);
+}
+
+/* Tiny Gel mascot (<24px): drop drop-shadow blur per Hybrid Pill contrast rule #3 */
+.mascot-style-pill.mascot-size-xs .mascot-svg,
+.mascot-style-pill.mascot-size-sm .mascot-svg {
+  filter: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .turn-diff-chev {
     transition: none !important;
@@ -1628,6 +1749,127 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* ==========================================================================
+   HYBRID PILL SYSTEM (.gel focal identity/motion + .matte dense status pills)
+   Per docs/mockups/pill-hybrid (94512f6). Strict CSP; zero blur on scroll rows.
+   ========================================================================== */
+
+/* .gel — Focal Working chip, Activity Bottle vial, Composer progress strip, Mascot */
+.native-mac-shell .status-pill.is-working-pill {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: var(--gel-chip-shadow);
+}
+
+.native-mac-shell .composer-pill-strip {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: var(--gel-chip-shadow);
+}
+
+.native-mac-shell .cps-dot {
+  border-radius: var(--r-pill);
+  border: 0.5px solid rgba(255, 255, 255, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+.native-mac-shell .cps-dot.is-running {
+  background: linear-gradient(180deg, #7ac6ff 0%, #0a84ff 52%, #004db3 100%);
+}
+
+.native-mac-shell .cps-dot.is-settled {
+  background: linear-gradient(180deg, #72f5bc 0%, #22c55e 52%, #0f7a38 100%);
+}
+
+.native-mac-shell .cps-dot.is-failed {
+  background: linear-gradient(180deg, #ff8c85 0%, #ff453a 52%, #a61b14 100%);
+}
+
+.native-mac-shell .bottle-body {
+  border-radius: 12px 12px 16px 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 3px 0 8px rgba(255, 255, 255, 0.04), 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+.native-mac-shell .bottle-pill {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+
+.native-mac-shell .bottle-pill.is-falling {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 2px 7px rgba(10, 132, 255, 0.18);
+}
+
+.native-mac-shell .bottle-pill.is-failed-capsule {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 7px rgba(255, 69, 58, 0.18);
+}
+
+.native-mac-shell .mini-pill-dot {
+  border: 0.5px solid rgba(255, 255, 255, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+}
+
+.native-mac-shell .mini-pill-dot .mp-l {
+  background: linear-gradient(180deg, var(--cli-pill-top) 0%, var(--cli-pill-mid) 50%, var(--cli-pill-bot) 100%);
+  border-right: 0.5px solid rgba(0, 0, 0, 0.32);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r {
+  background: linear-gradient(180deg, #7ac6ff 0%, #0a84ff 50%, #004db3 100%);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r.is-ok {
+  background: linear-gradient(180deg, #79f298 0%, #30d158 50%, #158034 100%);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r.is-err {
+  background: linear-gradient(180deg, #ff8c85 0%, #ff453a 50%, #a61b14 100%);
+}
+
+.native-mac-shell .hnet-pill-logo.logo-hero {
+  filter: drop-shadow(0 2px 6px rgba(56, 189, 248, 0.22));
+}
+
+/* .matte — Soft-Touch Ceramic for dense status badges, diff deltas, history badges, recall segments (zero blur!) */
+.native-mac-shell .act-count-chip,
+.native-mac-shell .diff-delta-pill,
+.native-mac-shell .hd-inchat-pill,
+.native-mac-shell .session-pill,
+.native-mac-shell .readonly-pill,
+.native-mac-shell .status-pill:not(.is-working-pill),
+.native-mac-shell .chip-status,
+.native-mac-shell .meta-pill,
+.native-mac-shell .usage-kv-chip,
+.native-mac-shell .jump-latest-btn {
+  background-image: var(--matte-surface-grad);
+  box-shadow: var(--matte-bevel-shadow);
+}
+
+.native-mac-shell .jump-latest-btn {
+  box-shadow: var(--matte-bevel-shadow), var(--shadow-float);
+}
+
+.native-mac-shell .cli-dot-badge {
+  background: linear-gradient(180deg, var(--cli-pill-top) 0%, var(--cli-pill-mid) 55%, var(--cli-pill-bot) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+.native-mac-shell .pc-pill.fill-ok {
+  background: var(--matte-surface-grad), linear-gradient(90deg, var(--cli-pill-mid) 46%, var(--ok) 54%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 1.5px rgba(0, 0, 0, 0.20);
+}
+
+.native-mac-shell .pc-pill.fill-sky {
+  background: var(--matte-surface-grad), linear-gradient(90deg, var(--cli-pill-mid) 46%, var(--accent) 54%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 1.5px rgba(0, 0, 0, 0.20);
+}
+
+/* Tiny Gel mascot (<24px): drop drop-shadow blur per Hybrid Pill contrast rule #3 */
+.mascot-style-pill.mascot-size-xs .mascot-svg,
+.mascot-style-pill.mascot-size-sm .mascot-svg {
+  filter: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4904,6 +5146,127 @@ kbd, .kbd-chip {
   :root[data-theme="dark"] .workspace-shell.native-mac-shell {
     --bg-canvas: #000000;
   }
+}
+
+/* ==========================================================================
+   HYBRID PILL SYSTEM (.gel focal identity/motion + .matte dense status pills)
+   Per docs/mockups/pill-hybrid (94512f6). Strict CSP; zero blur on scroll rows.
+   ========================================================================== */
+
+/* .gel — Focal Working chip, Activity Bottle vial, Composer progress strip, Mascot */
+.native-mac-shell .status-pill.is-working-pill {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: var(--gel-chip-shadow);
+}
+
+.native-mac-shell .composer-pill-strip {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: var(--gel-chip-shadow);
+}
+
+.native-mac-shell .cps-dot {
+  border-radius: var(--r-pill);
+  border: 0.5px solid rgba(255, 255, 255, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+.native-mac-shell .cps-dot.is-running {
+  background: linear-gradient(180deg, #7ac6ff 0%, #0a84ff 52%, #004db3 100%);
+}
+
+.native-mac-shell .cps-dot.is-settled {
+  background: linear-gradient(180deg, #72f5bc 0%, #22c55e 52%, #0f7a38 100%);
+}
+
+.native-mac-shell .cps-dot.is-failed {
+  background: linear-gradient(180deg, #ff8c85 0%, #ff453a 52%, #a61b14 100%);
+}
+
+.native-mac-shell .bottle-body {
+  border-radius: 12px 12px 16px 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 3px 0 8px rgba(255, 255, 255, 0.04), 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+.native-mac-shell .bottle-pill {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+
+.native-mac-shell .bottle-pill.is-falling {
+  background: var(--gel-chip-bg);
+  border-color: var(--gel-chip-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 2px 7px rgba(10, 132, 255, 0.18);
+}
+
+.native-mac-shell .bottle-pill.is-failed-capsule {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 7px rgba(255, 69, 58, 0.18);
+}
+
+.native-mac-shell .mini-pill-dot {
+  border: 0.5px solid rgba(255, 255, 255, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+}
+
+.native-mac-shell .mini-pill-dot .mp-l {
+  background: linear-gradient(180deg, var(--cli-pill-top) 0%, var(--cli-pill-mid) 50%, var(--cli-pill-bot) 100%);
+  border-right: 0.5px solid rgba(0, 0, 0, 0.32);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r {
+  background: linear-gradient(180deg, #7ac6ff 0%, #0a84ff 50%, #004db3 100%);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r.is-ok {
+  background: linear-gradient(180deg, #79f298 0%, #30d158 50%, #158034 100%);
+}
+
+.native-mac-shell .mini-pill-dot .mp-r.is-err {
+  background: linear-gradient(180deg, #ff8c85 0%, #ff453a 50%, #a61b14 100%);
+}
+
+.native-mac-shell .hnet-pill-logo.logo-hero {
+  filter: drop-shadow(0 2px 6px rgba(56, 189, 248, 0.22));
+}
+
+/* .matte — Soft-Touch Ceramic for dense status badges, diff deltas, history badges, recall segments (zero blur!) */
+.native-mac-shell .act-count-chip,
+.native-mac-shell .diff-delta-pill,
+.native-mac-shell .hd-inchat-pill,
+.native-mac-shell .session-pill,
+.native-mac-shell .readonly-pill,
+.native-mac-shell .status-pill:not(.is-working-pill),
+.native-mac-shell .chip-status,
+.native-mac-shell .meta-pill,
+.native-mac-shell .usage-kv-chip,
+.native-mac-shell .jump-latest-btn {
+  background-image: var(--matte-surface-grad);
+  box-shadow: var(--matte-bevel-shadow);
+}
+
+.native-mac-shell .jump-latest-btn {
+  box-shadow: var(--matte-bevel-shadow), var(--shadow-float);
+}
+
+.native-mac-shell .cli-dot-badge {
+  background: linear-gradient(180deg, var(--cli-pill-top) 0%, var(--cli-pill-mid) 55%, var(--cli-pill-bot) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+.native-mac-shell .pc-pill.fill-ok {
+  background: var(--matte-surface-grad), linear-gradient(90deg, var(--cli-pill-mid) 46%, var(--ok) 54%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 1.5px rgba(0, 0, 0, 0.20);
+}
+
+.native-mac-shell .pc-pill.fill-sky {
+  background: var(--matte-surface-grad), linear-gradient(90deg, var(--cli-pill-mid) 46%, var(--accent) 54%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 1.5px rgba(0, 0, 0, 0.20);
+}
+
+/* Tiny Gel mascot (<24px): drop drop-shadow blur per Hybrid Pill contrast rule #3 */
+.mascot-style-pill.mascot-size-xs .mascot-svg,
+.mascot-style-pill.mascot-size-sm .mascot-svg {
+  filter: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
