@@ -1247,9 +1247,20 @@ textarea:focus-visible {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-primary);
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-block .rich-toolbar-left {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.diff-block .rich-badge {
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
