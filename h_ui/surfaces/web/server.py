@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl
 
 from h_ui.core import ControllerError
 from .events import encode
-from .gateway import BASE, PUBLIC, READS, WRITES, Connection, translate
+from .gateway import connect, translate
 from .policy import Problem, Session, require
 
 SECURITY = {
@@ -169,20 +169,21 @@ class Handler(BaseHTTPRequestHandler):
         path, sep, raw = self.path.partition("?")
         require(re.fullmatch(r"/[a-zA-Z0-9/._-]*", path) and "//" not in path and ".." not in path)
         self._origin(path not in ASSETS or self.command != "GET")
-        action = path.removeprefix(BASE) if path.startswith(BASE) else None
-        if path in ASSETS or path == "/api/connections" or action in READS:
+        conn = self.server.connection
+        action = path.removeprefix(conn.base) if path.startswith(conn.base) else None
+        if path in ASSETS or path == "/api/connections" or action in conn.reads:
             methods = ("GET",)
         elif path == "/api/session":
             methods = ("POST", "GET", "DELETE")
-        elif action in WRITES:
+        elif action in conn.writes:
             methods = ("POST",)
         else:
             raise Problem(404, "not_found", "Not found.")
         if self.command not in methods:
             raise Problem(405, "method", "Method unavailable.")
-        require(not sep or (raw and action in ("events", "history") and "#" not in raw
+        require(not sep or (raw and action in conn.queries and "#" not in raw
                             and not re.search(r"%(?![a-fA-F0-9]{2})", raw)))
-        query = _object(parse_qsl(raw, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=2))
+        query = _object(parse_qsl(raw, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=conn.max_fields))
         data = self._body(action == "send")
         if path in ASSETS:
             payload, mime = self.server.assets[path]
@@ -203,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(204, None, self.server.cookie.format("") + "; Max-Age=0")
             return self._json(200, {"csrf": csrf})
         if path == "/api/connections":
-            return self._json(200, {"connections": [PUBLIC]})
+            return self._json(200, {"connections": [conn.public]})
         if action == "events":
             return self._events(sid, query)
         # Reserve capacity for cancellation even when slow history reads are pending.
@@ -277,7 +278,7 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
         self.address_family = socket.AF_INET6 if host == "::1" else socket.AF_INET
         self.authority = ("[::1]" if host == "::1" else host) + (f":{port}" if port != (443 if self.scheme == "https" else 80) else "")
         self.origin = self.scheme + "://" + self.authority
-        self.connection = Connection(config)
+        self.connection = connect(config)
         try:
             super().__init__(config.bind, Handler)
         except Exception:

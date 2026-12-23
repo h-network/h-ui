@@ -1,0 +1,431 @@
+"""Loopback HTTP/SSE integration with the pinned mesh protocol. No real office."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from h_ui.surfaces.web.policy import Config
+from h_ui.surfaces.web.server import Server
+from tests.test_web_gateway import Browser, environment, frame, key, serve, until
+from tools.web_office_fixture import FakeOffice
+
+C = "/api/connections/office/"
+
+
+def wait(predicate):
+    for _ in range(200):
+        if predicate():
+            return
+        time.sleep(.02)
+    raise AssertionError("office condition did not settle")
+
+
+class WebOffice(unittest.TestCase):
+    def setUp(self):
+        self.o = FakeOffice()
+        self.addCleanup(self.o.close)
+        self.o.add_live("eve")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.start("alice")
+        self.addCleanup(self.close)
+
+    def start(self, lead=None):
+        self.env = environment(self.tmp.name, self.o.url, self.o.token)
+        if lead:
+            self.env["H_UI_WEB_OFFICE_LEAD"] = lead
+        self.ctx = serve(self.env)
+        self.s = self.ctx.__enter__()
+        self.b = Browser(self.env["H_UI_WEB_BIND"])
+        self.b.login(self.env["H_UI_WEB_LAUNCH_TOKEN"])
+
+    def close(self):
+        if self.ctx:
+            self.ctx.__exit__(None, None, None)
+            self.ctx = None
+
+    def snapshot(self):
+        return self.b.call(C + "snapshot")
+
+    def payload(self, **kw):
+        return dict(revision=self.snapshot()["revision"], dedup_key=key(), **kw)
+
+    def send(self, agent="eve", prompt="hello", status=202):
+        return self.b.call(C + "send", self.payload(agent=agent, text=prompt), status=status)
+
+    def change(self, action, route="admin", status=202, **fields):
+        data = self.payload(action=action, confirmed=True, **fields)
+        return self.b.call(C + route, data, status=status)
+
+    def stream(self, after=None, headers=None):
+        stream = self.b.open(C + "events?after=" + (after or self.snapshot()["cursor"]), headers=headers)
+        self.assertEqual(stream.status, 200)
+        self.addCleanup(stream.close)
+        return stream
+
+    def test_discovery_actions_and_browser_policy(self):
+        self.assertEqual(self.b.call("/api/connections")["connections"],
+                         [dict(id="office", kind="h-mesh", label=self.o.office)])
+        snap = self.snapshot()
+        self.assertEqual({a["name"] for a in snap["agents"]}, {"alice", "bob", "eve"})
+        self.assertNotIn("private-account", str(snap))
+        with self.b.open(C + "snapshot") as r:
+            self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
+            self.assertEqual(r.headers["Cache-Control"], "no-store")
+        for h in ({"Host": "invalid"}, {"Origin": "https://invalid"}, {"X-H-UI-CSRF": None}):
+            self.b.call(C + "send", self.payload(text="hello", agent="eve"), headers=h, status=403)
+        for path in ("providers", "accounts", "offices", "memory", "audit", "envelopes", "broadcast",
+                     "terminal", "contexts", "agents", "cli"):
+            self.b.call(C + path, {}, status=404)
+        self.b.call("/api/connections/agent/snapshot", status=404)
+        self.b.call(C + "send", self.payload(agent="bob", text="hello", kind="Command"), status=400)
+        self.b.call(C + "ticket", method="DELETE", status=405)
+        self.change("delete", "ticket", agent="bob", status=400)
+        self.change("retitle", "ticket", agent="bob", status=400)
+        for agent in ("all", "host", "api", "a/b", "eve?token=foo", "missing"):
+            self.send(agent, status=403)
+        self.assertFalse(self.o.writes)
+
+    def test_invalid_identity_and_startup_grants_fail_closed(self):
+        self.o.grants.remove("events_stream")
+        with self.assertRaises(ValueError):
+            Server(Config.load(environment(self.tmp.name, self.o.url, self.o.token)))
+        self.o.grants.add("events_stream")
+        self.o.office = "different/office"
+        self.b.call(C + "snapshot", status=403)
+        self.assertTrue(self.s.connection.feed.closed)
+
+    def test_grant_revocation_hides_and_refuses_actions(self):
+        self.o.grants.difference_update({"coops", "agents_admin", "alerts", "messages_feed", "board_write"})
+        snap = self.snapshot()
+        self.assertEqual(set(snap["actions"]), {"board", "delivery"})
+        self.assertNotIn("hire_models", snap)
+        self.assertFalse(any(t["actions"] for t in snap["agents"]))
+        for read in ("coops", "alerts", "conversations"):
+            self.b.call(C + read, status=403)
+        for op in ("pause", "resume", "retire", "hire", "coop_create", "coop_revoke"):
+            self.change(op, status=403)
+        self.change("create", "ticket", status=403)
+        self.send(status=403)
+        self.assertFalse(self.o.writes)
+
+    def test_send_double_tap_restart_and_private_checkpoint(self):
+        body = self.payload(agent="eve", text="private-text")
+        def submit(_):
+            return self.b.call(C + "send", body, status=202)
+        with ThreadPoolExecutor(2) as pool:
+            a, b = pool.map(submit, range(2))
+        self.assertEqual(a, b)
+        self.assertEqual(len(self.o.posts), 1)
+        agent, claim, payload = self.o.posts[0]
+        self.assertEqual(agent, "eve")
+        self.assertRegex(claim, "^[a-f0-9]{32}$")
+        self.assertEqual(set(payload), {"kind", "payload"})
+        self.assertEqual(payload["kind"], "Message")
+        self.b.call(C + "send", dict(body, agent="alice"), status=409)
+        self.close()
+        self.start()
+        self.assertEqual(submit(None), a)
+        self.assertEqual(len(self.o.posts), 1)
+        state, = Path(self.tmp.name).rglob("*.json")
+        self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(any(v in state.read_text() for v in ("private-text", self.o.token)))
+
+    def test_unknown_admission_and_reservation_are_never_replayed(self):
+        for fault, status in (("lost_202", 503), ("unknown_outcome", 503), ("409", 409)):
+            body = self.payload(agent="bob", text=fault)
+            self.o.faults.append(fault)
+            result = self.b.call(C + "send", body, status=status)
+            self.assertEqual(result["error"]["code"], "admission_unknown")
+            self.b.call(C + "send", body, status=409)
+        self.assertEqual(len(self.o.posts), 3)
+        self.assertEqual({r["phase"] for r in self.snapshot()["turns"]}, {"admission_unknown"})
+
+    def test_mixed_feed_separate_from_verified_chat_and_delivery(self):
+        stream = self.stream()
+        tid = self.send("bob")["turn_id"]
+        sid = next(iter(self.o.admissions.values()))[2]["stream_id"]
+        self.o.reply("alice", "unverified", sid, feed_only=True)
+        self.o.reply("bob", "x" * 17000, sid)
+        events = [frame(stream) for _ in range(3)]
+        chats = [d for _, k, d in events if k == "message" and "turn_id" in d]
+        self.assertEqual([(m["turn_id"], len(m["text"])) for m in chats], [(tid, 17000)])
+        self.assertNotIn("unverified", str(chats))
+        page = self.b.call(C + "conversations?limit=1")
+        self.assertEqual(page["messages"][0]["text"], "unverified")
+        page = self.b.call(C + "conversations?after=" + page["next_cursor"])
+        msg = page["messages"][0]
+        self.assertEqual(len(msg["text"]), 16384)
+        self.assertEqual(set(msg), {"from", "to", "ts", "stream_id", "correlation_id", "in_reply_to", "text"})
+        self.b.call(C + "delivery?stream_id=" + msg["stream_id"])
+        self.b.call(C + "delivery?stream_id=" + key(), status=403)
+        self.assertEqual(self.b.call(C + "delivery?turn_id=" + tid)["state"], "delivered")
+        self.assertEqual(len(self.b.call(C + "history?agent=bob")["turns"]), 2)
+
+    def test_live_follow_stop_and_terminal_without_final(self):
+        stream = self.stream()
+        tid = self.send()["turn_id"]
+        sid = next(iter(self.o.admissions.values()))[2]["stream_id"]
+        self.o.run("eve", key(), "assistant.delta", 1, text="foreign")
+        self.o.run("eve", sid, "assistant.delta", 1, text="draft")
+        self.o.run("eve", sid, "assistant.delta", 1, text="duplicate")
+        self.o.run("eve", sid, "tool.started", 2, tool="Read", call_id="abc", args="hidden")
+        self.assertEqual(frame(stream)[2]["text"], "draft")
+        tool = frame(stream)[2]
+        self.assertEqual(tool["tool"], "Read")
+        self.assertNotIn("args", tool)
+        self.b.call(C + "stop", dict(turn_id=key()), status=403)
+        self.b.call(C + "stop", dict(turn_id=tid), status=202)
+        self.b.call(C + "stop", dict(turn_id=tid), status=409)
+        self.assertEqual(self.o.writes[-1][1], f"/agents/eve/runs/{sid}/cancel")
+        self.o.run("eve", sid, "run.completed", 3, text="not authoritative")
+        event = frame(stream)[2]
+        self.assertEqual(event["phase"], "reply_unavailable")
+        self.assertNotIn("text", event)
+        self.o.reply("eve", "full answer", sid)
+        wait(lambda: self.snapshot()["turns"][-1]["phase"] == "answered")
+
+    def test_private_context_history_pagination_and_stale_cursor(self):
+        self.send()
+        ctx = self.o.posts[-1][2]["payload"]["context"]
+        self.o.add_history("eve", "foreign", "user", "hidden")
+        for n in range(5):
+            self.o.add_history("eve", ctx, "user", str(n))
+        url = C + "history?agent=eve&limit=2"
+        first = self.b.call(url)
+        self.assertEqual([r["content"] for r in first["turns"]], ["3", "4"])
+        before = first["next_cursor"]
+        self.assertEqual(self.b.call(url + "&before=" + before)["turns"][0]["content"], "1")
+        self.b.call(C + "history?agent=bob&before=" + before, status=409)
+        self.b.call(url + "&context=foreign", status=400)
+        self.o.add_history("eve", ctx, "assistant", "new")
+        self.b.call(url + "&before=" + before, status=409)
+
+    def test_event_resume_presence_alert_and_stale_browser_cursor(self):
+        stream = self.stream()
+        self.o.presence("alice", "working")
+        pos, kind, event = frame(stream)
+        self.assertEqual((kind, event["presence"]["state"]), ("presence", "working"))
+        stream.close()
+        aid = self.o.alert("alice")
+        wait(lambda: self.snapshot()["cursor"] != pos)
+        stream = self.stream(headers={"Last-Event-ID": pos})
+        self.assertEqual(until(stream, "alert")[-1][2]["alert_id"], aid)
+        self.assertEqual(self.b.call(C + "alerts?limit=1")["alerts"][0]["alert_id"], aid)
+        self.assertEqual(frame(self.stream("a"*24 + ":0"))[1], "reset")
+
+    def test_410_uses_first_watermark_and_restores_owned_run(self):
+        self.send()
+        sid = next(iter(self.o.admissions.values()))[2]["stream_id"]
+        self.o.presence("alice", "working")
+        wait(lambda: self.s.connection.after is not None)
+        stream = self.stream()
+        self.o.publish("/agents/eve/runs", event="run", agent="eve", stream_id=sid,
+                       type="assistant.delta", sequence=1, text="retained")
+        def during(o):
+            o.presence("bob", "working")
+        self.o.on_resync = during
+        self.o.disconnect(stale=True)
+        until(stream, "reset")
+        wait(lambda: len(self.o.streams) >= 4)
+        self.assertIn(("/events/stream", "1-0"), self.o.streams)
+        self.assertEqual(self.snapshot()["turns"][-1]["draft"], "retained")
+        self.assertEqual(len(self.o.posts), 1)
+        self.assertTrue(any(p.startswith("/deliveries/") for _, p in self.o.calls))
+
+    def test_410_null_watermark_omits_resume(self):
+        self.o.null_watermark = True
+        self.o.disconnect(stale=True)
+        wait(lambda: len(self.o.streams) >= 3)
+        self.assertEqual(self.o.stream_requests[-1], ("/events/stream", None, None))
+        self.assertTrue(any(p.startswith("/messages?") for _, p in self.o.calls))
+
+    def test_create_queue_then_note_hold_reopen_cancel(self):
+        new = self.change("create", "ticket", agent="bob", title="Task", description="Check", priority="urgent")
+        self.assertEqual(new["phase"], "queued")
+        self.assertEqual(self.b.call(C + "delivery?turn_id=" + new["turn_id"])["state"], "queued")
+        self.o.materialize_tickets()
+        self.assertEqual(len(self.b.call(C + "board")["agents"]), 3)
+        board = self.b.call(C + "board?agent=bob")["agents"][0]
+        self.assertEqual(board["todo"][0]["priority"], "urgent")
+        args = dict(agent="bob", ticket_id=new["ticket_id"])
+        self.change("note", "ticket", 400, **args, text="x"*2001)
+        self.change("hold", "ticket", 400, **args, authority="no")
+        for action, extra, state in (("note", dict(text="note"), "todo"), ("hold", dict(reason="wait"), "hold"),
+                                     ("reopen", dict(todo=True), "todo"), ("cancel", {}, "done")):
+            result = self.change(action, "ticket", 200, **args, **extra)
+            self.assertEqual(result["state"], state)
+            self.assertEqual(result["ticket"]["notes"][0]["text"], "note")
+        self.change("cancel", "ticket", 409, **args)
+
+    def test_lost_create_does_not_duplicate_unmaterialized_ticket(self):
+        data = self.payload(action="create", confirmed=True, agent="alice", title="Task", description="Test")
+        self.o.faults.append("lost_202")
+        error = self.b.call(C + "ticket", data, status=503)["error"]
+        self.assertEqual(error["code"], "admission_unknown")
+        self.assertEqual(error["ticket_id"], self.o.pending_tickets[0]["id"])
+        self.b.call(C + "ticket", data, status=409)
+        self.b.call(C + "ticket", dict(data, dedup_key=key()), status=409)
+        self.assertEqual(len(self.o.pending_tickets), 1)
+        self.o.materialize_tickets()
+        self.assertEqual(self.b.call(C + "board?agent=alice")["agents"][0]["todo"][0]["id"], error["ticket_id"])
+
+    def test_admin_current_grants_confirmation_and_queued_hire_retire(self):
+        common = dict(agent="charlie", cli="claude")
+        for extra in (dict(cli="bad"), dict(port_type="api"), dict(provider="x"), dict(account="x"),
+                      dict(profile="x"), dict(cwd="/"), dict(effort="max"), dict(model="unlisted"),
+                      dict(port_type="tmux", model="local-model")):
+            self.change("hire", status=400, **(common | extra))
+        body = self.payload(action="hire", confirmed=True, **common, model="local-model", effort="high")
+        self.b.call(C + "admin", dict(body, confirmed=False), status=400)
+        self.assertFalse(self.o.writes)
+        self.assertEqual(self.b.call(C + "admin", body, status=202)["phase"], "queued")
+        self.b.call(C + "admin", body, status=409)
+        self.assertEqual(self.o.agents["charlie"]["port_type"], "headless")
+        self.change("retire", agent="charlie", typed_name=" charlie", status=400)
+        self.change("retire", agent="charlie", typed_name="charlie")
+        self.assertNotIn("charlie", self.o.agents)
+        self.assertEqual(len(self.o.writes), 2)
+        stale = self.payload(action="hire", confirmed=True, **common)
+        self.o.grants.remove("agents_admin")
+        self.b.call(C + "admin", stale, status=403)
+        self.assertEqual(len(self.o.writes), 2)
+
+    def test_configured_api_missing_and_conflicting_lead(self):
+        for who in ("host", "all", "api", "alice", "relay", "other"):
+            self.change("retire", agent=who, typed_name=who, status=403)
+        self.o.lead = "bob"
+        self.change("retire", agent="eve", typed_name="eve", status=403)
+        self.close()
+        self.start()
+        self.change("retire", agent="bob", typed_name="bob", status=403)
+        self.assertTrue(any("retire" in t["actions"] for t in self.snapshot()["agents"]))
+        for self.o.lead in (None, "missing", "api"):
+            self.assertFalse(any("retire" in t["actions"] for t in self.snapshot()["agents"]))
+            self.change("retire", agent="bob", typed_name="bob", status=403)
+        self.assertFalse(self.o.writes)
+
+    def test_pause_resume_and_conflict_no_automatic_replay(self):
+        for action, paused in (("pause", True), ("resume", False)):
+            self.change(action, agent="bob")
+            target = next(t for t in self.snapshot()["agents"] if t["name"] == "bob")
+            self.assertEqual(target["paused"], paused)
+            dest, claim, body = self.o.posts[-1]
+            self.assertEqual(dest, "host")
+            self.assertTrue(claim)
+            self.assertEqual(body["kind"], "PauseAgent" if paused else "ResumeAgent")
+        self.o.faults.append("409")
+        result = self.change("pause", agent="bob", status=409)
+        self.assertEqual(result["error"]["code"], "admission_unknown")
+        self.assertEqual(len(self.o.posts), 3)
+
+    def test_coop_token_is_single_response_only(self):
+        body = self.payload(action="coop_create", participant="partner", confirmed=True)
+        output = io.StringIO()
+        with redirect_stderr(output), redirect_stdout(output):
+            with self.b.open(C + "admin", body) as response:
+                self.assertEqual(response.status, 201)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                created = json.loads(response.read())
+            token = created.pop("token")
+            self.assertTrue(token.startswith("coop." + created["id"] + "."))
+            duplicate = self.b.call(C + "admin", body, status=409)
+            meta = self.b.call(C + "coops")
+            self.assertEqual(meta["coops"], [created])
+            revoked = self.change("coop_revoke", status=200, token_id=created["id"])
+            self.assertTrue(revoked["revoked"])
+            self.assertEqual(self.b.call(C + "coops"), {"coops": []})
+            self.close()
+            self.start("alice")
+            again = self.b.call(C + "admin", body, status=409)
+        private = [p.read_text() for p in Path(self.tmp.name).rglob("*.json")]
+        public = [str(x) for x in (self.snapshot(), meta, duplicate, again, self.o.calls, output.getvalue())]
+        self.assertFalse(any(token in s for s in private + public))
+        self.assertEqual(len(self.o.writes), 2)
+
+    def test_lost_coop_secret_fails_closed(self):
+        self.o.faults.append("lost_201")
+        data = self.payload(action="coop_create", participant="partner", confirmed=True)
+        result = self.b.call(C + "admin", data, status=503)
+        self.assertEqual(result["error"]["code"], "admission_unknown")
+        self.b.call(C + "admin", data, status=409)
+        self.assertEqual(len(self.o.writes), 1)
+        self.assertNotIn("token", self.b.call(C + "coops")["coops"][0])
+
+    def test_immediate_reply_and_run_before_202(self):
+        self.o.faults.append("early_reply")
+        self.send("bob")
+        wait(lambda: self.snapshot()["turns"][0]["phase"] == "answered")
+        self.o.faults.append("early_run")
+        self.send()
+        wait(lambda: self.snapshot()["turns"][-1].get("draft") == "early")
+
+    def test_isolated_launch_ready_lead_and_clean_shutdown(self):
+        self.close()
+        env = environment(self.tmp.name, self.o.url, self.o.token)
+        env["H_UI_WEB_OFFICE_LEAD"] = "alice"
+        code = ("import sys,runpy;sys.path.insert(0,sys.argv[1]);"
+                "runpy.run_module('h_ui.surfaces.web',run_name='__main__')")
+        with subprocess.Popen([sys.executable, "-I", "-c", code, str(Path(__file__).resolve().parents[1])],
+                              env=env, cwd=self.tmp.name, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                self.assertTrue(child.stdout.readline() == b"READY\n")
+                b = Browser(env["H_UI_WEB_BIND"])
+                b.login(env["H_UI_WEB_LAUNCH_TOKEN"])
+                snap = b.call(C + "snapshot")
+                self.assertEqual({a["name"] for a in snap["agents"] if "retire" in a["actions"]}, {"bob", "eve"})
+                with b.open(C + "admin", dict(action="coop_create", participant="partner",
+                            confirmed=True, revision=snap["revision"], dedup_key=key())) as r:
+                    self.assertEqual(r.status, 201)
+                    self.assertTrue("token" in json.loads(r.read()))
+                child.terminate()
+                out, err = child.communicate(timeout=4)
+                self.assertEqual(child.returncode, 0)
+                self.assertFalse(out or err)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_invalid_lead_hire_null_and_disallowed_model(self):
+        self.close()
+        self.start("not a colleague")
+        self.change("retire", agent="eve", typed_name="eve", status=403)
+        self.change("hire", agent=None, cli="claude", status=403)
+        self.o.agents["eve"]["capabilities"]["tuning"]["model"] = dict(mode="none", choices=["unused"])
+        self.change("hire", agent="charlie", cli="claude", model="unused", status=400)
+        self.assertFalse(self.o.writes)
+
+    def test_state_failure_prevents_writes(self):
+        file = self.s.connection.journal.path
+        file.unlink()
+        file.symlink_to("no-such-state")
+        self.assertEqual(self.send(status=503)["error"]["code"], "state_failed")
+        self.assertFalse(self.o.writes)
+
+    def test_stop_grant_is_rechecked_and_non_live_target_refused(self):
+        tmux = self.send("bob")
+        live = self.send()
+        self.b.call(C + "stop", dict(turn_id=tmux["turn_id"]), status=403)
+        self.o.target_grants["headless"].remove("cancel")
+        self.b.call(C + "stop", dict(turn_id=live["turn_id"]), status=403)
+        self.assertEqual(len(self.o.writes), 2)
+
+    def test_restart_reconstructs_draft_without_replaying_send(self):
+        self.send()
+        sid = next(iter(self.o.admissions.values()))[2]["stream_id"]
+        self.o.run("eve", sid, "assistant.delta", 1, text="retained")
+        wait(lambda: self.snapshot()["turns"][0].get("draft") == "retained")
+        self.change("pause", agent="bob")  # checkpoint while draft is live
+        self.close()
+        self.start("alice")
+        wait(lambda: self.snapshot()["turns"][0].get("draft") == "retained")
+        self.assertEqual(len([p for p in self.o.posts if p[0] == "eve"]), 1)
+        self.assertFalse(any("retained" in p.read_text() for p in Path(self.tmp.name).rglob("*.json")))
