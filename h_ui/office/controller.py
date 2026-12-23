@@ -337,8 +337,8 @@ class Controller(OfficeControls):
 
     def _authorize(self, name, *, attachment=False):
         a = self._find(name)
-        allowed = a.can_attach if attachment else a.can_send if a else False
-        if (not a or not allowed or (a.paused and a.port_type != "tmux")
+        if (not a or not (a.can_attach if attachment else a.can_send)
+                or (a.paused and a.port_type != "tmux")
                 or self.stopped.is_set() or name == self.retiring):
             raise denied()
         return a

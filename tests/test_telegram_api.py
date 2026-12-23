@@ -264,6 +264,11 @@ class TelegramApiTests(unittest.TestCase):
         self.assertEqual(meta["file_path"], "docs/hello.txt")
         self.assertEqual(api.download_file(meta["file_path"], max_bytes=1024), b"hello-bytes")
 
+        for length in ("invalid", "-1", "25"):
+            bot.download_lengths["f-ok"] = length
+            with self.subTest(length=length), self.assertRaises(TelegramError):
+                api.download_file(meta["file_path"], max_bytes=1024)
+
         # Oversize file aborts cleanly without returning bytes.
         with self.assertRaises(ValueError):
             api.download_file("docs/big.bin", max_bytes=512)

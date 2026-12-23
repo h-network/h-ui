@@ -836,6 +836,8 @@ class OfficeTelegramSurface:
                 self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
                 return
             data = self._api.download_file(str(meta["file_path"]), max_bytes=limit)
+            if any(size is not None and size != len(data) for size in (file_size, meta_size)):
+                raise TelegramError()
         except ValueError:
             self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
             return
@@ -857,7 +859,7 @@ class OfficeTelegramSurface:
                 dedup_key,
                 prompt_mid,
                 caption=caption,
-                agent=target_override,
+                agent=target_name,
             )
         except OfficeError as exc:
             self._send_text(exc.message, chat_id=cid)

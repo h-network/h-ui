@@ -799,6 +799,11 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
             })
             bot.wait_for(lambda c: c[0] == "sendMessage" and "blocked" in c[1].get("text", ""), since=s_silent, timeout=5.0)
 
+            # End the loopback poll before the entrypoint test guards network access.
+            surf.stop(timeout_s=2.0)
+            th.join(timeout=2.0)
+            self.assertFalse(th.is_alive())
+
             # 2. Entrypoint enforces H_UI_SCOPE vs /whoami office, BACKEND_KIND=mesh, single chat ID,
             #    H_UI_OFFICE_ALERT_PUSH=0|1, and loopback http-only TELEGRAM_API_BASE (exit 2 on violations).
             base = {
@@ -916,6 +921,14 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
                 bot.wait_for(lambda c: c[0] == "sendMessage" and expected in c[1].get("text", ""), since=sr, timeout=5.0)
             self.assertEqual(len(office.posts), posts_before)
             self.assertEqual(sum(1 for c in bot.calls if c[0] == "getFile"), getfile_before)
+
+            # Metadata from getFile must match the actual download.
+            bot.file_sizes["doc-ok"] = 25
+            se = bot.count()
+            put_msg({"document": {"file_id": "doc-ok", "file_name": "short.txt"}})
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "Could not download" in c[1].get("text", ""), since=se)
+            del bot.file_sizes["doc-ok"]
+            self.assertEqual(len(office.posts), posts_before)
 
             # Empty downloaded file refused cleanly.
             se = bot.count()

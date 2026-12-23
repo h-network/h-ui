@@ -504,11 +504,9 @@ class TelegramApi:
             if code == 200:
                 cl = response.getheader("Content-Length")
                 if cl is not None:
-                    try:
-                        if int(cl) > max_bytes:
-                            oversize = True
-                    except ValueError:
-                        pass
+                    if not cl.isascii() or not cl.isdecimal() or response.chunked:
+                        raise ValueError
+                    oversize = int(cl) > max_bytes
                 if not oversize:
                     while True:
                         remaining = max_bytes + 1 - len(buf)
@@ -520,7 +518,7 @@ class TelegramApi:
                             oversize = True
                             break
                     if not oversize:
-                        ok = True
+                        ok = cl is None or len(buf) == int(cl)
         except (http.client.HTTPException, OSError, ValueError):
             ok = False
         finally:

@@ -34,7 +34,10 @@ def valid_attachment_filename(value) -> bool:
         return False
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         return False
-    return 1 <= len(value.encode("utf-8")) <= 255
+    try:
+        return 1 <= len(value.encode("utf-8")) <= 255
+    except UnicodeEncodeError:
+        return False
 
 
 def valid_attachment_mime_type(value) -> bool:
@@ -57,7 +60,10 @@ def parse_attachment_payload(payload, *, max_bytes: int = ATTACHMENT_MAX_BYTES) 
     caption = payload.get("caption", "")
     if caption is None:
         caption = ""
-    if not isinstance(caption, str) or len(caption.encode("utf-8")) > ATTACHMENT_MAX_CAPTION_BYTES:
+    try:
+        if not isinstance(caption, str) or len(caption.encode("utf-8")) > ATTACHMENT_MAX_CAPTION_BYTES:
+            return None, "invalid caption"
+    except UnicodeEncodeError:
         return None, "invalid caption"
     raw_b64 = payload.get("content_base64")
     if not isinstance(raw_b64, str) or not raw_b64 or not raw_b64.isascii():

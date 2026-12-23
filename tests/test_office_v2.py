@@ -472,3 +472,30 @@ class OfficeV2(unittest.TestCase):
         self.assertEqual(c.delivery(tid_p).state, "queued")
         with self.assertRaises(OfficeError):
             c.send("blocked on paused headless", "paused-live-1", 205, agent="nova")
+
+    def test_invalid_unicode_attachment_does_not_interrupt_mailbox(self):
+        from h_ui.office.contract import parse_attachment_payload
+
+        payload = dict(filename="file.txt", mime_type="text/plain", content_base64="YQ==")
+        for field in ("filename", "caption"):
+            attachment, reason = parse_attachment_payload({**payload, field: "\ud800"})
+            self.assertIsNone(attachment)
+            self.assertEqual(reason, "invalid " + field)
+
+    def test_attachment_without_target_is_denied(self):
+        c = self.make()
+        for name in (None, "removed"):
+            with self.assertRaises(OfficeError):
+                c.send_attachment("doc.txt", "text/plain", b"x", "upload", 1, agent=name)
+        self.assertFalse(self.o.posts)
+
+    def test_mailbox_splits_large_pages_at_same_cursor(self):
+        api = Adapter(self.o.url, self.o.token)
+        api.mailbox_page_bytes = 2048
+        self.o.reply("alice", "previous")
+        for name in ("one", "two"):
+            self.o.send_attachment_reply("alice", name, "text/plain", b"x" * 1000)
+        self.o.reply("alice", "next")
+        items = list(api.pages(api.mailbox, "1-0"))
+        self.assertEqual([x["cursor"] for x in items], ["2-0", "3-0", "4-0"])
+        self.assertIn(("GET", api.mailbox + "?limit=1&after=1-0"), self.o.calls)

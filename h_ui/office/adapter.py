@@ -50,6 +50,8 @@ def _admission(data, name):
 
 
 class Adapter:
+    mailbox_page_bytes = 24 * 1024 * 1024
+
     def __init__(self, url, token, ca_file=None, *, participant="api", expected_office=None):
         try:
             target = urlsplit(url)
@@ -130,9 +132,14 @@ class Adapter:
 
     def _json(self, path, **options):
         with self._open(path, **options) as response:
-            max_read = 24 * 1024 * 1024
+            mailbox = path.partition("?")[0] == self.mailbox
+            max_read = self.mailbox_page_bytes if mailbox else 8 * 1024 * 1024
+            if response.length is not None and response.length > max_read:
+                raise OfficeError("page_size", "Office response exceeds the page limit.")
             raw = response.read(max_read + 1)
-            if len(raw) > max_read or response.length:
+            if len(raw) > max_read:
+                raise OfficeError("page_size", "Office response exceeds the page limit.")
+            if response.length:
                 raise invalid()
             data = json.loads(raw)
             if not isinstance(data, dict):
@@ -324,21 +331,32 @@ class Adapter:
 
     def pages(self, path, after=None):
         field = path.rsplit("/", 1)[1]
-        for _ in range(128):
-            params = "?limit=100"
+        limit = 8 if path == self.mailbox else 100
+        remaining = 12800
+        while remaining > 0:
+            params = f"?limit={limit}"
             if after is not None:
                 contract.cursor(after)
                 params += "&after=" + after
-            data = self._json(path + params)
+            try:
+                data = self._json(path + params)
+            except OfficeError as error:
+                # Two valid files can exceed the response cap. Shrink the read
+                # at the same cursor before yielding anything from that page.
+                if path != self.mailbox or limit == 1 or error.code != "page_size":
+                    raise
+                limit = 1
+                continue
             if path == "/alerts":
                 contract.watermark(data)
             if path.startswith("/agents/") and data.get("agent") != path.split("/")[2]:
                 raise invalid()
             rows = data.get(field)
-            if not isinstance(rows, list):
+            if not isinstance(rows, list) or len(rows) > limit:
                 raise invalid()
             if not rows:
                 return
+            remaining -= len(rows)
             for row in rows:
                 if not isinstance(row, dict):
                     raise invalid()

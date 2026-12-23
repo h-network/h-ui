@@ -52,6 +52,7 @@ class LoopbackBotApiServer:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.files: dict[str, tuple[str, bytes]] = {}
         self.file_sizes: dict[str, int] = {}
+        self.download_lengths: dict[str, str] = {}
         self._cond = threading.Condition()
         self._msg_seq = 100
         outer = self
@@ -82,7 +83,8 @@ class LoopbackBotApiServer:
                     if fpath == rel:
                         self.send_response(200)
                         self.send_header("Content-Type", "application/octet-stream")
-                        self.send_header("Content-Length", str(len(data)))
+                        self.send_header("Content-Length", outer.download_lengths.get(_fid, str(len(data))))
+                        self.send_header("Connection", "close")
                         self.end_headers()
                         self.wfile.write(data)
                         return
