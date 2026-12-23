@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>h-ui — Native iPadOS Mockup (NavigationSplitView)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="pill-left" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ea8c6c"/><stop offset="100%" stop-color="#c96543"/>
+      </linearGradient>
+      <linearGradient id="pill-right-work" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#3fa1ff"/><stop offset="100%" stop-color="#0a76e5"/>
+      </linearGradient>
+      <linearGradient id="pill-right-ok" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#45df6c"/><stop offset="100%" stop-color="#24b349"/>
+      </linearGradient>
+      <linearGradient id="pill-gloss" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/><stop offset="55%" stop-color="#ffffff" stop-opacity="0.02"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <div class="ipad-screen">
+    <!-- iPadOS 18 Status Bar -->
+    <div class="ios-status-bar">
+      <span>13:34 &nbsp;Tue Dec 22</span>
+      <span style="display:inline-flex;align-items:center;gap:8px;font-size:12px">
+        <span>Wi-Fi</span>
+        <span>100%</span>
+        <span style="display:inline-block;width:22px;height:11px;border-radius:3px;border:1.2px solid currentColor;padding:1.5px"><span style="display:block;height:100%;width:100%;border-radius:1.5px;background:currentColor"></span></span>
+      </span>
+    </div>
+
+    <!-- iPadOS NavigationSplitView -->
+    <div class="ipad-split">
+      <!-- Translucent Sidebar (visible in view=split; collapsed in view=history) -->
+      <aside class="ipad-sidebar" data-show-views="split">
+        <div class="ipad-nav-bar" style="background:transparent">
+          <span class="ipad-nav-title">h-ui</span>
+          <span class="ios-nav-btn" title="Collapse sidebar">
+            <svg width="18" height="15" viewBox="0 0 18 15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <rect x="1" y="1" width="16" height="13" rx="2.5"/><line x1="6" y1="1" x2="6" y2="14"/>
+            </svg>
+          </span>
+        </div>
+
+        <div class="mac-sidebar-scroll" style="padding:10px 14px;gap:14px">
+          <div class="sb-agent-card">
+            <svg width="46" height="28" viewBox="0 0 60 36">
+              <rect x="2" y="3" width="56" height="30" rx="15" fill="url(#pill-right-work)"/>
+              <path d="M17 3 H30 V33 H17 A15 15 0 0 1 17 3 Z" fill="url(#pill-left)"/>
+              <rect x="7" y="6" width="46" height="9" rx="4.5" fill="url(#pill-gloss)"/>
+              <circle cx="22" cy="18" r="2.2" fill="#1a1210"/><circle cx="38" cy="18" r="2.2" fill="#081a33"/>
+              <path d="M27.5 22.5 Q30 25 32.5 22.5" fill="none" stroke="rgba(0,0,0,0.52)" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <div class="sb-agent-meta">
+              <div class="sb-agent-name">h-agent</div>
+              <div class="sb-agent-sub">Single session · demo</div>
+              <span class="sb-status-line"><span class="live-dot is-working"></span>Working · 4 pills</span>
+            </div>
+          </div>
+
+          <section class="sb-section">
+            <div class="sb-section-head"><span>ACTIVITY BOTTLE</span><span class="tabular">4 / 12</span></div>
+            <div class="sb-group">
+              <div class="native-bottle-counts tabular">
+                <span><i class="nb-dot falling"></i>1 falling</span>
+                <span><i class="nb-dot settled"></i>3 settled</span>
+                <span><i class="nb-dot failed"></i>0 failed</span>
+              </div>
+              <div>
+                <div class="bottle-cap-neck"></div>
+                <div class="native-bottle-chamber">
+                  <div class="native-pill-step is-falling"><span class="np-cap"></span><span class="np-label">04 · Render Mermaid diagram</span><span class="np-state">falling</span></div>
+                  <div class="native-pill-step"><span class="np-cap"></span><span class="np-label">03 · Verify CSP headers</span><span class="np-state">✓</span></div>
+                  <div class="native-pill-step"><span class="np-cap"></span><span class="np-label">02 · Read gateway.py</span><span class="np-state">✓</span></div>
+                  <div class="native-pill-step"><span class="np-cap"></span><span class="np-label">01 · Input received</span><span class="np-state">✓</span></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="sb-section">
+            <div class="sb-section-head"><span>USAGE</span><span class="tabular">Claude</span></div>
+            <div class="sb-group">
+              <div class="sb-kv-grid">
+                <div class="sb-kv"><div class="sb-k">Last run</div><div class="sb-v">9.4k / 2.3k</div></div>
+                <div class="sb-kv"><div class="sb-k">Duration</div><div class="sb-v">1.12 s</div></div>
+              </div>
+              <div class="native-recall-row">
+                <div class="native-recall-head tabular"><span>Recall depth</span><span>5 / 64 pills</span></div>
+                <div class="native-pill-meter">
+                  <span class="meter-pill is-filled"></span><span class="meter-pill is-filled"></span><span class="meter-pill is-filled"></span><span class="meter-pill is-filled"></span><span class="meter-pill is-filled"></span>
+                  <span class="meter-pill"></span><span class="meter-pill"></span><span class="meter-pill"></span><span class="meter-pill"></span><span class="meter-pill"></span><span class="meter-pill"></span>
+                  <span class="meter-pill"></span><span class="meter-pill"></span><span class="meter-pill"></span><span class="meter-pill"></span><span class="meter-pill"></span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="sb-section">
+            <div class="sb-section-head"><span>SESSION</span></div>
+            <div class="sb-group">
+              <div class="sb-form-row"><span class="sb-form-label">Effort</span><span class="mac-segmented"><span class="mac-seg-item">Low</span><span class="mac-seg-item">Med</span><span class="mac-seg-item is-selected">High</span></span></div>
+              <div class="sb-form-row"><span class="sb-form-label">Memory Recall</span><span class="mac-switch is-on"></span></div>
+              <div class="sb-form-row"><span class="sb-form-label">Model</span><span class="mono" style="font-size:11px">claude-opus-4</span></div>
+            </div>
+          </section>
+        </div>
+
+        <div class="sb-footer">
+          <svg width="76" height="13" viewBox="14 31 841 139" style="opacity:0.5">
+            <rect x="20" y="37" width="829" height="127" rx="63.5" ry="63.5" fill="none" stroke="currentColor" stroke-width="10"/>
+            <g fill="currentColor" fill-rule="evenodd">
+              <path d="M73 65 H84 V95 H135.5 V65 H146.5 V136.5 H135.5 V106.5 H84 V136.5 H73 Z"/>
+              <path d="M158 101.5 H198.5 V112.5 H158 Z"/>
+              <path d="M210 65 H223.5 L270.5 121.5 V65 H281.5 V136.5 H267.5 L220.5 80 V136.5 H210 Z"/>
+              <path d="M293 65 H359.5 V76 H304.5 V95 H348.5 V106.5 H304.5 V125.5 H359.5 V136.5 H293 Z"/>
+              <path d="M366 65 H438.5 V76 H408 V136.5 H396.5 V76 H366 Z"/>
+              <path d="M444 65 H455.5 L474 115.5 L493 65 H504.5 L523.5 115.5 L542.5 65 H554.5 L528.5 136.5 H519 L498.8 82.5 L478.5 136.5 H469 Z"/>
+              <path d="M573.5 65 H624 A10.5 10.5 0 0 1 634.5 75.5 V126 A10.5 10.5 0 0 1 624 136.5 H573.5 A10.5 10.5 0 0 1 563 126 V75.5 A10.5 10.5 0 0 1 573.5 65 Z M576 76 A2 2 0 0 0 574 78 V123.5 A2 2 0 0 0 576 125.5 H621.5 A2 2 0 0 0 623.5 123.5 V78 A2 2 0 0 0 621.5 76 Z"/>
+              <path d="M646 65 H707 A10.5 10.5 0 0 1 717.5 75.5 V100.5 A10.5 10.5 0 0 1 707 111 H697.5 L717.5 136.5 H704 L683.5 111 H657 V136.5 H646 Z M657 76 V100 H704.5 A2 2 0 0 0 706.5 98 V78 A2 2 0 0 0 704.5 76 Z"/>
+              <path d="M728 65 H739.5 V95 H759.5 L784 65 H797.5 L769.5 100.8 L797.5 136.5 H784 L759.5 106.5 H739.5 V136.5 H728 Z"/>
+            </g>
+          </svg>
+          <span>Connected</span>
+        </div>
+      </aside>
+
+      <!-- Detail Pane -->
+      <main class="mac-detail">
+        <header class="ipad-nav-bar">
+          <div style="display:flex;align-items:center;gap:10px">
+            <!-- Sidebar restore button when collapsed -->
+            <span class="ios-nav-btn" data-show-views="history" title="Show sidebar">
+              <svg width="19" height="15" viewBox="0 0 18 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <rect x="1" y="1" width="16" height="13" rx="2.5"/><line x1="6" y1="1" x2="6" y2="14"/>
+              </svg>
+            </span>
+            <div>
+              <div class="tb-title">h-agent <span style="font-size:11px;font-weight:500;padding:1px 7px;border-radius:5px;background:var(--control-bg);color:var(--text-2)">demo</span></div>
+              <div class="tb-subtitle"><span class="live-dot"></span><span>Connected · Claude (High) · 4/12 pills</span></div>
+            </div>
+          </div>
+
+          <div class="tb-actions">
+            <span class="mac-popup"><span class="live-dot is-claude"></span><span>Claude</span><span class="mac-popup-chev">↕</span></span>
+            <span class="ios-nav-btn" title="Voice">
+              <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <rect x="5.8" y="1.8" width="4.4" height="7.4" rx="2.2"/><path d="M3.4 7.8a4.6 4.6 0 0 0 9.2 0M8 12.4v2"/>
+              </svg>
+            </span>
+            <span class="ios-nav-btn" title="History">
+              <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.4 1.5"/>
+              </svg>
+            </span>
+          </div>
+        </header>
+
+        <div class="mac-transcript-wrap">
+          <div class="mac-transcript" style="padding:18px 24px;gap:14px">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">
+                Audit the strict CSP headers, show the SwiftUI SSE stream decoder, and draw the single-session architecture flow.
+              </div>
+              <span class="msg-meta">13:33 · Claude (High)</span>
+            </div>
+
+            <div class="msg-assistant-row">
+              <svg width="30" height="18" viewBox="0 0 60 36" style="margin-top:2px;flex-shrink:0">
+                <rect x="2" y="3" width="56" height="30" rx="15" fill="url(#pill-right-work)"/>
+                <path d="M17 3 H30 V33 H17 A15 15 0 0 1 17 3 Z" fill="url(#pill-left)"/>
+                <rect x="7" y="6" width="46" height="9" rx="4.5" fill="url(#pill-gloss)"/>
+                <circle cx="22" cy="18" r="2.2" fill="#1a1210"/><circle cx="38" cy="18" r="2.2" fill="#081a33"/>
+              </svg>
+              <div class="msg-assistant-body">
+                <div class="msg-assistant-head">
+                  <span class="msg-assistant-name">h-agent · Claude</span>
+                  <span class="msg-meta tabular">13:34 · 9.4k in / 2.3k out</span>
+                </div>
+                <p class="msg-prose">
+                  All gateway security gates pass under <span class="inline-code">default-src 'self'</span>. Native <span class="inline-code">NavigationSplitView</span> adapts cleanly from two-column split on iPad to collapsed full-width chat + sheet History.
+                </p>
+
+                <div class="rich-grid-2">
+                  <article class="native-card">
+                    <div class="native-card-head">
+                      <span class="native-card-title"><span class="mono" style="font-size:11px">swift</span> GatewayStream.swift</span>
+                      <span class="mac-btn mac-btn-sm">Copy</span>
+                    </div>
+                    <pre class="native-code"><span class="syn-kw">func</span> <span class="syn-fn">events</span>(cursor: <span class="syn-type">Int</span>) -> <span class="syn-type">AsyncStream</span>&lt;<span class="syn-type">Event</span>&gt; {
+  <span class="syn-type">AsyncStream</span> { cont <span class="syn-kw">in</span>
+    <span class="syn-type">Task</span> {
+      <span class="syn-kw">for try await</span> line <span class="syn-kw">in</span> session.<span class="syn-fn">bytes</span>(for: req) {
+        <span class="syn-kw">if let</span> ev = <span class="syn-fn">decodeSSE</span>(line) { cont.<span class="syn-fn">yield</span>(ev) }
+      }
+    }
+  }
+}</pre>
+                  </article>
+
+                  <article class="native-card">
+                    <div class="native-card-head">
+                      <span class="native-card-title">Readiness Checks</span>
+                      <span style="font-size:11px;color:var(--text-3)">4 gates</span>
+                    </div>
+                    <table class="native-table">
+                      <thead><tr><th>Gate</th><th>Contract</th><th style="text-align:right">Status</th></tr></thead>
+                      <tbody>
+                        <tr><td>Keychain Token</td><td class="mono" style="font-size:11px">SecItem</td><td style="text-align:right"><span class="badge-ok">● Ready</span></td></tr>
+                        <tr><td>Single Session</td><td class="mono" style="font-size:11px">/agent</td><td style="text-align:right"><span class="badge-ok">● Ready</span></td></tr>
+                        <tr><td>Activity Bottle</td><td class="mono" style="font-size:11px">12 steps</td><td style="text-align:right"><span class="badge-run">● 4 / 12</span></td></tr>
+                        <tr><td>History Cursor</td><td class="mono" style="font-size:11px">before=…</td><td style="text-align:right"><span class="badge-ok">● Ready</span></td></tr>
+                      </tbody>
+                    </table>
+                  </article>
+                </div>
+
+                <article class="native-card">
+                  <div class="native-card-head">
+                    <span class="native-card-title">Mermaid Diagram <span style="font-weight:400;color:var(--text-3)">Single-Session Flow</span></span>
+                    <span class="native-card-actions">
+                      <span class="mac-segmented"><span class="mac-seg-item is-selected">Preview</span><span class="mac-seg-item">Code</span></span>
+                      <span class="mac-btn mac-btn-sm">Copy</span>
+                    </span>
+                  </div>
+                  <div class="mermaid-canvas">
+                    <svg width="620" height="82" viewBox="0 0 650 86" fill="none">
+                      <rect x="6" y="16" width="142" height="54" rx="10" fill="var(--card-bg)" stroke="var(--accent-border)" stroke-width="1.2"/>
+                      <text x="77" y="39" text-anchor="middle" fill="var(--text-1)" font-size="12" font-weight="600" font-family="-apple-system,Inter,sans-serif">SwiftUI Client</text>
+                      <text x="77" y="56" text-anchor="middle" fill="var(--text-2)" font-size="10.5" font-family="ui-monospace,IBM Plex Mono,monospace">macOS · iPad · iOS</text>
+                      <path d="M148 43 H216" stroke="var(--accent)" stroke-width="1.5"/><polygon points="216,38.5 224,43 216,47.5" fill="var(--accent)"/>
+                      <text x="184" y="34" text-anchor="middle" fill="var(--text-3)" font-size="10" font-family="ui-monospace,IBM Plex Mono,monospace">POST /send</text>
+                      <rect x="226" y="16" width="176" height="54" rx="10" fill="var(--card-bg)" stroke="var(--hairline)" stroke-width="1.2"/>
+                      <text x="314" y="39" text-anchor="middle" fill="var(--text-1)" font-size="12" font-weight="600" font-family="-apple-system,Inter,sans-serif">h-ui Gateway</text>
+                      <text x="314" y="56" text-anchor="middle" fill="var(--text-2)" font-size="10.5" font-family="ui-monospace,IBM Plex Mono,monospace">SSE + History + Stop</text>
+                      <path d="M402 43 H472" stroke="var(--green)" stroke-width="1.5"/><polygon points="472,38.5 480,43 472,47.5" fill="var(--green)"/>
+                      <text x="438" y="34" text-anchor="middle" fill="var(--text-3)" font-size="10" font-family="ui-monospace,IBM Plex Mono,monospace">1 session</text>
+                      <rect x="482" y="16" width="160" height="54" rx="10" fill="var(--card-bg)" stroke="rgba(48,209,88,0.42)" stroke-width="1.2"/>
+                      <text x="562" y="39" text-anchor="middle" fill="var(--text-1)" font-size="12" font-weight="600" font-family="-apple-system,Inter,sans-serif">h-agent Runtime</text>
+                      <text x="562" y="56" text-anchor="middle" fill="var(--text-2)" font-size="10.5" font-family="ui-monospace,IBM Plex Mono,monospace">Claude · Codex · AGY</text>
+                    </svg>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </div>
+          <div class="native-overlay-scrollbar"></div>
+        </div>
+
+        <!-- iPadOS Bottom Composer Bar -->
+        <footer class="mac-composer-bar" style="padding:10px 20px 8px">
+          <div class="composer-field-row">
+            <span class="ios-nav-btn">
+              <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <rect x="5.8" y="1.8" width="4.4" height="7.4" rx="2.2"/><path d="M3.4 7.8a4.6 4.6 0 0 0 9.2 0M8 12.4v2"/>
+              </svg>
+            </span>
+            <div class="iphone-text-field">
+              <span>Ask h-agent in demo…</span>
+              <span style="font-size:12px;color:var(--text-3)">Claude · High</span>
+            </div>
+            <span class="composer-send-circle" style="width:34px;height:34px">
+              <svg width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11V3M3.5 6.5L7 3l3.5 3.5"/></svg>
+            </span>
+          </div>
+        </footer>
+      </main>
+
+      <!-- iPadOS Native Sheet History (shown on view=history with collapsed sidebar) -->
+      <div class="ipad-sheet-backdrop" data-show-views="history">
+        <div class="ipad-sheet" role="dialog" aria-label="Session History">
+          <div class="ios-sheet-nav" style="padding:14px 18px;border-bottom:0.5px solid var(--separator)">
+            <span class="ios-blue-action" style="font-weight:500">Refresh</span>
+            <span class="ios-sheet-title">History · demo</span>
+            <span class="ios-blue-action">Done</span>
+          </div>
+          <div style="padding:10px 18px 6px">
+            <div class="mac-search-field" style="height:34px;border-radius:10px">
+              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="6" cy="6" r="4.5"/><path d="M9.6 9.6L12.6 12.6"/></svg>
+              <span>Search loaded pages…</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-3);margin-top:6px">Single session demo · newest first · Search covers loaded pages only (5 loaded)</div>
+          </div>
+          <div class="ios-inset-list" style="padding:8px 18px 16px">
+            <div class="ios-group-card">
+              <div class="ios-list-row">
+                <div class="insp-row-top"><span>Today 13:34 · Claude</span><span style="color:var(--accent-text);font-weight:600">In chat</span></div>
+                <div class="insp-row-prompt" style="font-size:13.5px">Audit the strict CSP headers and SwiftUI SSE stream decoder</div>
+                <div class="insp-row-preview" style="font-size:12.5px">All gateway security gates pass under default-src 'self'. Readiness table + Mermaid diagram included.</div>
+              </div>
+              <div class="ios-list-row">
+                <div class="insp-row-top"><span>Today 12:48 · Claude</span><span>›</span></div>
+                <div class="insp-row-prompt" style="font-size:13.5px">Summarize Friday launch readiness table</div>
+                <div class="insp-row-preview" style="font-size:12.5px">Strict CSP and Build Parity both verified Ready across 99 collected / 98 passed tests.</div>
+              </div>
+              <div class="ios-list-row">
+                <div class="insp-row-top"><span>Today 12:31 · Claude</span><span>›</span></div>
+                <div class="insp-row-prompt" style="font-size:13.5px">Fix Usage Bottle Fill horizontal overflow</div>
+                <div class="insp-row-preview" style="font-size:12.5px">Wrapped per-CLI totals and pill chambers fit cleanly with zero horizontal overflow.</div>
+              </div>
+              <div class="ios-list-row">
+                <div class="insp-row-top"><span>Today 11:55 · Codex</span><span>›</span></div>
+                <div class="insp-row-prompt" style="font-size:13.5px">Verify Activity Bottle 12-step rolling window</div>
+                <div class="insp-row-preview" style="font-size:12.5px">12-step bottle maintains falling, settled, and failed counts smoothly.</div>
+              </div>
+              <div class="ios-list-row" style="align-items:center;padding:12px">
+                <span class="ios-blue-action" style="font-size:14px">Load older exchanges…</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="home-indicator-wrap"><div class="home-indicator"></div></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

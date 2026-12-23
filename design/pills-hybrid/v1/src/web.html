@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>h-ui Pill Hybrid — Web UI Desktop + 390 Mobile (Before / After)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark mode-after">
+  <div id="mount"></div>
+  <script src="hybrid-pills.js"></script>
+  <script>
+  (function () {
+    var p = new URLSearchParams(window.location.search);
+    var theme = p.get("theme") || "dark";
+    var mode = p.get("mode") || "after";
+    document.body.className = (theme === "light" ? "theme-light" : "theme-dark") + " mode-" + mode;
+    var HP = window.HybridPill;
+    var gMode = mode === "after" ? "gel" : "flat";
+
+    var recallSegs = "";
+    for (var i = 0; i < 16; i++) recallSegs += '<span class="rm-seg' + (i < 5 ? ' is-on' : '') + '"></span>';
+
+    document.getElementById("mount").innerHTML =
+      '<div class="web-pair-canvas">' +
+        /* LEFT: Web UI Desktop (Native Look + Trailing History Inspector) */
+        '<div class="web-desktop-frame">' +
+          '<div class="browser-bar">' +
+            '<div class="tls"><span class="tl" style="width:10px;height:10px;background:#ff5f57"></span><span class="tl" style="width:10px;height:10px;background:#febc2e"></span><span class="tl" style="width:10px;height:10px;background:#28c840"></span></div>' +
+            '<div class="url-pill">https://127.0.0.1:8124/ · h-ui Web (' + (mode === "after" ? "Hybrid Gel + Matte" : "Baseline") + ')</div>' +
+          '</div>' +
+          '<div style="flex:1;display:flex;min-height:0">' +
+            /* Left Vibrancy Sidebar */
+            '<aside class="mac-sidebar" style="width:232px">' +
+              '<div class="mac-sb-body" style="padding:10px">' +
+                '<div class="sb-card" style="flex-direction:row;align-items:center;gap:9px">' +
+                  HP.pill({ mode: gMode, cli: "claude", state: "working", width: 46 }) +
+                  '<div><div style="font-size:13px;font-weight:700">h-agent</div><div style="font-size:10.5px;color:var(--text-2)">research</div><span class="matte-pill t-green" style="margin-top:3px"><span class="matte-dot" style="--dc:var(--green)"></span>Connected</span></div>' +
+                '</div>' +
+                '<div class="sb-card">' +
+                  '<div class="sb-kicker"><span>ACTIVITY BOTTLE</span><span>4 / 12</span></div>' +
+                  '<div class="bottle-chamber">' +
+                    '<div class="bottle-step-row is-falling">' + HP.pill({ mode: gMode, cli: "claude", state: "working", width: 20, dampedShadow: true }) + '<span style="flex:1">04 · Verify CSP</span></div>' +
+                    '<div class="bottle-step-row is-failed">' + HP.pill({ mode: gMode, cli: "claude", state: "failed", width: 20, dampedShadow: true }) + '<span style="flex:1">03 · Lint timeout</span></div>' +
+                    '<div class="bottle-step-row">' + HP.pill({ mode: gMode, cli: "claude", state: "done", width: 20, dampedShadow: true }) + '<span style="flex:1">02 · Read file</span></div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="sb-card">' +
+                  '<div class="sb-kicker"><span>USAGE</span><span>5 / 64</span></div>' +
+                  '<div class="recall-meter">' + recallSegs + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="mac-sb-foot"><span class="logo-pill-wrap">' + HP.HNET_SVG + '</span><span>⌘K</span></div>' +
+            '</aside>' +
+
+            /* Center Web Stage */
+            '<main class="mac-detail">' +
+              '<header class="mac-toolbar" style="padding:0 12px">' +
+                '<div><div style="font-size:13.5px;font-weight:700">h-agent <span class="matte-pill t-neutral">research</span></div><div style="font-size:11px;color:var(--text-2)"><span class="matte-dot" style="--dc:var(--green)"></span> Connected · claude</div></div>' +
+                '<div class="tb-actions">' +
+                  '<span class="working-chip" style="height:26px;font-size:11.5px">' + HP.pill({ mode: gMode, cli: "claude", state: "working", width: 20 }) + '<span>Working · 4 pills</span></span>' +
+                  '<span class="cli-picker" style="height:26px"><span class="matte-dot" style="--dc:var(--claude)"></span><span>claude ▾</span></span>' +
+                '</div>' +
+              '</header>' +
+              '<div class="mac-transcript" style="padding:14px 16px">' +
+                '<div class="user-bubble" style="font-size:12.5px">Summarize workspace readiness &amp; strict CSP parity.</div>' +
+                '<div style="display:flex;align-items:center;gap:7px">' +
+                  HP.pill({ mode: gMode, cli: "claude", state: "working", width: 26 }) +
+                  '<strong style="font-size:12.5px">claude</strong>' +
+                  '<span class="matte-pill t-blue">4 pills · Verify CSP ›</span>' +
+                '</div>' +
+                '<article class="native-card">' +
+                  '<div class="native-card-h"><span>table · 3 rows</span><span class="matte-pill t-neutral">Copy</span></div>' +
+                  '<table class="ntbl" style="font-size:11.5px"><tbody>' +
+                    '<tr><td>claude</td><td><span class="matte-pill t-green"><span class="matte-dot" style="--dc:var(--green)"></span>Ready</span></td><td>deltas</td></tr>' +
+                    '<tr><td>codex</td><td><span class="matte-pill t-green"><span class="matte-dot" style="--dc:var(--green)"></span>Ready</span></td><td>messages</td></tr>' +
+                    '<tr><td>agy</td><td><span class="matte-pill t-blue"><span class="matte-dot" style="--dc:var(--accent)"></span>4 / 12</span></td><td>deltas</td></tr>' +
+                  '</tbody></table>' +
+                '</article>' +
+              '</div>' +
+              '<footer class="mac-composer" style="padding:8px 12px">' +
+                '<div class="comp-strip" style="font-size:11px">' +
+                  '<span class="comp-strip-pills">' +
+                    HP.pill({ mode: gMode, cli: "claude", state: "done", width: 16 }) +
+                    HP.pill({ mode: gMode, cli: "claude", state: "failed", width: 16 }) +
+                    HP.pill({ mode: gMode, cli: "claude", state: "working", width: 16 }) +
+                    '<span style="margin-left:4px">Working · 4/12 pills</span>' +
+                  '</span>' +
+                  '<span style="font-size:10px;color:var(--text-3)">Enter Send</span>' +
+                '</div>' +
+                '<div class="comp-row"><div class="comp-field" style="height:34px;font-size:12px"><span>Ask h-agent in research…</span></div><span class="send-btn">↑</span></div>' +
+              '</footer>' +
+            '</main>' +
+
+            /* Right Trailing History Inspector (Matte 'In chat' badges) */
+            '<aside class="mac-insp" style="width:236px">' +
+              '<div class="mac-toolbar" style="padding:0 12px;background:transparent"><strong style="font-size:13px">History</strong><span class="matte-pill t-blue">Open as tab</span></div>' +
+              '<div style="padding:10px;display:flex;flex-direction:column;gap:8px">' +
+                '<div class="insp-item"><div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-3)"><span>14:50</span><span class="matte-pill t-blue" style="font-size:10px;padding:1px 6px">In chat</span></div><div style="font-size:12px;font-weight:600">Audit strict CSP headers</div><div style="font-size:11px;color:var(--text-2)">All security gates pass…</div></div>' +
+                '<div class="insp-item"><div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-3)"><span>14:12</span><span>saved</span></div><div style="font-size:12px;font-weight:600">Verify Activity Bottle 12-pill cap</div><div style="font-size:11px;color:var(--text-2)">Confirmed falling/settled/failed…</div></div>' +
+                '<div class="insp-item"><div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-3)"><span>13:45</span><span>saved</span></div><div style="font-size:12px;font-weight:600">Check static build parity</div><div style="font-size:11px;color:var(--text-2)">check:build green…</div></div>' +
+              '</div>' +
+            '</aside>' +
+          '</div>' +
+        '</div>' +
+
+        /* RIGHT: Web UI 390 Mobile */
+        '<div class="web-mobile-frame">' +
+          '<header class="ios-nav">' +
+            '<span class="ios-circ">☰</span>' +
+            '<div style="text-align:center;line-height:1.15">' +
+              '<div style="display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:700">' + HP.pill({ mode: gMode, cli: "claude", state: "working", width: 24 }) + '<span>h-agent</span></div>' +
+              '<div style="font-size:10.5px;color:var(--accent-text);font-weight:600">Working · 4 pills</div>' +
+            '</div>' +
+            '<span class="ios-circ">◷</span>' +
+          '</header>' +
+          '<div class="ios-body">' +
+            '<div class="user-bubble" style="max-width:290px;font-size:12.5px">Summarize workspace readiness &amp; CSP parity.</div>' +
+            '<div style="display:flex;align-items:center;gap:7px">' +
+              HP.pill({ mode: gMode, cli: "claude", state: "working", width: 24 }) +
+              '<strong style="font-size:12.5px">claude</strong>' +
+              '<span class="matte-pill t-blue">4 pills ›</span>' +
+            '</div>' +
+            '<article class="native-card">' +
+              '<div class="native-card-h"><span>table · 3 rows</span><span class="matte-pill t-neutral">Copy</span></div>' +
+              '<table class="ntbl" style="font-size:11.5px"><tbody>' +
+                '<tr><td>claude</td><td style="text-align:right"><span class="matte-pill t-green"><span class="matte-dot" style="--dc:var(--green)"></span>Ready</span></td></tr>' +
+                '<tr><td>codex</td><td style="text-align:right"><span class="matte-pill t-green"><span class="matte-dot" style="--dc:var(--green)"></span>Ready</span></td></tr>' +
+                '<tr><td>agy</td><td style="text-align:right"><span class="matte-pill t-blue"><span class="matte-dot" style="--dc:var(--accent)"></span>4 / 12</span></td></tr>' +
+              '</tbody></table>' +
+            '</article>' +
+          '</div>' +
+          '<footer class="mac-composer" style="padding:8px 12px 12px">' +
+            '<div class="comp-strip" style="font-size:11px">' +
+              '<span class="comp-strip-pills">' +
+                HP.pill({ mode: gMode, cli: "claude", state: "done", width: 16 }) +
+                HP.pill({ mode: gMode, cli: "claude", state: "failed", width: 16 }) +
+                HP.pill({ mode: gMode, cli: "claude", state: "working", width: 16 }) +
+                '<span style="margin-left:5px">Working · 4/12</span>' +
+              '</span>' +
+              '<span style="color:var(--red);font-weight:600">Stop</span>' +
+            '</div>' +
+            '<div class="comp-row"><div class="comp-field" style="height:36px"><span>Ask h-agent…</span></div><span class="send-btn">↑</span></div>' +
+          '</footer>' +
+        '</div>' +
+      '</div>';
+  })();
+  </script>
+</body>
+</html>

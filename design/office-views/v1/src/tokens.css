@@ -1,0 +1,192 @@
+/* Web Office Mode Mockup — Design Tokens
+ * Exact semantic system palette & Hybrid Pill (.gel / .matte) tokens
+ * matching the shared h-ui design token palette.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Native macOS Dark Graphite & Translucent Vibrancy Surfaces */
+  --bg-frame: #161618;
+  --bg-dock: #1e1e20;
+  --bg-rail: rgba(34, 34, 38, 0.86);
+  --bg-canvas: #1c1c1e;
+  --bg-surface: #262629;
+  --bg-surface-raised: #2d2d31;
+  --bg-control: #2c2c30;
+  --bg-control-hover: #35353a;
+  --bg-control-active: #3e3e44;
+  --bg-inset: #1f1f22;
+  --bg-glass: rgba(32, 32, 36, 0.88);
+  --bg-popover: rgba(38, 38, 42, 0.96);
+  --bg-scrim: rgba(0, 0, 0, 0.48);
+
+  /* Native macOS/iOS System Blue User Bubble & Primary Action */
+  --bg-user: #0a84ff;
+  --text-user: #ffffff;
+  --bg-inverse: #0a84ff;
+  --bg-inverse-hover: #2c96ff;
+  --text-inverse: #ffffff;
+
+  /* Apple HIG Dark Label Hierarchy */
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(235, 235, 245, 0.76);
+  --text-muted: rgba(235, 235, 245, 0.56);
+  --text-dim: rgba(235, 235, 245, 0.38);
+
+  /* Native macOS Hairlines */
+  --border: rgba(255, 255, 255, 0.095);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-hover: rgba(255, 255, 255, 0.24);
+  --pill-outline: rgba(255, 255, 255, 0.14);
+  --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+
+  /* H-Network Official Brand Mark Tokens (never System Blue #0a84ff) */
+  --hnet-logo-ink: #f8fafc;
+  --hnet-logo-muted: rgba(248, 250, 252, 0.56);
+  --hnet-dock-border: rgba(248, 250, 252, 0.22);
+
+  /* macOS System Blue Accent */
+  --accent: #0a84ff;
+  --accent-text: #409cff;
+  --accent-soft: rgba(10, 132, 255, 0.16);
+  --accent-border: rgba(10, 132, 255, 0.42);
+
+  /* Hybrid Pill Material Tokens (.gel focal vs .matte dense — dark) */
+  --gel-chip-bg: linear-gradient(180deg, rgba(122, 198, 255, 0.26) 0%, rgba(10, 132, 255, 0.16) 55%, rgba(0, 77, 179, 0.18) 100%);
+  --gel-chip-border: rgba(122, 198, 255, 0.52);
+  --gel-chip-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 2px rgba(10, 132, 255, 0.24), 0 4px 12px rgba(10, 132, 255, 0.22);
+  --matte-surface-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(0, 0, 0, 0.06) 100%);
+  --matte-bevel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.18);
+
+  /* Semantic Status Palette */
+  --ok: #30d158;
+  --ok-text: #30d158;
+  --ok-soft: rgba(48, 209, 88, 0.15);
+  --ok-border: rgba(48, 209, 88, 0.34);
+
+  --warn: #ff9f0a;
+  --warn-text: #ffb340;
+  --warn-soft: rgba(255, 159, 10, 0.16);
+  --warn-border: rgba(255, 159, 10, 0.38);
+
+  --danger: #ff453a;
+  --danger-text: #ff6961;
+  --danger-soft: rgba(255, 69, 58, 0.16);
+  --danger-border: rgba(255, 69, 58, 0.38);
+
+  --vio-soft: rgba(191, 90, 242, 0.15);
+  --vio-text: #da8fff;
+  --vio-border: rgba(191, 90, 242, 0.34);
+
+  --neutral-soft: rgba(235, 235, 245, 0.09);
+  --neutral-border: rgba(235, 235, 245, 0.18);
+
+  /* Diff Colors */
+  --diff-add-bg: rgba(48, 209, 88, 0.12);
+  --diff-add-gutter: rgba(48, 209, 88, 0.22);
+  --diff-add-text: #6ee79c;
+  --diff-del-bg: rgba(255, 69, 58, 0.13);
+  --diff-del-gutter: rgba(255, 69, 58, 0.24);
+  --diff-del-text: #ff8c85;
+
+  /* Native Elevation & Shadows */
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.24), var(--specular-top);
+  --shadow-float: 0 14px 38px rgba(0, 0, 0, 0.48), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.58), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "IBM Plex Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-card: 12px;
+  --r-bubble: 18px;
+  --r-pill: 9999px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-frame: #eef0f4;
+  --bg-dock: #f2f3f6;
+  --bg-rail: rgba(242, 243, 247, 0.90);
+  --bg-canvas: #ffffff;
+  --bg-surface: #f5f5f7;
+  --bg-surface-raised: #eceef1;
+  --bg-control: #f2f3f6;
+  --bg-control-hover: #e5e7ec;
+  --bg-control-active: #dadde4;
+  --bg-inset: #ffffff;
+  --bg-glass: rgba(248, 248, 250, 0.92);
+  --bg-popover: rgba(250, 250, 252, 0.98);
+  --bg-scrim: rgba(15, 23, 42, 0.22);
+
+  --bg-user: #007aff;
+  --text-user: #ffffff;
+  --bg-inverse: #007aff;
+  --bg-inverse-hover: #0066d6;
+  --text-inverse: #ffffff;
+
+  --text-primary: rgba(0, 0, 0, 0.88);
+  --text-secondary: rgba(60, 60, 67, 0.78);
+  --text-muted: rgba(60, 60, 67, 0.60);
+  --text-dim: rgba(60, 60, 67, 0.44);
+
+  --border: rgba(0, 0, 0, 0.09);
+  --border-strong: rgba(0, 0, 0, 0.15);
+  --border-hover: rgba(0, 0, 0, 0.22);
+  --pill-outline: rgba(0, 0, 0, 0.13);
+  --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.92);
+
+  /* Official H-Network Brand Mark — Navy ink in Light theme */
+  --hnet-logo-ink: #0a0e1a;
+  --hnet-logo-muted: rgba(10, 14, 26, 0.54);
+  --hnet-dock-border: rgba(10, 14, 26, 0.18);
+
+  --accent: #007aff;
+  --accent-text: #0066d6;
+  --accent-soft: rgba(0, 122, 255, 0.11);
+  --accent-border: rgba(0, 122, 255, 0.32);
+
+  --gel-chip-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(219, 239, 255, 0.88) 100%);
+  --gel-chip-border: rgba(0, 122, 255, 0.42);
+  --gel-chip-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 12px rgba(0, 122, 255, 0.16);
+  --matte-surface-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(0, 0, 0, 0.03) 100%);
+  --matte-bevel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), inset 0 -1px 0 rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.08);
+
+  --ok: #28cd41;
+  --ok-text: #248a3d;
+  --ok-soft: rgba(40, 205, 65, 0.13);
+  --ok-border: rgba(36, 138, 61, 0.30);
+
+  --warn: #ff9500;
+  --warn-text: #b85d00;
+  --warn-soft: rgba(255, 149, 0, 0.14);
+  --warn-border: rgba(255, 149, 0, 0.36);
+
+  --danger: #ff3b30;
+  --danger-text: #d70015;
+  --danger-soft: rgba(255, 59, 48, 0.12);
+  --danger-border: rgba(255, 59, 48, 0.34);
+
+  --vio-soft: rgba(175, 82, 222, 0.11);
+  --vio-text: #8944ab;
+  --vio-border: rgba(175, 82, 222, 0.28);
+
+  --neutral-soft: rgba(60, 60, 67, 0.08);
+  --neutral-border: rgba(60, 60, 67, 0.16);
+
+  --diff-add-bg: rgba(40, 205, 65, 0.10);
+  --diff-add-gutter: rgba(40, 205, 65, 0.20);
+  --diff-add-text: #1b6e32;
+  --diff-del-bg: rgba(255, 59, 48, 0.10);
+  --diff-del-gutter: rgba(255, 59, 48, 0.20);
+  --diff-del-text: #b81d18;
+
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-float: 0 14px 36px rgba(15, 23, 42, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.10);
+  --shadow-dialog: 0 24px 58px rgba(15, 23, 42, 0.20), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+}

@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=390, initial-scale=1" />
+  <title>h-ui Web Office — Mobile 390×844 Mockup</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <link rel="stylesheet" href="./office.css" />
+</head>
+<body>
+  <div id="mob" class="mobile-shell"></div>
+  <script src="./pills.js"></script>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      // Views: office | chat | feed | board | alerts | admin-roster | admin-hire | admin-coops-showonce | nonadmin-settings
+      var view = params.get("view") || "office";
+      var theme = params.get("theme") || "dark";
+      document.documentElement.setAttribute("data-theme", theme);
+
+      var ICONS = {
+        office: '<svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></svg>',
+        feed: '<svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4h11M2.5 8h8.5M2.5 12h6" stroke-linecap="round"/></svg>',
+        board: '<svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="3.5" height="11" rx="1"/><rect x="6.4" y="2.5" width="3.5" height="7.5" rx="1"/><rect x="10.8" y="2.5" width="3.2" height="9.5" rx="1"/></svg>',
+        alerts: '<svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.4 14 13H2L8 2.4Z" stroke-linejoin="round"/><path d="M8 6.4v3M8 11.1h.01" stroke-linecap="round"/></svg>',
+        back: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 3.2 5.2 8 10 12.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        plus: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round"/></svg>',
+        send: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        refresh: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v3h-3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        lock: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="7.2" width="9" height="6.8" rx="1.6"/><path d="M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9"/></svg>',
+        clock: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4" stroke-linecap="round"/></svg>',
+        copy: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6"/></svg>',
+        check: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m3.5 8.2 3 3 6-6.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        key: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5.6" cy="8" r="2.8"/><path d="M8.4 8H14M11.6 8v2.2M13.6 8v1.6" stroke-linecap="round"/></svg>'
+      };
+
+      function tabBar(active) {
+        return '' +
+          '<nav class="mob-tabbar">' +
+            '<div class="mob-tab ' + (active === "office" ? "is-active" : "") + '">' + ICONS.office + '<span>Office</span></div>' +
+            '<div class="mob-tab ' + (active === "feed" ? "is-active" : "") + '">' + ICONS.feed + '<span>Feed</span></div>' +
+            '<div class="mob-tab ' + (active === "board" ? "is-active" : "") + '">' + ICONS.board + '<span>Board</span></div>' +
+            '<div class="mob-tab ' + (active === "alerts" ? "is-active" : "") + '">' + ICONS.alerts + '<span class="mob-badge">2</span><span>Alerts</span></div>' +
+          '</nav>';
+      }
+
+      var html = "";
+      if (view === "office") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<div class="hnet-brand-lockup">' +
+              '<span data-brand="hnet-pill" style="height:15px;display:inline-flex;"></span>' +
+              '<span class="hnet-brand-sep">·</span>' +
+              '<span class="hnet-brand-prod">lab-office</span>' +
+            '</div>' +
+            '<span class="m-pill is-idle"><span class="dot-sm dot-idle"></span>Live</span>' +
+          '</header>' +
+          '<div class="mob-scroll">' +
+            '<div style="display:grid;grid-template-columns:1fr 1fr;gap:9px;">' +
+              '<div class="kpi-card" style="padding:11px 12px;"><div class="kpi-label">Active</div><div class="kpi-val" style="font-size:19px;">2 / 3</div><div class="kpi-foot">lead, coder working</div></div>' +
+              '<div class="kpi-card" style="padding:11px 12px;"><div class="kpi-label">Attention</div><div class="kpi-val" style="font-size:19px;color:var(--warn-text);">2</div><div class="kpi-foot">1 stalled · 1 failed</div></div>' +
+            '</div>' +
+            '<div class="section-bar" style="margin-top:2px;"><div class="section-h">Colleagues</div><span style="font-size:11px;color:var(--text-muted);">Tap to open chat</span></div>' +
+            '<div class="agent-card" style="padding:13px;">' +
+              '<div class="agent-card-top">' +
+                '<span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="38"></span>' +
+                '<div style="min-width:0;flex:1;"><div class="agent-card-title" style="font-size:14px;">lead <span class="roster-lead-tag">Lead</span></div><div class="agent-card-sub">claude · working · 4 pills</div></div>' +
+                '<span class="m-pill is-working">working</span>' +
+              '</div>' +
+              '<div class="agent-live-line"><span class="gel-dot"></span>Reviewing CSV export PR (#t-40f1)</div>' +
+            '</div>' +
+            '<div class="agent-card" style="padding:13px;">' +
+              '<div class="agent-card-top">' +
+                '<span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="38"></span>' +
+                '<div style="min-width:0;flex:1;"><div class="agent-card-title" style="font-size:14px;">coder</div><div class="agent-card-sub">codex · doing #t-41a9</div></div>' +
+                '<span class="m-pill is-working">working</span>' +
+              '</div>' +
+              '<div class="agent-live-line"><span class="dot-sm dot-working"></span>Add CSV export to the report script</div>' +
+            '</div>' +
+            '<div class="agent-card is-stalled" style="padding:13px;">' +
+              '<div class="agent-card-top">' +
+                '<span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="38"></span>' +
+                '<div style="min-width:0;flex:1;"><div class="agent-card-title" style="font-size:14px;">reviewer</div><div class="agent-card-sub">agy · stalled 14m</div></div>' +
+                '<span class="m-pill is-stalled">stalled</span>' +
+              '</div>' +
+              '<div class="agent-live-line"><span class="dot-sm dot-stalled"></span>Watchdog #wd-8841 · no output</div>' +
+            '</div>' +
+            '<div class="panel-card" style="padding:11px 13px;font-size:11.5px;color:var(--text-muted);">Resyncs automatically on tab focus (no background push in mobile web). Fresh office always opens persistent <strong>lead</strong>.</div>' +
+          '</div>' +
+          tabBar("office");
+      } else if (view === "chat") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span class="mob-back">' + ICONS.back + ' Office</span>' +
+            '<div style="display:flex;align-items:center;gap:7px;">' +
+              '<span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="28" data-face="0"></span>' +
+              '<span style="font-weight:700;font-size:14px;">lead</span>' +
+              '<span class="roster-lead-tag">Lead</span>' +
+            '</div>' +
+            '<span class="gel-chip" style="height:25px;padding:0 8px;font-size:11px;"><span class="gel-dot"></span>4 pills</span>' +
+          '</header>' +
+          '<div class="mob-scroll" style="gap:13px;">' +
+            '<div class="msg-user-row">' +
+              '<div class="msg-user-bubble" style="max-width:86%;font-size:13.5px;">Check coder’s CSV export patch on <strong>#t-41a9</strong> and keep BOM on hold?</div>' +
+            '</div>' +
+            '<div class="msg-agent-body" style="gap:9px;">' +
+              '<div class="msg-agent-head">' +
+                '<span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="26" data-face="0"></span>' +
+                '<span class="msg-agent-name">lead</span>' +
+                '<span class="m-pill is-delivered" style="font-size:10px;padding:0 6px;">delivered</span>' +
+                '<span class="msg-ts" style="margin-left:auto;">14:26</span>' +
+              '</div>' +
+              '<div class="tool-group-card">' +
+                '<div class="tool-group-head" style="font-size:11.5px;"><span>4 tool steps · 1 live</span><span class="m-pill is-working" style="font-size:10px;padding:0 6px;">Activity</span></div>' +
+                '<div class="tool-group-list">' +
+                  '<div class="tool-step-row"><span class="dot-sm dot-idle"></span><span class="tool-step-cmd">read scripts/report.py</span><span class="tool-step-dur">180ms</span></div>' +
+                  '<div class="tool-step-row"><span class="dot-sm dot-idle"></span><span class="tool-step-cmd">pytest test_report_csv.py</span><span class="tool-step-dur">1.4s</span></div>' +
+                  '<div class="tool-step-row"><span class="dot-sm dot-working"></span><span class="tool-step-cmd">checking reviewer #wd-8841…</span><span class="tool-step-dur">live</span></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="msg-prose" style="font-size:13.5px;"><strong>coder</strong>’s CSV writer passes all 9 tests with constant memory. Keep <strong>#t-3e02</strong> (UTF-8 BOM) on <code>hold</code> until cron parser compatibility is verified.</div>' +
+              '<div class="diff-card">' +
+                '<div class="diff-head" style="padding:7px 10px;">' +
+                  '<div class="diff-file" style="font-size:11.5px;"><span>scripts/report.py</span><span class="m-pill is-neutral" style="font-size:9.5px;padding:0 6px;">diff</span></div>' +
+                  '<div style="display:flex;gap:5px;"><span class="m-pill is-idle" style="font-size:10px;padding:0 6px;">+5</span><span class="m-pill is-failed" style="font-size:10px;padding:0 6px;">-1</span></div>' +
+                '</div>' +
+                '<div class="diff-lines" style="font-size:11px;">' +
+                  '<div class="diff-line is-del"><span class="diff-ln">42</span><span class="diff-ln"></span><span class="diff-sig">-</span><span>return write_json(rows, out)</span></div>' +
+                  '<div class="diff-line is-add"><span class="diff-ln"></span><span class="diff-ln">42</span><span class="diff-sig">+</span><span>if fmt == "csv":</span></div>' +
+                  '<div class="diff-line is-add"><span class="diff-ln"></span><span class="diff-ln">43</span><span class="diff-sig">+</span><span>  write_csv_stream(rows, out)</span></div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="mob-composer">' +
+            '<div class="composer-capsule">' +
+              '<div class="composer-input-placeholder" style="font-size:13.5px;">Message lead…</div>' +
+              '<button class="composer-send-btn">' + ICONS.send + '</button>' +
+            '</div>' +
+            '<div class="composer-quick-row" style="gap:6px;">' +
+              '<span class="cq-chip is-icon-only">' + ICONS.plus + '</span>' +
+              '<span class="cq-chip is-readonly"><span class="cq-cli-dot"></span>Claude ' + ICONS.lock + '</span>' +
+              '<span class="cq-chip is-readonly">High ' + ICONS.lock + '</span>' +
+              '<span class="cq-chip">' + ICONS.clock + ' History</span>' +
+            '</div>' +
+          '</div>';
+      } else if (view === "feed") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span style="font-weight:720;font-size:15px;">Conversations</span>' +
+            '<span class="m-pill is-hold" style="font-size:10px;">Loaded only</span>' +
+          '</header>' +
+          '<div class="mob-scroll">' +
+            '<div style="font-size:11.5px;color:var(--text-muted);padding:0 2px;">Agent-to-agent threads (participant pair + in_reply_to). Delivery custody only — no read receipts.</div>' +
+            '<div class="thread-card is-selected" style="margin-bottom:0;padding:12px;">' +
+              '<div class="thread-head"><div class="thread-participants" style="font-size:13px;"><span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="22" data-face="0"></span>lead ↔ coder</div><span class="m-pill is-delivered" style="font-size:10px;">delivered</span></div>' +
+              '<div class="thread-meta-row" style="font-size:10.5px;"><span>corr: csv-export-41a9</span><span>·</span><span>2m ago</span></div>' +
+              '<div class="thread-excerpt" style="font-size:12.5px;"><strong>coder:</strong> Pushed CSV writer + 9 tests. Keeping #t-3e02 on hold pending BOM check.</div>' +
+            '</div>' +
+            '<div class="thread-card" style="margin-bottom:0;padding:12px;">' +
+              '<div class="thread-head"><div class="thread-participants" style="font-size:13px;"><span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="22" data-face="0"></span>lead → reviewer</div><span class="m-pill is-failed" style="font-size:10px;">failed</span></div>' +
+              '<div class="thread-meta-row" style="font-size:10.5px;"><span>dlv-9012</span><span>·</span><span>14m ago</span></div>' +
+              '<div class="thread-excerpt" style="font-size:12.5px;"><strong>lead:</strong> Verify RFC 4180 quoting &amp; embedded newline fixtures.</div>' +
+            '</div>' +
+            '<div class="thread-card" style="margin-bottom:0;padding:12px;">' +
+              '<div class="thread-head"><div class="thread-participants" style="font-size:13px;"><span class="m-pill is-lead" style="font-size:10px;">Broadcast</span>operator → all</div><span class="m-pill is-queued" style="font-size:10px;">1 queued</span></div>' +
+              '<div class="thread-meta-row" style="font-size:10.5px;"><span>rel-cut-2026</span><span>·</span><span>21m ago</span></div>' +
+              '<div class="thread-excerpt" style="font-size:12.5px;">Prioritize CSV export report script before refactors.</div>' +
+            '</div>' +
+            '<button class="tb-btn" style="width:100%;justify-content:center;height:36px;">Load older messages</button>' +
+          '</div>' +
+          tabBar("feed");
+      } else if (view === "board") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span style="font-weight:720;font-size:15px;">Ticket Board</span>' +
+            '<div style="display:flex;align-items:center;gap:6px;">' +
+              '<span class="m-pill is-neutral" style="font-size:10px;">Polled 6s</span>' +
+              '<button class="tb-btn tb-icon-btn">' + ICONS.refresh + '</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="mob-scroll">' +
+            '<div class="agent-switcher" style="width:100%;justify-content:space-between;">' +
+              '<div class="agent-sw-btn is-active" style="flex:1;justify-content:center;padding:0 6px;"><span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="20" data-face="0"></span>coder</div>' +
+              '<div class="agent-sw-btn" style="flex:1;justify-content:center;padding:0 6px;"><span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="20" data-face="0"></span>lead</div>' +
+              '<div class="agent-sw-btn" style="flex:1;justify-content:center;padding:0 6px;"><span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="20" data-face="0"></span>reviewer</div>' +
+            '</div>' +
+            '<div class="section-bar"><span class="m-pill is-doing">doing · 1</span><span style="font-size:11px;color:var(--text-muted);">coder’s board</span></div>' +
+            '<div class="ticket-card is-selected">' +
+              '<div class="ticket-id-row"><span>#t-41a9</span><span>P1 · active</span></div>' +
+              '<div class="ticket-title">Add CSV export to the report script</div>' +
+              '<div class="ticket-note-preview">9 tests passing · handed off to lead for review.</div>' +
+            '</div>' +
+            '<div class="section-bar"><span class="m-pill is-hold">hold · 1</span></div>' +
+            '<div class="ticket-card is-hold">' +
+              '<div class="ticket-id-row"><span>#t-3e02</span><span>held 22m</span></div>' +
+              '<div class="ticket-title">Normalize UTF-8 BOM for Excel imports</div>' +
+              '<div class="ticket-note-preview">Waiting on cron parser compatibility check.</div>' +
+            '</div>' +
+            '<div class="section-bar"><span class="m-pill is-todo">todo · 1</span></div>' +
+            '<div class="ticket-card">' +
+              '<div class="ticket-id-row"><span>#t-44c1</span><span>P2</span></div>' +
+              '<div class="ticket-title">Add CLI --delimiter flag to report.py</div>' +
+            '</div>' +
+            '<div class="section-bar"><span class="m-pill is-done">done · 1</span></div>' +
+            '<div class="ticket-card">' +
+              '<div class="ticket-id-row"><span>#t-3b18</span><span class="m-pill is-completed" style="font-size:9.5px;padding:0 6px;">completed</span></div>' +
+              '<div class="ticket-title">Refactor JSON summary serializer</div>' +
+            '</div>' +
+          '</div>' +
+          tabBar("board");
+      } else if (view === "alerts") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span style="font-weight:720;font-size:15px;">Alerts &amp; Deliveries</span>' +
+            '<span class="m-pill is-alert" style="font-size:10px;">2 active</span>' +
+          '</header>' +
+          '<div class="mob-scroll">' +
+            '<div class="section-bar"><div class="section-h">Watchdog</div><span style="font-size:11px;color:var(--text-muted);">SSE · resyncs on focus</span></div>' +
+            '<div class="alert-card" style="flex-direction:column;gap:9px;padding:12px;margin-bottom:0;">' +
+              '<div style="display:flex;align-items:center;gap:8px;width:100%;">' +
+                '<span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="28" data-face="0"></span>' +
+                '<div style="flex:1;min-width:0;"><div style="font-weight:700;font-size:13px;">reviewer stalled 14m</div><div class="mono" style="font-size:10.5px;color:var(--text-dim);">wd-8841 · #t-42d0</div></div>' +
+                '<span class="m-pill is-stalled" style="font-size:10px;">stalled</span>' +
+              '</div>' +
+              '<div style="font-size:12px;color:var(--text-secondary);">No output on RFC 4180 quoting ticket since 14:12 UTC.</div>' +
+              '<button class="tb-btn is-active" style="width:100%;justify-content:center;height:34px;">Open reviewer chat →</button>' +
+            '</div>' +
+            '<div class="section-bar" style="margin-top:4px;"><div class="section-h">Deliveries</div><span class="m-pill is-neutral" style="font-size:10px;">Read-only</span></div>' +
+            '<div class="panel-card" style="padding:10px 12px;">' +
+              '<div class="feed-mini-row" style="padding-top:2px;"><div style="flex:1;"><div class="feed-mini-head"><span>lead → reviewer</span><span class="m-pill is-failed" style="font-size:10px;padding:0 6px;">failed</span></div><div class="feed-mini-text">dlv-9012 · dead letter (no replay)</div></div></div>' +
+              '<div class="feed-mini-row"><div style="flex:1;"><div class="feed-mini-head"><span>operator → reviewer</span><span class="m-pill is-queued" style="font-size:10px;padding:0 6px;">queued</span></div><div class="feed-mini-text">dlv-9015 · broadcast awaiting wake</div></div></div>' +
+              '<div class="feed-mini-row"><div style="flex:1;"><div class="feed-mini-head"><span>coder → lead</span><span class="m-pill is-delivered" style="font-size:10px;padding:0 6px;">delivered</span></div><div class="feed-mini-text">dlv-9018 · accepted 14:24 UTC</div></div></div>' +
+            '</div>' +
+          '</div>' +
+          tabBar("alerts");
+      } else if (view === "admin-roster") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span class="mob-back">' + ICONS.back + ' Office</span>' +
+            '<span style="font-weight:720;font-size:14.5px;">Admin · Agents</span>' +
+            '<button class="tb-btn is-primary" style="height:28px;font-size:11.5px;">+ Hire</button>' +
+          '</header>' +
+          '<div class="mob-scroll">' +
+            '<div class="agent-card" style="padding:12px;">' +
+              '<div class="agent-card-top"><span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="32" data-face="0"></span><div style="flex:1;"><div class="agent-card-title" style="font-size:13.5px;">lead <span class="roster-lead-tag">Lead</span></div><div class="agent-card-sub">claude · headless</div></div></div>' +
+              '<div style="display:flex;gap:7px;"><button class="tb-btn" style="flex:1;justify-content:center;height:34px;">Pause</button><span class="m-pill is-neutral" style="padding:0 10px;">' + ICONS.lock + ' No retire</span></div>' +
+            '</div>' +
+            '<div class="agent-card" style="padding:12px;">' +
+              '<div class="agent-card-top"><span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="32" data-face="0"></span><div style="flex:1;"><div class="agent-card-title" style="font-size:13.5px;">coder</div><div class="agent-card-sub">codex · tmux</div></div></div>' +
+              '<div style="display:flex;gap:7px;"><button class="tb-btn" style="flex:1;justify-content:center;height:34px;">Pause</button><button class="btn-danger-soft" style="flex:1;justify-content:center;height:34px;">Retire…</button></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="mob-sheet-backdrop">' +
+            '<div class="mob-sheet">' +
+              '<div class="mob-sheet-grab"></div>' +
+              '<div class="modal-head"><div class="modal-title" style="font-size:14px;">Retire “reviewer”?</div><span class="m-pill is-failed" style="font-size:10px;">Confirm</span></div>' +
+              '<div class="modal-body" style="padding:13px 14px;">' +
+                '<div class="callout-danger" style="font-size:11.5px;">Stops reviewer and archives its inbox. Lead and infrastructure rows cannot be retired.</div>' +
+                '<div class="form-field">' +
+                  '<div class="form-label"><span>Type <code class="mono">reviewer</code> to confirm</span></div>' +
+                  '<div class="form-input is-danger" style="height:40px;"><span class="mono">reviewer</span><span style="color:var(--ok-text);">' + ICONS.check + '</span></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="modal-foot" style="padding:10px 14px 16px;">' +
+                '<button class="tb-btn" style="flex:1;justify-content:center;height:40px;">Cancel</button>' +
+                '<button class="btn-danger" style="flex:1;justify-content:center;height:40px;">Retire reviewer</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      } else if (view === "admin-hire") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span class="mob-back">' + ICONS.back + ' Agents</span>' +
+            '<span style="font-weight:720;font-size:14.5px;">Hire agent</span>' +
+            '<span class="m-pill is-lead" style="font-size:10px;">Admin</span>' +
+          '</header>' +
+          '<div class="mob-scroll" style="gap:11px;">' +
+            '<div class="queue-banner" style="padding:9px 11px;">' +
+              '<div style="font-size:11.5px;"><strong>qa-runner</strong> · <span style="color:var(--accent-text);font-weight:700;">Queued: waiting for host</span></div>' +
+              '<span class="m-pill is-queued" style="font-size:9.5px;">queued</span>' +
+            '</div>' +
+            '<div class="form-field">' +
+              '<div class="form-label"><span>Agent name</span></div>' +
+              '<div class="form-input is-focus" style="height:40px;"><span class="mono">qa-runner</span></div>' +
+            '</div>' +
+            '<div class="form-field">' +
+              '<div class="form-label"><span>CLI</span></div>' +
+              '<div class="seg-row" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">' +
+                '<div class="seg-pill" style="height:38px;"><span data-pill data-cli="claude" data-state="idle" data-mode="matte" data-w="18" data-face="0"></span>claude</div>' +
+                '<div class="seg-pill is-selected" style="height:38px;"><span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="18" data-face="0"></span>codex</div>' +
+                '<div class="seg-pill" style="height:38px;"><span data-pill data-cli="agy" data-state="idle" data-mode="matte" data-w="18" data-face="0"></span>agy</div>' +
+                '<div class="seg-pill" style="height:38px;"><span data-pill data-cli="grok" data-state="idle" data-mode="matte" data-w="18" data-face="0"></span>grok</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="form-field">' +
+              '<div class="form-label"><span>Port type</span><span class="form-hint">headless default</span></div>' +
+              '<div class="seg-row">' +
+                '<div class="seg-pill is-selected" style="height:36px;">headless</div>' +
+                '<div class="seg-pill" style="height:36px;">tmux</div>' +
+                '<div class="seg-pill" style="height:36px;">openshell</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="form-field">' +
+              '<div class="form-label"><span>Model</span><span class="form-hint">Advertised only</span></div>' +
+              '<div class="form-input" style="height:40px;"><span class="mono">gpt-5-codex</span><span>▾</span></div>' +
+            '</div>' +
+            '<div class="form-field">' +
+              '<div class="form-label"><span>Effort</span><span class="form-hint">Live ports (tmux / openshell)</span></div>' +
+              '<div class="seg-row" style="opacity:0.55;">' +
+                '<div class="seg-pill" style="height:36px;">low</div>' +
+                '<div class="seg-pill is-selected" style="height:36px;">medium</div>' +
+                '<div class="seg-pill" style="height:36px;">high</div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="font-size:11px;color:var(--text-dim);">No cwd, provider, or account fields — governed by host policy.</div>' +
+            '<button class="tb-btn is-primary" style="width:100%;justify-content:center;height:44px;font-size:13.5px;margin-top:2px;">Queue hire</button>' +
+          '</div>';
+      } else if (view === "admin-coops-showonce") {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span class="mob-back">' + ICONS.back + ' Admin</span>' +
+            '<span style="font-weight:720;font-size:14.5px;">Coops</span>' +
+            '<button class="tb-btn is-primary" style="height:28px;font-size:11.5px;">+ New</button>' +
+          '</header>' +
+          '<div class="mob-scroll">' +
+            '<div class="panel-card" style="padding:11px 12px;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;"><strong>docs-sync</strong><button class="btn-danger-soft">Revoke</button></div>' +
+              '<div class="mono" style="font-size:11px;color:var(--text-dim);margin-top:3px;">coop-7c12 · target: lead</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="mob-sheet-backdrop">' +
+            '<div class="mob-sheet">' +
+              '<div class="mob-sheet-grab"></div>' +
+              '<div class="modal-head"><div class="modal-title" style="font-size:14px;">' + ICONS.key + ' Token: <span class="mono">ci-bridge</span></div><span class="m-pill is-hold" style="font-size:10px;">Show once</span></div>' +
+              '<div class="modal-body" style="padding:13px 14px;">' +
+                '<div class="callout-warn" style="font-size:11.5px;"><strong>Copy now, it cannot be shown again.</strong> Revoke and re-issue if lost.</div>' +
+                '<div class="token-secret-box" style="flex-direction:column;align-items:stretch;gap:8px;">' +
+                  '<span class="token-secret-val" style="font-size:11.5px;">hmesh_coop_9a41_8f3a7c2e04b91d6a5e10</span>' +
+                  '<button class="tb-btn is-primary" style="width:100%;justify-content:center;height:38px;">' + ICONS.copy + ' Copy token</button>' +
+                '</div>' +
+                '<div class="ack-row" style="font-size:11.5px;">' +
+                  '<div class="ack-box"></div>' +
+                  '<span>I have copied this token and understand it cannot be shown again.</span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="modal-foot" style="padding:10px 14px 16px;">' +
+                '<button class="tb-btn is-primary is-disabled" style="width:100%;justify-content:center;height:42px;">Done &amp; close</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      } else {
+        html = '' +
+          '<header class="mob-header">' +
+            '<span class="mob-back">' + ICONS.back + ' Office</span>' +
+            '<span style="font-weight:720;font-size:14.5px;">Settings</span>' +
+            '<span class="m-pill is-neutral" style="font-size:10px;">Read-only</span>' +
+          '</header>' +
+          '<div class="mob-scroll">' +
+            '<div class="panel-card" style="padding:12px 13px;">' +
+              '<div class="section-h" style="margin-bottom:8px;">Connection</div>' +
+              '<div class="kv-list">' +
+                '<div class="kv-row"><span class="kv-k">Office</span><span class="kv-v">lab-office</span></div>' +
+                '<div class="kv-row"><span class="kv-k">Admin grants</span><span class="kv-v">none</span></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="panel-card" style="padding:12px 13px;">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><div class="section-h" style="display:flex;align-items:center;gap:6px;">' + ICONS.lock + ' Admin</div><span class="m-pill is-neutral" style="font-size:10px;">Not available</span></div>' +
+              '<div class="callout-info" style="font-size:12px;"><strong>Not available with this token.</strong> Admin controls (Hire, Pause, Resume, Retire, Coops) are hidden when admin grants are not present.</div>' +
+            '</div>' +
+          '</div>' +
+          tabBar("office");
+      }
+
+      document.getElementById("mob").innerHTML = html;
+      window.OfficePills.hydrate();
+    })();
+  </script>
+</body>
+</html>
