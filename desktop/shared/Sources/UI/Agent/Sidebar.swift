@@ -296,6 +296,7 @@ struct SettingsSection: View {
                     Spacer()
                     Text(model.authority).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
                 }
+                ConnectionRows(model: model)
             }
             .font(.callout)
             .groupSurface()
@@ -311,6 +312,58 @@ struct SettingsSection: View {
         case "medium": return "Med"
         case "xhigh": return "XHigh"
         default: return effort.capitalized
+        }
+    }
+}
+
+/// Pinned fingerprint, paired device name and the Disconnect row. Shared by the sidebar and the phone sheet.
+struct ConnectionRows: View {
+    let model: AppModel
+    @State private var confirming = false
+
+    var body: some View {
+        if let pin = model.profile?.pin {
+            Divider()
+            HStack {
+                Text("Certificate").lineLimit(1)
+                Spacer()
+                Text(CertificatePin.short(pin)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                    .accessibilityLabel("Pinned certificate \(pin.prefix(8))")
+            }
+            .padding(.vertical, 6)
+        }
+        if let name = model.profile?.deviceName {
+            Divider()
+            HStack {
+                Text("Paired as").lineLimit(1)
+                Spacer()
+                Text(name).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.vertical, 6)
+        }
+        Divider()
+        Button {
+            model.openConnect()
+        } label: {
+            HStack { Text("Pair new device / Edit connection…"); Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
+                .padding(.vertical, 8).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: 44)
+        .accessibilityHint("Opens the Connect sheet to pair with a code or enter a token")
+        Divider()
+        Button(role: .destructive) { confirming = true } label: {
+            HStack { Text("Disconnect"); Spacer() }.padding(.vertical, 8).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.red)
+        .frame(minHeight: 44)
+        .accessibilityHint("Removes this server and its saved token from this device")
+        .confirmationDialog("Remove this server and its saved token from this device?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Disconnect", role: .destructive) { model.forget() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The host still lists this device until you revoke it there (h-agent pair --devices, then --revoke). The app cannot revoke itself.")
         }
     }
 }

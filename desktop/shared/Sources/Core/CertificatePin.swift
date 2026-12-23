@@ -20,4 +20,10 @@ enum CertificatePin {
         guard let expected = normalize(pin) else { return false }
         return fingerprint(der) == expected
     }
+
+    /// "cb5a5b1a…42a0": enough to compare by eye with the host's display.
+    static func short(_ pin: String) -> String {
+        guard let full = normalize(pin) else { return pin }
+        return full.prefix(8) + "…" + full.suffix(4)
+    }
 }

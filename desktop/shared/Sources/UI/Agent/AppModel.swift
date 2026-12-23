@@ -200,12 +200,19 @@ final class AppModel {
     }
 
     /// Saves a connection from the sheet. Returns a problem to show, or nil.
-    func saveConnection(server: String, token: String, pin: String = "") -> String? {
+    /// The old connection stays untouched until the new one has answered (capabilities read with the new token).
+    func saveConnection(server: String, token: String, pin: String = "") async -> String? {
         do {
             let url = try ServerURL.parse(server)
             let secret = try ServerURL.validateToken(token)
             let fingerprint = try ServerURL.validatePin(pin)
             if fingerprint != nil, url.scheme != "https" { return "A certificate pin only applies to an https:// address." }
+            do {
+                _ = try await HAgentBackend(server: url, token: secret, pin: fingerprint).discover()
+            } catch {
+                let state = ConnectionState.from(error)
+                return "\(state.title). \(state.detail) Your current connection was not changed."
+            }
             guard ProfileStore.save(server: url, token: secret, pin: fingerprint) else {
                 return "The connection could not be saved to the Keychain."
             }
@@ -222,17 +229,32 @@ final class AppModel {
         }
     }
 
+    /// Opens the Connect sheet from anywhere. A status sheet that is up is closed first, since two sheets cannot stack.
+    func openConnect() {
+        if showStatus {
+            showStatus = false
+            Task {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                connectMessage = nil
+                showConnect = true
+            }
+        } else {
+            connectMessage = nil
+            showConnect = true
+        }
+    }
+
     /// Pairs this device with the agent from an invite, then connects. Returns a problem to show, or nil.
     /// One attempt only: the host spends the code on the first successful use.
     func pair(_ invite: PairingInvite) async -> String? {
         do {
             let result = try await Pairing.pair(invite, deviceName: DeviceName.current)
-            guard ProfileStore.save(server: invite.server, token: result.token, pin: invite.pin, deviceID: result.deviceID) else {
+            guard ProfileStore.save(server: invite.server, token: result.token, pin: invite.pin, deviceID: result.deviceID, deviceName: result.name) else {
                 return "The pairing worked, but it could not be saved to the Keychain. Pair again with a new code."
             }
             Preferences.lastServer = invite.server.absoluteString
             Preferences.lastPin = invite.pin
-            profile = BackendProfile(server: invite.server, token: result.token, pin: invite.pin, fromEnvironment: false)
+            profile = BackendProfile(server: invite.server, token: result.token, pin: invite.pin, fromEnvironment: false, deviceName: result.name)
             showConnect = false
             connect()
             return nil

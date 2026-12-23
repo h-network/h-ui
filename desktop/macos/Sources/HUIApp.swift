@@ -208,9 +208,9 @@ struct HUICommands: Commands {
     @MainActor
     private static func confirmForget(_ model: AppModel) {
         let alert = NSAlert()
-        alert.messageText = "Disconnect and forget this server?"
-        alert.informativeText = "The address and token are removed from the Keychain. Nothing changes on the server."
-        alert.addButton(withTitle: "Forget Server")
+        alert.messageText = "Remove this server and its saved token from this device?"
+        alert.informativeText = "The address, certificate pin and token are removed from the Keychain. The host still lists this device until you revoke it there (h-agent pair --devices, then --revoke); the app cannot revoke itself."
+        alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn { model.forget() }
     }

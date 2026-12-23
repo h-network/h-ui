@@ -471,6 +471,11 @@ expect(blocks.last == .code(language: "unterminated", text: "tail"), "unterminat
 let tail = Feed.decodeTail(Array(("é" + String(repeating: "a", count: 10)).utf8), limit: 10)
 expect(tail == String(repeating: "a", count: 10), "split character dropped at the cut")
 
+// MARK: Connection rows
+
+expect(CertificatePin.short(String(repeating: "ab", count: 32)) == "abababab…abab", "short fingerprint")
+expect(CertificatePin.short("not a pin") == "not a pin", "unreadable pin passes through")
+
 // MARK: Pairing (pure)
 
 do {

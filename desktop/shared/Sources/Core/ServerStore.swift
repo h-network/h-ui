@@ -44,6 +44,8 @@ struct BackendProfile {
     let pin: String?
     /// Supplied by environment for development: never written back.
     let fromEnvironment: Bool
+    /// The name this device was given when it paired, if it paired.
+    var deviceName: String?
 }
 
 enum ProfileStore {
@@ -51,6 +53,7 @@ enum ProfileStore {
     static let tokenAccount = "agent-token"
     static let pinAccount = "agent-pin"
     static let deviceAccount = "agent-device"
+    static let deviceNameAccount = "agent-device-name"
 
     /// `H_UI_AGENT_URL`, `H_UI_AGENT_TOKEN` (or `H_UI_AGENT_TOKEN_FILE`) and `H_UI_AGENT_PIN` override the Keychain.
     static func load(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> BackendProfile? {
@@ -66,7 +69,7 @@ enum ProfileStore {
         guard let raw = Keychain.read(serverAccount), let server = try? ServerURL.parse(raw),
               let token = Keychain.read(tokenAccount), (try? ServerURL.validateToken(token)) != nil else { return nil }
         return BackendProfile(server: server, token: token, pin: Keychain.read(pinAccount).flatMap(CertificatePin.normalize),
-                              fromEnvironment: false)
+                              fromEnvironment: false, deviceName: Keychain.read(deviceNameAccount))
     }
 
     /// Development and device set-up: a file `h-ui-pairing.json` (`{"url", "token", "pin"}`) in the app's
@@ -85,7 +88,8 @@ enum ProfileStore {
     }
 
     @discardableResult
-    static func save(server: URL, token: String, pin: String? = nil, deviceID: String? = nil) -> Bool {
+    static func save(server: URL, token: String, pin: String? = nil, deviceID: String? = nil, deviceName: String? = nil) -> Bool {
+        if let deviceName { Keychain.write(deviceNameAccount, deviceName) } else { Keychain.delete(deviceNameAccount) }
         if let deviceID { Keychain.write(deviceAccount, deviceID) } else { Keychain.delete(deviceAccount) }
         if let pin { Keychain.write(pinAccount, pin) } else { Keychain.delete(pinAccount) }
         return Keychain.write(serverAccount, server.absoluteString) && Keychain.write(tokenAccount, token)
@@ -96,6 +100,7 @@ enum ProfileStore {
         Keychain.delete(serverAccount)
         Keychain.delete(pinAccount)
         Keychain.delete(deviceAccount)
+        Keychain.delete(deviceNameAccount)
     }
 
     /// Private checkpoint folder: Application Support/H-UI/state.

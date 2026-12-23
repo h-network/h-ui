@@ -365,8 +365,12 @@ struct ConnectView: View {
     private func submit() {
         problem = nil
         if mode == .token {
-            problem = model.saveConnection(server: server, token: token, pin: pin)
-            if problem == nil { token = ""; pin = "" }
+            working = true
+            Task {
+                defer { working = false }
+                problem = await model.saveConnection(server: server, token: token, pin: pin)
+                if problem == nil { token = ""; pin = "" }
+            }
             return
         }
         working = true

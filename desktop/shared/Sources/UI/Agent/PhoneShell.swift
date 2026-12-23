@@ -5,6 +5,7 @@ import SwiftUI
 /// controls (the sidebar's content) and history.
 struct PhoneMainView: View {
     @Bindable var model: AppModel
+    @State private var confirmDisconnect = false
 
     var body: some View {
         NavigationStack {
@@ -16,7 +17,22 @@ struct PhoneMainView: View {
                             .accessibilityLabel("Status and controls")
                     }
                     ToolbarItem(placement: .principal) { Title(model: model) }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button { model.openConnect() } label: { Label("Pair new device / Edit connection…", systemImage: "qrcode.viewfinder") }
+                            Button { model.showHost = true } label: { Label("Host details", systemImage: "server.rack") }
+                            Divider()
+                            Button(role: .destructive) { confirmDisconnect = true } label: { Label("Disconnect…", systemImage: "xmark.circle") }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                            .accessibilityLabel("Connection")
+                    }
                 }
+        }
+        .confirmationDialog("Remove this server and its saved token from this device?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button("Disconnect", role: .destructive) { model.forget() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The host still lists this device until you revoke it there (h-agent pair --devices, then --revoke). The app cannot revoke itself.")
         }
         .sheet(isPresented: $model.showStatus) { PhoneStatusSheet(model: model) }
         .sheet(isPresented: $model.showHistory) { PhoneHistorySheet(model: model) }
@@ -123,6 +139,7 @@ struct PhoneStatusSheet: View {
                                 .padding(.vertical, 10)
                         }
                         .buttonStyle(.plain)
+                        ConnectionRows(model: model)
                     }
                     .padding(.horizontal, 12)
                     .background(Platform.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
