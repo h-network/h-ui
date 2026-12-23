@@ -352,3 +352,56 @@ class OfficeV2(unittest.TestCase):
         self.assertEqual(c.delivery().stream_id, first.stream_id)
         self.assertIsNone(c.broadcast("second", "b", **self.confirm()))
         self.assertEqual(len(self.o.writes), 2)
+
+    def test_lead_landing_and_retirement_exclusion_survive_user_selection(self):
+        self.o.lead = "bob"
+        c = self.make()
+        self.assertEqual(c.snapshot().selected_agent, "bob")
+        self.assertEqual(c.snapshot().lead, "bob")
+        c.select("alice", "switch")
+        self.assertNotIn("bob", c.snapshot().retirable)
+        with self.assertRaises(OfficeError):
+            c.retire("bob", "bob", "attempt", **self.confirm())
+        self.assertFalse(self.o.writes)
+        c.shutdown()
+        self.assertEqual(self.make().snapshot().selected_agent, "alice")
+
+    def test_dedicated_mailbox_requires_enrollment_and_verifies_destination(self):
+        api = Adapter(self.o.url, self.o.token, participant="telegram")
+        with self.assertRaises(OfficeError):
+            api.discover()
+        self.o.agents["telegram"] = dict(self.o.agents["api"], agent="telegram")
+        c = Controller(api, chat_id="42", bot_id="9", state_dir=self.root, emit=self.events.append)
+        self.addCleanup(c.shutdown)
+        c.start()
+        tid = c.send("hello", "send", 42, agent="alice")
+        accepted = self.event("accepted", tid)
+        self.assertEqual(self.o.posts[-1][2]["as"], "telegram")
+        for destination in ("api", "telegram"):
+            self.o.publish("/agents/telegram/messages", kind="Message", stream_id=("a" if destination == "api" else "b")*32,
+                           l2={"source": "alice", "destination": destination}, payload={"text": destination},
+                           in_reply_to=accepted.stream_id)
+        c.wake.set()
+        self.assertEqual(self.event("reply", tid).text, "telegram")
+
+    def test_device_policy_even_if_discovery_includes_operator_grants(self):
+        operator = self.make()
+        operator.select("alice", "operator-selection")
+        operator.shutdown()
+        self.o.role = "device"
+        self.o.kinds = ["Message", "AddTicket", "Attachment", "PauseAgent", "ResumeAgent"]
+        with self.assertRaises(OfficeError):
+            Adapter(self.o.url, self.o.token, participant="telegram").discover()
+        c = self.make()
+        snap = c.snapshot()
+        self.assertEqual(snap.role, "device")
+        self.assertNotEqual(c.store.path, operator.store.path)
+        self.assertIsNone(snap.selected_agent)
+        self.assertFalse(snap.accounts or snap.retirable or snap.can_broadcast)
+        self.assertFalse(any(a.accounts for a in snap.agents))
+        self.assertTrue(all(a.can_send for a in snap.agents))
+        self.assertFalse(snap.office_grants & {"agents_admin", "coops", "providers", "broadcast"})
+        for operation in (c.providers, lambda: c.dead("host"), lambda: c.broadcast("test", "id", **self.confirm())):
+            with self.assertRaises(OfficeError):
+                operation()
+        self.assertFalse(self.o.writes)

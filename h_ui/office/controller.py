@@ -45,6 +45,9 @@ class Controller(OfficeControls):
         self.info = adapter.discover(startup=True)
         scope = [adapter.host, adapter.port, adapter.tls, self.info.office,
                  adapter.participant, str(bot_id), str(chat_id)]
+        # Preserve existing operator checkpoints while separating device access.
+        if self.info.role == "device":
+            scope.append("device")
         self.store = State(state_dir, scope)
         self.data = d = self.store.data
         self.first_snapshot = not d["revision"]

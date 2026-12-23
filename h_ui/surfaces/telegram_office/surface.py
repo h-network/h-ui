@@ -184,6 +184,7 @@ class OfficeTelegramSurface:
         self._stop = stop_event if stop_event is not None else threading.Event()
         self._start_gate = start_gate
         self._voice = voice
+        self._voice_revision = 0
         self._edit_interval = edit_interval
         self._typing_interval = typing_interval
         self._confirm_timeout_s = max(0.01, float(confirm_timeout_s))
@@ -414,8 +415,10 @@ class OfficeTelegramSurface:
                 self._send_text("Voice replies are not configured on this host.")
                 return
             norm = arg.strip().lower()
-            if norm in ("on", "off"):
-                self._voice.enable(norm == "on")
+            with self._lock:
+                if norm in ("on", "off") and self._voice.enabled != (norm == "on"):
+                    self._voice_revision += 1
+                    self._voice.enable(norm == "on")
             state = "on" if self._voice.enabled else "off"
             self._send_text(f"Voice replies are {state}. Use /voice on or /voice off.")
             return
@@ -828,7 +831,7 @@ class OfficeTelegramSurface:
         )
         with self._lock:
             self._pending_menu = menu
-        note = "" if agent_name in retirable else "\n(Retire unavailable for selected or active targets.)"
+        note = "" if agent_name in retirable else "\n(Cannot retire the office lead, the selected agent or an active target.)"
         sent = self._send_text(
             f"Choose lifecycle action for {agent_name}:{note}",
             reply_markup={"inline_keyboard": rows_kb},
@@ -1620,6 +1623,10 @@ class OfficeTelegramSurface:
             return
 
         if kind == "reply":
+            # A mute transition during text delivery must never revive this reply.
+            with self._lock:
+                speech = self._voice is not None and self._voice.enabled
+                revision = self._voice_revision
             tid = event.turn_id
             bubble = self._pop_bubble(tid)
             raw_text = event.text if isinstance(event.text, str) else ""
@@ -1634,8 +1641,10 @@ class OfficeTelegramSurface:
                     delivered = True
             else:
                 delivered = self._send_text(body) is not None
-            if delivered and self._voice is not None and has_output:
-                self._voice.submit(raw_text)
+            if delivered and speech and has_output:
+                with self._lock:
+                    if revision == self._voice_revision:
+                        self._voice.submit(raw_text)
             return
 
         if kind == "ended":

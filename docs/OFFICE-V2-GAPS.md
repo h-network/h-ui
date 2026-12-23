@@ -1,26 +1,54 @@
 # Office Telegram v2 coverage and decisions
 
-Baseline is the deployed interface in h-ui `0bb5dc2` (before the separate usage correction). A handler in `tools/office_fixture.py` or a stub in the keyboard does not count as client coverage. Contract pinned to h-mesh [0aa1b120](https://github.com/h-network/h-mesh/tree/0aa1b120b505704dd9fb6a1c196c102c04a536f2). Cross-checked `docs/telegram-office-api.md` §§1–11, `docs/building-clients.md` §§2–7, `h-app/modules/api/{README.md,server.py,schemas.py,capabilities.py,wave3.py}`, and the headless and watchdog publishers. This is the union of router registrations including routes hidden from OpenAPI.
+Baseline is the deployed interface in h-ui `0bb5dc2` (before the separate usage correction). A handler in `tools/office_fixture.py` or a stub in the keyboard does not count as client coverage. Original inventory pinned to h-mesh [0aa1b120](https://github.com/h-network/h-mesh/tree/0aa1b120b505704dd9fb6a1c196c102c04a536f2). Cross-checked `docs/telegram-office-api.md` §§1–11, `docs/building-clients.md` §§2–7, `h-app/modules/api/{README.md,server.py,schemas.py,capabilities.py,wave3.py}`, and the headless and watchdog publishers. This is the union of router registrations including routes hidden from OpenAPI.
 
-**Reading the tables.** A = `/agents/{agent}`, T = grant for the target port type. All actions require the paired private chat, matching office and operator bearer, even when the API also permits cooperation tokens. Grant names are client gates, not a claim that the server checks each one independently. Target views also need `agents_read` and a current colleague. “Read” means no destructive effect or fan-out. “Now” means retain or build in v2. “Later” and “skip” have no live controls.
+**Reading the tables.** A = `/agents/{agent}`, T = grant for the target port type. All actions require a paired private chat and matching office. The original matrix describes operator access. The live checks below also cover device restrictions. Grant names are client gates, not a claim that the server checks each one independently. Target views also need `agents_read` and a current colleague. “Read” means no destructive effect or fan-out. “Now” means retain or build in v2. “Later” and “skip” have no live controls.
+
+## Live verification
+
+On 2026-12-23 the client used h-mesh `5034098` over verified HTTPS with
+a simulated loopback Bot API. Each check used temporary client state.
+The operator used the enrolled `telegram` mailbox on a private door.
+No signature was requested. The device and launcher used `api`.
+
+| Case | Observed result |
+|---|---|
+| Headless and delivery | Passed. One receipt for the prompt to `coder`, owned run stream activity, separate verified mailbox reply containing the requested marker and working `/delivery`. |
+| Ordered tmux follow-ups | Passed. Two admissions on `pane` in send order, two receipts, a superseded bubble, Activity frames and a bounded local wait. This agent lacked a provider login and gave no reply. |
+| Late tmux reply | Passed. `pane2` returned a verified `in_reply_to` after the shortened local wait. The reply appeared separately against the correct prompt and the one-off mention preserved the selection. |
+| Roster, presence and boards | Passed. The roster marked `pane` as lead despite a different colleague named `lead`. First launch selected the flagged agent and excluded it from retirement. Presence updates, `/overview`, `/status`, `/board` and `/board all` worked. |
+| Alerts | Passed for a retained credential alert. Replayed its cursor into the push path and read `/alerts`. No blocked or stalled record was verified. |
+| Cursor expiry | Passed. A stale local `1-0` cursor received HTTP 410 from `/events/stream`. Snapshot recovery resumed the stream without replaying a send. |
+| Container restart | Passed separately. A coordinated restart preserved the state volume. The held reader reconnected and the read commands passed again. The restart itself did not establish cursor expiry. |
+| Pause and resume | Passed. Each required confirmation, then the roster showed the requested state. Left `reviewer` unpaused. |
+| Cancellation | Passed. Stop on an owned live run was accepted, cancellation became terminal and a repeated stale tap issued no second request. Stop tapped after a successful reply was also acknowledged as stale without a cancellation request. |
+| Device scope | Passed. The server returned 403 for provider, cooperation and dead-letter reads. The client refused lifecycle, dead-letter and accounts commands while allowing board reads. No device write was attempted. |
+| Pairing and handoff | Passed. The real pairing helper ignored group and incorrect nonce updates, saved only the matched private chat in a 0600 file, then the isolated launcher served the live overview only to that chat and exited cleanly on SIGTERM. |
+
+Still open for live verification are real Bot API delivery and rate limits,
+published-door signing, shared-mailbox isolation across other clients,
+`openshell`, blocked and stalled watchdog records,
+voice, attachments, ticket writes, hiring, retirement and broadcast. The
+[opt-in harness](TELEGRAM-OFFICE.md#live-verification) targets a disposable
+office. No live retirement was attempted.
 
 ## Discovery, controls and permissions
 
 | Route or field group | PoC | Gate | Effect and Telegram UX | Decision |
 |---|---|---|---|---|
 | GET /health → status | Used | operator | Read at startup, retry transient outages | Now |
-| GET /whoami → office, participant, kinds, api | Partial | operator | Read identity. Require unbound operator, matching office and kinds. `api` versions this reply only. | Now, ignore additive api version |
+| GET /whoami → office, participant, kinds, api | Partial | operator | Read identity. Require matching operator or device role, office and kinds. `api` versions this reply only. | Now, ignore additive api version |
 | GET /capabilities → backend, api_version, office, instance_id, session_scope, caller.{role,participant,kinds}, grants.{office_grants,target_grants_by_port_type} | Partial | operator | Read on startup and before writes. Derive controls per target and allowed kind, retain target-scoped memory. | Now |
 | limits.{envelope_bytes,prompt_bytes,attachment_bytes,document_bytes,history_turns,history_age_seconds,history_budget_bytes} | Partial | operator | Bound serialized envelopes. History windows have default/max, budget can be null. Other limits govern AG-UI, files and server recall. | Now for envelopes, later for other limits |
 | accounts.{cli} and target tuning.accounts | Unused | operator | Read-only /accounts. Default-first names, possible default-only fallback. No login state, selection endpoint or hire account field. | Now, skip switching |
-| GET /agents → agents, agent_details[].{agent,port_type,cli,provider,model,effort,presence,paused,delivery_unverified,capabilities}, events_cursor | Partial | agents_read, overview for overview | Read roster, picker, status and safe configuration. Only real colleagues selectable. Include infrastructure in name collision checks. | Now |
+| GET /agents → agents, agent_details[].{agent,lead,port_type,cli,provider,model,effort,presence,paused,delivery_unverified,capabilities}, events_cursor | Partial | agents_read, overview for overview | Read roster, picker, status and safe configuration. Only real colleagues selectable. Include infrastructure in name collision checks. | Now |
 | capabilities.paths[].{path_id,supports_streaming,text_granularity,supports_activity,supports_cancel,supports_reattach,supports_feed_resume,status_lookup}, selected_path | Partial | T.submit | Read. Select resumable envelope even where selected_path prefers ag_ui. No reattach. Granularity delta/message/both/none does not establish a final answer. | Now |
 | supports_history, supports_named_sessions, supports_new_session, supports_attachments, supports_attachment_context, tuning.{model.{mode,fixed,choices},efforts,accounts,profile_fixed,profiles} | Unused | T.contexts / T.attachments as applicable | Read fixed model or none, effort, accounts, context affordances. Empty selectors and fixed profiles provide no live setters. | Now for display and contexts, later for files |
 | GET A → agent, port_type, depths.{ingress,egress,dead}, paused, presence.{state,since,last_activity}, delivery_unverified, ingress_stalled, events_cursor | Partial | agents_read | Read /status and recovery. Working, idle, unknown only. Stuck is a warning, stalled and blocked are alerts. Pause, queue and verification are separate signals. | Now |
 | GET /providers → providers[].{name,url,model,small_model,has_token} | Unused | providers + agents_admin | Read hire picker. Return names and models only. | Now |
 | POST /providers {name,url,model,small_model?,token?} → provider + existed. DELETE /providers/{name} → removed | Unused | providers | Credential write or disruptive deletion. Requires separate admin consent. | Skip, CLI only |
 | POST /agents {name,cli?,port_type?,provider?,profile?,model?,effort?,cwd?} → 202 agent,port_type,cli,stream_id | Unused | agents_admin + providers | Creates resources. Confirm exact name, CLI, port and discovered provider. Optional known model and low/medium/high effort for headless/openshell only. Omit profile and cwd. Refresh roster. | Now |
-| DELETE A → 202 agent,stream_id | Unused | agents_admin | Destructive. Pick eligible colleague, type exact name, then confirm. Exclude infrastructure, current selection and in-flight targets. Check disappearance. | Now |
+| DELETE A → 202 agent,stream_id | Unused | agents_admin | Destructive. Pick eligible colleague, type exact name, then confirm. Exclude infrastructure, roster lead, current selection and in-flight targets. Check disappearance. | Now |
 | POST /agents/host/envelopes {kind: PauseAgent or ResumeAgent,payload:{agent}} | Used | agents_admin + kind | Confirm each queue-affecting transition and read paused back. Use dedicated hire and retire routes for StartAgent and StopAgent. | Now |
 | POST /agents/all/envelopes, Message | Unused | broadcast + Message | Fan-out. Confirm full text and audience. Every registry member except sender, including host, gets a copy. Host dead-letters it. Partial delivery possible. The server cannot limit delivery to a reviewed roster. | Now |
 
@@ -28,11 +56,11 @@ Baseline is the deployed interface in h-ui `0bb5dc2` (before the separate usage 
 
 | Route or fields | PoC | Gate | Effect and Telegram UX | Decision |
 |---|---|---|---|---|
-| POST A/envelopes {text} or {kind,payload,as?} → 202 stream_id,correlation_id | Partial | T.submit + Message, messages_feed, deliveries | Explicit Send. Keep implicit api, omit as/kid/sig. Ordered tmux follow-ups. Live targets use Message.payload.{text,context} and reject overlap. Receipt only after 202. | Now |
+| POST A/envelopes {text} or {kind,payload,as?} → 202 stream_id,correlation_id | Partial | T.submit + Message, messages_feed, deliveries | Explicit Send. Default to implicit api. Private operator mailboxes use as without kid/sig. Ordered tmux follow-ups. Live targets use Message.payload.{text,context} and reject overlap. Receipt only after 202. | Now |
 | Attachment payload.{filename,mime_type,content_base64,caption?} | Unused | T.attachments + kind + supports_attachments | Writes a workspace file, context unsupported. Needs download validation, 10 MiB decoded cap, preview and confirm. | Later, separate file flow |
 | GET /deliveries/{stream_id} → stream_id,state,locations[].{agent,stage},confirmation | Used | deliveries | Read journaled custody only. queued/delivering/delivered/failed/unresolved/partial/unknown. Confirmation null/pending/unverified. No read or reply guarantee. | Now, include controls |
 | GET A/dead?limit → agent,depth,dead[].{position,valid,size_bytes,stream_id,kind,source,destination,correlation_id,in_reply_to,text,error,preview} | Unused | operator + agents_read (no dead grant) | Read /dead metadata only, including host diagnostics. Suppress text, errors and previews. | Now for inspection. Skip replay, no API |
-| GET A/messages?after&limit → agent,messages,next_cursor | Used | messages_feed | Read paired api mailbox only. Validate cursor, stream_id, l2.source/destination, kind, payload.text and in_reply_to. v, ts, l3, hops, ttl, correlation_id are not reply proof. | Now |
+| GET A/messages?after&limit → agent,messages,next_cursor | Used | messages_feed | Read the configured participant mailbox only. Validate cursor, stream_id, l2.source/destination, kind, payload.text and in_reply_to. v, ts, l3, hops, ttl, correlation_id are not reply proof. | Now |
 | GET /messages?after&limit → messages,next_cursor | Partial | messages_feed | Read on gap recovery. Rows cursor,ts,stream_id,correlation_id,in_reply_to,source,destination,context,text. Office traffic and 16,384-character previews stay out of chat. | Now, recovery only |
 | GET A/activity?after&limit → agent,activity,next_cursor | Used | T.activity_stream | Read to true tail before tmux send. Tool names only. | Now |
 | POST A/runs/{run_id}/cancel → 202 agent,run_id,status=cancel_requested | Unused | T.cancel + supports_cancel | Explicit Stop on an owned active live turn by server stream_id only. Request is not completion. tmux dismisses locally. | Now |

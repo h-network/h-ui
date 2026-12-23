@@ -271,7 +271,7 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
             put("/alerts")
             bot.wait_for(lambda c: c[0] == "sendMessage" and "stalled" in c[1].get("text", ""), since=s_al, timeout=5.0)
 
-            # 4. /usage (priced with tokens, then unpriced local vLLM + headless counters)
+            # 4. /usage (priced with tokens, then unpriced local + headless counters)
             s_us = bot.count()
             put("/usage")
             _, priced_msg = bot.wait_for(
@@ -284,7 +284,7 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
 
             office.usage_report = {
                 "rows": [
-                    {"agent": "alice", "cli": "claude", "model": "local-vllm",
+                    {"agent": "alice", "cli": "claude", "model": "local-model",
                      "input": 12000, "cache_read": 4000, "cache_write": 0, "output": 3200,
                      "usd": None, "unpriced": True},
                 ],
@@ -294,7 +294,7 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
                     {"agent": "bob", "usd": 0.0, "headless_runs": 2},
                 ],
                 "headless": [
-                    {"agent": "bob", "cli": "claude", "model": "local-vllm",
+                    {"agent": "bob", "cli": "claude", "model": "local-model",
                      "runs": 2, "usage": {"input_tokens": 5000, "output_tokens": 1200},
                      "usage_is_incomplete": False},
                 ],
@@ -508,7 +508,7 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
                             return
                 raise AssertionError(f"button {label_sub!r} not found in {msg_rec!r}")
 
-            # 1. Read-only /accounts (names only) + select live hl-claude + /status with queues.
+            # 1. Read-only /accounts (names only) + select live agent + /status with queues.
             s = bot.count()
             put("/accounts")
             _, acc_msg = bot.wait_for(lambda c: c[0] == "sendMessage" and "Named Accounts" in c[1].get("text", ""), since=s, timeout=5.0)

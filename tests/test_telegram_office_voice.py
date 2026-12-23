@@ -167,6 +167,25 @@ class OfficeVoiceTests(unittest.TestCase):
             [calls[i : i + 2] for i in range(len(calls) - 1)],
         )
 
+    def test_voice_changes_during_text_delivery_cannot_revive_muted_reply(self):
+        api, voice = mock.Mock(), mock.Mock(enabled=False)
+        voice.enable.side_effect = lambda value: setattr(voice, "enabled", value)
+        surface = OfficeTelegramSurface(api, mock.Mock(), 42, queue.Queue(), voice=voice)
+        self.addCleanup(surface.stop)
+
+        def deliver(chat, text, **kw):
+            if text == "muted":
+                surface._handle_message(mock.Mock(payload={"text": "/voice on"}, update_id=1))
+            elif text == "interrupted":
+                surface._handle_message(mock.Mock(payload={"text": "/voice off"}, update_id=2))
+                surface._handle_message(mock.Mock(payload={"text": "/voice on"}, update_id=3))
+            return {"message_id": 1}
+
+        api.send_message.side_effect = deliver
+        for text in ("muted", "interrupted", "current"):
+            surface._handle_event(Event("reply", text=text))
+        voice.submit.assert_called_once_with("current")
+
     def test_end_to_end_voice_scope_supersession_commands_and_mute_toggle(self) -> None:
         self._write_helper(
             "import sys\n"

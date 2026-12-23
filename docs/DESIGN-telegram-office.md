@@ -1,5 +1,9 @@
 # Telegram for an h-mesh office
 
+This records the original design. For the shipped caller roles, lead protection
+and private mailbox selection see [the client guide](TELEGRAM-OFFICE.md).
+
+
 The contract reference is h-mesh `origin/develop` at `0aa1b120b505704dd9fb6a1c196c102c04a536f2`
 ([REST and SSE contract](https://github.com/h-network/h-mesh/blob/0aa1b120b505704dd9fb6a1c196c102c04a536f2/docs/telegram-office-api.md),
 [client guide](https://github.com/h-network/h-mesh/blob/0aa1b120b505704dd9fb6a1c196c102c04a536f2/docs/building-clients.md);
@@ -11,7 +15,7 @@ The design separates three facts. A 202 acknowledges admission. A delivery recor
 
 ## 1. Host handoff and process lifetime
 
-h-mesh owns enrollment, pairing, credentials, installation and supervision. Install h-ui at a reviewed immutable **implementation** SHA in the child interpreter's environment. Run `python3 -I -m h_ui.surfaces.telegram_office` from outside the checkout. The child takes configuration only from an allowlisted environment. It never prompts for pairing, scans host config, opens a port or imports the host's Redis/CLI internals. No change to either h-agent client or the legacy clients.
+h-mesh owns enrollment, pairing, credentials, installation and supervision. Install h-ui at a reviewed immutable **implementation** SHA in the child interpreter's environment. Run `python3 -I -m h_ui.surfaces.telegram_office` from outside the checkout. The child takes configuration only from an allowlisted environment. It never prompts for pairing, scans host config, opens a port or imports the host's storage or CLI internals. No change to either h-agent client or the legacy clients.
 
 | Proposed handoff to confirm with h-mesh | Child contract |
 | --- | --- |

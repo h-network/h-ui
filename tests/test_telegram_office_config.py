@@ -261,7 +261,7 @@ class OfficeKeyboardAndFormatterTests(unittest.TestCase):
 
         self.assertIn("delivered", format_delivery(Delivery("0" * 32, "delivered", "pending", (("tm-claude", "ingress"),))))
         self.assertIn("$1.2500", format_usage(Usage(1.25, ({"agent": "tm-claude", "usd": 1.25},), ({"agent": "hl-1", "runs": 3},))))
-        # Unpriced local vLLM model: shows token counts + 'cost unknown', never '$0.0000' or 'headless_runs=0'.
+        # Unpriced local model: shows token counts + 'cost unknown', never '$0.0000' or 'headless_runs=0'.
         unpriced = format_usage(Usage(
             0.0,
             ({"agent": "alice", "usd": 0.0, "headless_runs": 0}, {"agent": "bob", "usd": 0.0, "headless_runs": 2}),

@@ -473,7 +473,7 @@ class OfficeEngine(unittest.TestCase):
     def test_usage_preserves_rows_unpriced_flags_and_headless_token_counters(self):
         self.o.usage_report = {
             "rows": [
-                {"agent": "alice", "cli": "claude", "model": "local-vllm",
+                {"agent": "alice", "cli": "claude", "model": "local-model",
                  "input": 12000, "cache_read": 4000, "cache_write": 0, "output": 3200,
                  "usd": None, "unpriced": True},
             ],
@@ -483,7 +483,7 @@ class OfficeEngine(unittest.TestCase):
                 {"agent": "bob", "usd": 0.0, "headless_runs": 2},
             ],
             "headless": [
-                {"agent": "bob", "cli": "claude", "model": "local-vllm",
+                {"agent": "bob", "cli": "claude", "model": "local-model",
                  "runs": 2, "usage": {"input_tokens": 5000, "output_tokens": 1200},
                  "usage_is_incomplete": True},
             ],

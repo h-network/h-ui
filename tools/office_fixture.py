@@ -24,6 +24,7 @@ class FakeOffice:
     def __init__(self):
         self.token = secrets.token_hex(24)
         self.office = "demo/private"
+        self.role, self.lead = "operator", None
         self.grants = {"overview", "agents_read", "agents_admin", "providers", "board_read",
                        "board_write", "documents", "usage", "alerts", "messages_feed", "events_stream",
                        "deliveries", "broadcast", "offices", "coops", "terminal_watch"}
@@ -62,7 +63,7 @@ class FakeOffice:
         self.broadcast_copies = {}
         self.usage_report = {
             "rows": [
-                {"agent": "alice", "cli": "claude", "model": "claude-sonnet-4-6",
+                {"agent": "alice", "cli": "claude", "model": "priced-model",
                  "input": 10000, "cache_read": 0, "cache_write": 0, "output": 2500,
                  "usd": 1.25, "unpriced": False},
             ],
@@ -249,9 +250,11 @@ class _Handler(BaseHTTPRequestHandler):
             data = {"status": "ok"}
         elif path == "/whoami":
             data = {"office": o.office, "participant": None, "kinds": o.kinds, "api": 1}
+            if o.role == "device":
+                data["kind"] = "device"
         elif path == "/capabilities":
             data = {"office": o.office, "instance_id": o.office, "backend": "mesh", "api_version": "2.0",
-                    "caller": {"role": "operator", "participant": None, "kinds": o.kinds},
+                    "caller": {"role": o.role, "participant": None, "kinds": o.kinds},
                     "grants": {"office_grants": sorted(o.grants), "target_grants_by_port_type": o.target_grants},
                     "session_scope": "target",
                     "accounts": o.accounts,
@@ -265,7 +268,8 @@ class _Handler(BaseHTTPRequestHandler):
                 o.resync_pending = False
                 if o.on_resync:
                     o.on_resync(o)
-            data = {"events_cursor": mark, "agents": list(o.agents), "agent_details": list(o.agents.values())}
+            data = {"events_cursor": mark, "agents": list(o.agents), "lead": o.lead,
+                    "agent_details": [dict(row, lead=n == o.lead) for n, row in o.agents.items()]}
         elif path == "/providers":
             data = {"providers": o.providers}
         elif path == "/board":
@@ -281,7 +285,7 @@ class _Handler(BaseHTTPRequestHandler):
             sid = path.split("/")[-1]
             data = {"stream_id": sid, "state": o.deliveries.get(sid, "unknown"),
                     "locations": o.broadcast_copies.get(sid, []), "confirmation": None}
-        elif path in ("/alerts", "/agents/api/messages", "/messages") or path.endswith("/activity"):
+        elif path in ("/alerts", "/agents/api/messages", "/agents/telegram/messages", "/messages") or path.endswith("/activity"):
             start = int((after or "0-0").split("-")[0])
             rows = o.frames.get(path, [])[start:start + int(query.get("limit", ["100"])[0])]
             data = {path.split("/")[-1]: rows,
@@ -344,9 +348,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self.respond(400, {})
         key = keys[0] if keys else None
         o.posts.append((name, key, body))
-        if len(json.dumps(body).encode()) > 1048576 or "as" in body:
+        if len(json.dumps(body).encode()) > 1048576 or "as" in body and (
+                body["as"] != "telegram" or o.role != "operator" or "telegram" not in o.agents):
             return self.respond(422, {})
-        if set(body) == {"text"}:
+        if set(body) - {"as"} == {"text"}:
             kind, payload = "Message", body
         else:
             kind, payload = body.get("kind"), body.get("payload")
