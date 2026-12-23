@@ -34,7 +34,8 @@ class DesktopSourceTests(unittest.TestCase):
         for path, text in sources().items():
             if path.name != "Preferences.swift":
                 self.assertNotRegex(text, r"UserDefaults[.(]", path.name)
-        self.assertEqual([p.name for p, t in sources().items() if "Bearer " in t], ["Backend.swift"])
+        # The bearer is written only by the two backends' own clients.
+        self.assertEqual(sorted(p.name for p, t in sources().items() if "Bearer " in t), ["Backend.swift", "MeshClient.swift"])
         self.assertNotRegex(code(SHARED / "UI/Kit/Preferences.swift"), r"(?i)token|password|secret|credential")
 
     def test_modules_depend_one_way(self):
