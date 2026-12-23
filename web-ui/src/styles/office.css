@@ -1499,10 +1499,22 @@
   color: var(--text-dim);
 }
 
+.off-ticket-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .off-ticket-title {
   font-size: 12.5px;
   font-weight: 650;
   color: var(--text-primary);
+  line-height: 1.36;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .off-ticket-preview {
@@ -1510,9 +1522,261 @@
   color: var(--text-muted);
 }
 
-.off-ticket-tags {
+.off-ticket-foot {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+.off-ticket-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* Agent Colour Dots & Assignee Pills */
+.off-adot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+.off-adot-claude { background: linear-gradient(180deg, #f5a587, #d97757 55%, #9f4328); }
+.off-adot-codex  { background: linear-gradient(180deg, #c9b5ff, #9670ff 55%, #5d39c7); }
+.off-adot-agy    { background: linear-gradient(180deg, #8be0ff, #38bdf8 55%, #0b74b8); }
+.off-adot-grok   { background: linear-gradient(180deg, #7bf0c4, #2ec990 55%, #117a55); }
+
+.off-assignee-pill {
+  padding: 1px 7px;
+  font-size: 11px;
   gap: 5px;
+}
+
+/* Done Outcome Matte Pills */
+.off-mpill.is-outcome-completed,
+.off-mpill.is-outcome-passed,
+.off-mpill.is-outcome-done {
+  background-color: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.off-mpill.is-outcome-failed {
+  background-color: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.off-mpill.is-outcome-cancelled {
+  background-color: var(--bg-control);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
+/* Board Search & Filter Chips Bar */
+.off-board-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  margin-bottom: 12px;
+  border-radius: var(--r-card);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.off-board-search {
+  flex: 1 1 220px;
+  min-width: 170px;
+}
+
+.off-search-clear {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.off-search-clear:hover {
+  color: var(--text-primary);
+}
+
+.off-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.off-fchip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-control);
+  background-image: var(--matte-surface-grad);
+  box-shadow: var(--matte-bevel-shadow);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.off-fchip:hover {
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.off-fchip.is-active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.off-board-lanes.is-single-lane {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Overview Compact Tickets Summary */
+.off-tickets-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.off-ts-matrix-wrap {
+  overflow-x: auto;
+}
+
+.off-ts-matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.off-ts-matrix th {
+  text-align: left;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+  padding: 5px 8px 7px;
+  border-bottom: 1px solid var(--border);
+}
+
+.off-ts-matrix td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.off-ts-matrix tr:last-child td {
+  border-bottom: none;
+}
+
+.off-ts-matrix-row {
+  cursor: pointer;
+}
+
+.off-ts-matrix-row:hover td {
+  background: var(--bg-control-hover);
+}
+
+.off-ts-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.off-shell.is-mobile .off-ts-cols {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.off-ts-subpanel {
+  min-width: 0;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.off-ts-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.off-ts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.off-ts-row-btn {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.off-ts-row-btn:hover {
+  border-color: var(--accent-border);
+}
+
+.off-ts-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.off-ts-row-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 560;
+}
+
+.off-ts-age {
+  flex-shrink: 0;
 }
 
 .off-detail-title {

@@ -136,6 +136,11 @@ export interface BoardTicket {
   description: string;
   priority: string | null;
   notes: TicketNote[];
+  outcome?: string | null;
+  created_ts?: string | null;
+  started_ts?: string | null;
+  done_ts?: string | null;
+  updated_ts?: string | null;
 }
 
 export interface AgentBoard {

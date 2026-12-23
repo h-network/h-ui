@@ -34,11 +34,13 @@ import {
 } from "./OfficeChatView";
 import {
   AlertsView,
+  BOARD_ALL_TAB,
   BoardView,
   ConfirmModal,
   ConversationsView,
   OverviewView,
   SettingsView,
+  TicketsSummaryCard,
 } from "./OfficeViews";
 import type {
   AgentBoard,
@@ -98,7 +100,8 @@ export function OfficeApp(props: OfficeAppProps) {
   const [loading, setLoading] = createSignal(true);
   const [view, setView] = createSignal<OfficeView>("chat");
   const [selectedAgent, setSelectedAgent] = createSignal<string>("");
-  const [boardAgent, setBoardAgent] = createSignal<string>("");
+  const [boardAgent, setBoardAgent] = createSignal<string>(BOARD_ALL_TAB);
+  const [boardTicketRef, setBoardTicketRef] = createSignal<{ agent: string; id: string } | null>(null);
   const [theme, setTheme] = createSignal<OfficeTheme>("system");
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [winWidth, setWinWidth] = createSignal(window.innerWidth);
@@ -315,8 +318,11 @@ export function OfficeApp(props: OfficeAppProps) {
     if (!selectedAgent() || !snap.agents.some((a) => a.name === selectedAgent())) {
       setSelectedAgent(lead || snap.agents[0]?.name || "");
     }
-    if (!boardAgent() || !snap.agents.some((a) => a.name === boardAgent())) {
-      setBoardAgent(lead || snap.agents[0]?.name || "");
+    if (
+      boardAgent() !== BOARD_ALL_TAB &&
+      (!boardAgent() || !snap.agents.some((a) => a.name === boardAgent()))
+    ) {
+      setBoardAgent(BOARD_ALL_TAB);
     }
     if (!initialLandingDone) {
       initialLandingDone = true;
@@ -1498,6 +1504,11 @@ export function OfficeApp(props: OfficeAppProps) {
                           setSelectedAgent(ag);
                           setView("chat");
                         }}
+                        onOpenBoard={(agentTab, ticketRef) => {
+                          setBoardAgent(agentTab);
+                          setBoardTicketRef(ticketRef || null);
+                          setView("board");
+                        }}
                         onOpenAlerts={() => setView("alerts")}
                         onOpenConversations={() => setView("conversations")}
                       />
@@ -1550,6 +1561,21 @@ export function OfficeApp(props: OfficeAppProps) {
                                 <div class="off-kpi-val">{alerts().length}</div>
                               </div>
                             </div>
+
+                            <Show when={hasAction("board")}>
+                              <TicketsSummaryCard
+                                snapshot={snap()}
+                                leadName={leadName()}
+                                boards={boards()}
+                                boardPolledAgo={boardPolledAgo()}
+                                isMobile={true}
+                                onOpenBoard={(agentTab, ticketRef) => {
+                                  setBoardAgent(agentTab);
+                                  setBoardTicketRef(ticketRef || null);
+                                  setView("board");
+                                }}
+                              />
+                            </Show>
 
                             <div class="off-section-bar">
                               <div class="off-section-h">Colleagues</div>
@@ -1682,12 +1708,14 @@ export function OfficeApp(props: OfficeAppProps) {
                   <BoardView
                     snapshot={snap()}
                     boards={boards()}
-                    selectedAgent={boardAgent() || snap().agents[0]?.name || ""}
+                    selectedAgent={boardAgent() || BOARD_ALL_TAB}
+                    initialTicketRef={boardTicketRef()}
                     polledAgo={boardPolledAgo()}
                     refreshing={boardRefreshing()}
                     canWrite={hasAction("ticket")}
                     isMobile={isMobile()}
                     onSelectAgent={(ag) => setBoardAgent(ag)}
+                    onClearInitialTicketRef={() => setBoardTicketRef(null)}
                     onRefresh={() => void refreshBoards()}
                     onCreateTicket={handleCreateTicket}
                     onMutateTicket={handleMutateTicket}

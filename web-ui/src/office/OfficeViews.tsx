@@ -1,4 +1,4 @@
-/* Clean-room Office Views: Overview, Conversations, Per-Agent Ticket Board, Alerts & Deliveries, Settings */
+/* Clean-room Office Views: Overview, Conversations, Ticket Board (All + Per-Agent), Alerts & Deliveries, Settings */
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   Clock,
@@ -21,6 +21,327 @@ import type {
   OfficeTheme,
   OfficeTurn,
 } from "./types";
+
+export const BOARD_ALL_TAB = "__all__";
+export type BoardLane = "todo" | "doing" | "hold" | "done";
+
+export interface MergedBoardTicket {
+  agent: string;
+  lane: BoardLane;
+  ticket: BoardTicket;
+}
+
+export function agentDotClass(agentName: string): string {
+  const hint = providerColorHint(agentName);
+  if (hint === "claude") return "off-adot-claude";
+  if (hint === "codex") return "off-adot-codex";
+  if (hint === "agy") return "off-adot-agy";
+  return "off-adot-grok";
+}
+
+export function ticketDoneOutcome(ticket: BoardTicket): string {
+  const raw = (ticket.outcome || ticket.status || "").trim().toLowerCase();
+  if (raw === "completed" || raw === "passed" || raw === "failed" || raw === "cancelled") {
+    return raw;
+  }
+  return "done";
+}
+
+function latestNoteTs(ticket: BoardTicket): string | null {
+  if (!ticket.notes || ticket.notes.length === 0) return null;
+  for (let i = ticket.notes.length - 1; i >= 0; i -= 1) {
+    if (ticket.notes[i]?.ts) return ticket.notes[i].ts;
+  }
+  return null;
+}
+
+export function ticketAnchorTs(
+  ticket: BoardTicket,
+  lane: BoardLane,
+  agent?: OfficeAgent,
+): string | null {
+  if (lane === "doing") {
+    return (
+      ticket.started_ts ||
+      ticket.updated_ts ||
+      ticket.created_ts ||
+      latestNoteTs(ticket) ||
+      agent?.presence.since ||
+      null
+    );
+  }
+  if (lane === "done") {
+    return (
+      ticket.done_ts ||
+      ticket.updated_ts ||
+      latestNoteTs(ticket) ||
+      ticket.created_ts ||
+      null
+    );
+  }
+  return (
+    ticket.updated_ts ||
+    latestNoteTs(ticket) ||
+    ticket.created_ts ||
+    null
+  );
+}
+
+export function formatRelativeAge(ts?: string | null): string {
+  if (!ts) return "";
+  const ms = Date.parse(ts);
+  if (!Number.isFinite(ms)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return diffSec < 10 ? "now" : `${diffSec}s`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d`;
+}
+
+/* ---- Compact Tickets Summary (Shared between Desktop & Mobile Office Overview) ---- */
+export function TicketsSummaryCard(props: {
+  snapshot: OfficeSnapshot;
+  leadName: string | null;
+  boards: AgentBoard[];
+  boardPolledAgo: string;
+  isMobile?: boolean;
+  onOpenBoard: (agentTab: string, ticketRef?: { agent: string; id: string }) => void;
+}) {
+  const boardByAgent = createMemo(() => {
+    const map = new Map<string, AgentBoard>();
+    for (const b of props.boards) {
+      map.set(b.agent, b);
+    }
+    return map;
+  });
+
+  const agentRows = createMemo(() =>
+    props.snapshot.agents.map((ag) => {
+      const b = boardByAgent().get(ag.name);
+      return {
+        agent: ag,
+        todo: b?.todo.length || 0,
+        doing: b?.doing.length || 0,
+        hold: b?.hold.length || 0,
+        done: b?.done.length || 0,
+      };
+    }),
+  );
+
+  const doingList = createMemo(() => {
+    const out: Array<{ agent: OfficeAgent; ticket: BoardTicket; age: string }> = [];
+    for (const ag of props.snapshot.agents) {
+      const b = boardByAgent().get(ag.name);
+      if (!b) continue;
+      for (const t of b.doing) {
+        out.push({
+          agent: ag,
+          ticket: t,
+          age: formatRelativeAge(ticketAnchorTs(t, "doing", ag)),
+        });
+      }
+    }
+    return out;
+  });
+
+  const lastFiveDone = createMemo(() => {
+    const all: Array<{
+      agent: OfficeAgent;
+      ticket: BoardTicket;
+      outcome: string;
+      age: string;
+      sortMs: number;
+      seq: number;
+    }> = [];
+    let seq = 0;
+    for (const ag of props.snapshot.agents) {
+      const b = boardByAgent().get(ag.name);
+      if (!b) continue;
+      for (const t of b.done) {
+        const ts = ticketAnchorTs(t, "done", ag);
+        const parsed = ts ? Date.parse(ts) : NaN;
+        all.push({
+          agent: ag,
+          ticket: t,
+          outcome: ticketDoneOutcome(t),
+          age: formatRelativeAge(ts),
+          sortMs: Number.isFinite(parsed) ? parsed : 0,
+          seq: seq++,
+        });
+      }
+    }
+    all.sort((a, b) => (b.sortMs !== a.sortMs ? b.sortMs - a.sortMs : b.seq - a.seq));
+    return all.slice(0, 5);
+  });
+
+  return (
+    <div id="overview-tickets-summary" class="off-panel-card off-tickets-summary">
+      <div class="off-section-bar">
+        <div class="off-min-0">
+          <div class="off-section-h">Tickets Summary</div>
+          <div class="off-muted-sm">
+            Per-agent lane counts · doing now · last 5 done · {props.boardPolledAgo}
+          </div>
+        </div>
+        <button
+          type="button"
+          class="off-btn off-btn-xs"
+          onClick={() => props.onOpenBoard(BOARD_ALL_TAB)}
+        >
+          Open All Board →
+        </button>
+      </div>
+
+      <div class="off-ts-matrix-wrap">
+        <table class="off-ts-matrix">
+          <thead>
+            <tr>
+              <th>Colleague</th>
+              <th>todo</th>
+              <th>doing</th>
+              <th>hold</th>
+              <th>done</th>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={agentRows()}>
+              {(row) => (
+                <tr
+                  class="off-ts-matrix-row"
+                  onClick={() => props.onOpenBoard(row.agent.name)}
+                >
+                  <td>
+                    <span class="off-inline-flex">
+                      <span
+                        class={`off-adot ${agentDotClass(row.agent.name)}`}
+                        aria-hidden="true"
+                      />
+                      <strong>{row.agent.name}</strong>
+                      <Show when={row.agent.name === props.leadName}>
+                        <span class="off-lead-tag">Lead</span>
+                      </Show>
+                    </span>
+                  </td>
+                  <td>
+                    <span class={"off-mpill " + (row.todo > 0 ? "is-todo" : "is-neutral")}>
+                      {row.todo}
+                    </span>
+                  </td>
+                  <td>
+                    <span class={"off-mpill " + (row.doing > 0 ? "is-doing" : "is-neutral")}>
+                      {row.doing}
+                    </span>
+                  </td>
+                  <td>
+                    <span class={"off-mpill " + (row.hold > 0 ? "is-hold" : "is-neutral")}>
+                      {row.hold}
+                    </span>
+                  </td>
+                  <td>
+                    <span class={"off-mpill " + (row.done > 0 ? "is-done" : "is-neutral")}>
+                      {row.done}
+                    </span>
+                  </td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="off-ts-cols">
+        <div class="off-ts-subpanel">
+          <div class="off-ts-subhead">
+            <span>Doing Now</span>
+            <span class={"off-mpill " + (doingList().length > 0 ? "is-doing" : "is-neutral")}>
+              {doingList().length} active
+            </span>
+          </div>
+          <Show
+            when={doingList().length > 0}
+            fallback={<div class="off-muted-copy">No tickets in doing right now.</div>}
+          >
+            <div class="off-ts-list">
+              <For each={doingList()}>
+                {(item) => (
+                  <button
+                    type="button"
+                    class="off-ts-row-btn"
+                    onClick={() =>
+                      props.onOpenBoard(BOARD_ALL_TAB, {
+                        agent: item.agent.name,
+                        id: item.ticket.id,
+                      })
+                    }
+                  >
+                    <span class="off-ts-row-left">
+                      <span class="off-mpill is-neutral off-assignee-pill">
+                        <span
+                          class={`off-adot ${agentDotClass(item.agent.name)}`}
+                          aria-hidden="true"
+                        />
+                        <span>{item.agent.name}</span>
+                      </span>
+                      <span class="off-ts-row-title">{item.ticket.title}</span>
+                    </span>
+                    <span class="off-mono off-dim-sm off-ts-age">
+                      {item.age || "active"}
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+
+        <div class="off-ts-subpanel">
+          <div class="off-ts-subhead">
+            <span>Last 5 Done</span>
+            <span class="off-mono off-dim-sm">newest first</span>
+          </div>
+          <Show
+            when={lastFiveDone().length > 0}
+            fallback={<div class="off-muted-copy">No completed tickets loaded yet.</div>}
+          >
+            <div class="off-ts-list">
+              <For each={lastFiveDone()}>
+                {(item) => (
+                  <button
+                    type="button"
+                    class="off-ts-row-btn"
+                    onClick={() =>
+                      props.onOpenBoard(BOARD_ALL_TAB, {
+                        agent: item.agent.name,
+                        id: item.ticket.id,
+                      })
+                    }
+                  >
+                    <span class="off-ts-row-left">
+                      <span class="off-mpill is-neutral off-assignee-pill">
+                        <span
+                          class={`off-adot ${agentDotClass(item.agent.name)}`}
+                          aria-hidden="true"
+                        />
+                        <span>{item.agent.name}</span>
+                      </span>
+                      <span class="off-ts-row-title">{item.ticket.title}</span>
+                    </span>
+                    <span class={"off-mpill is-outcome-" + item.outcome}>
+                      {item.outcome}
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /* ---- Shared Revision-Bound Confirmation Dialog ---- */
 export function ConfirmModal(props: {
@@ -101,6 +422,7 @@ export function OverviewView(props: {
   alerts: OfficeAlert[];
   boardPolledAgo: string;
   onOpenChat: (agent: string) => void;
+  onOpenBoard: (agentTab: string, ticketRef?: { agent: string; id: string }) => void;
   onOpenAlerts: () => void;
   onOpenConversations: () => void;
 }) {
@@ -142,6 +464,13 @@ export function OverviewView(props: {
           </div>
         </div>
         <div class="off-tb-right">
+          <button
+            type="button"
+            class="off-btn"
+            onClick={() => props.onOpenBoard(BOARD_ALL_TAB)}
+          >
+            Ticket Board →
+          </button>
           <Show when={props.leadName}>
             {(lead) => (
               <button
@@ -206,6 +535,14 @@ export function OverviewView(props: {
                 <div class="off-kpi-foot">Owned writes &amp; sends</div>
               </div>
             </div>
+
+            <TicketsSummaryCard
+              snapshot={props.snapshot}
+              leadName={props.leadName}
+              boards={props.boards}
+              boardPolledAgo={props.boardPolledAgo}
+              onOpenBoard={props.onOpenBoard}
+            />
 
             <div class="off-section-bar">
               <div class="off-section-h">Colleagues</div>
@@ -679,16 +1016,18 @@ export function ConversationsView(props: {
   );
 }
 
-/* ---- 3. Per-Agent Ticket Board + Capability-Gated Mutations ---- */
+/* ---- 3. Ticket Board (Merged 'All' Overview Tab + Per-Agent Tabs + Capability-Gated Mutations) ---- */
 export function BoardView(props: {
   snapshot: OfficeSnapshot;
   boards: AgentBoard[];
   selectedAgent: string;
+  initialTicketRef?: { agent: string; id: string } | null;
   polledAgo: string;
   refreshing: boolean;
   canWrite: boolean;
   isMobile: boolean;
   onSelectAgent: (agent: string) => void;
+  onClearInitialTicketRef?: () => void;
   onRefresh: () => void;
   onCreateTicket: (
     agent: string,
@@ -705,14 +1044,20 @@ export function BoardView(props: {
     capturedRev: number,
   ) => Promise<boolean>;
 }) {
-  const [selectedTicketId, setSelectedTicketId] = createSignal<string | null>(null);
+  const [selectedRef, setSelectedRef] = createSignal<{ agent: string; id: string } | null>(null);
+  const [searchQuery, setSearchQuery] = createSignal("");
+  const [agentFilter, setAgentFilter] = createSignal<string | null>(null);
+  const [stateFilter, setStateFilter] = createSignal<BoardLane | null>(null);
+
   const [showCreate, setShowCreate] = createSignal(false);
+  const [createAgent, setCreateAgent] = createSignal("");
   const [createTitle, setCreateTitle] = createSignal("");
   const [createDesc, setCreateDesc] = createSignal("");
   const [createPrio, setCreatePrio] = createSignal("");
   const [createRev, setCreateRev] = createSignal(0);
 
   const [pendingAction, setPendingAction] = createSignal<null | {
+    agent: string;
     action: "note" | "hold" | "cancel" | "reopen";
     ticket: BoardTicket;
     capturedRev: number;
@@ -721,37 +1066,138 @@ export function BoardView(props: {
   const [reopenTodo, setReopenTodo] = createSignal(true);
   const [mutating, setMutating] = createSignal(false);
 
-  const currentBoard = createMemo<AgentBoard>(() => {
-    const found = props.boards.find((b) => b.agent === props.selectedAgent);
-    return (
-      found || {
-        agent: props.selectedAgent,
-        todo: [],
-        doing: [],
-        hold: [],
-        done: [],
+  const isAllTab = createMemo(() => props.selectedAgent === BOARD_ALL_TAB);
+
+  createEffect(() => {
+    const ref = props.initialTicketRef;
+    if (ref) {
+      setSelectedRef(ref);
+      props.onClearInitialTicketRef?.();
+    }
+  });
+
+  const agentMap = createMemo(() => {
+    const map = new Map<string, OfficeAgent>();
+    for (const ag of props.snapshot.agents) {
+      map.set(ag.name, ag);
+    }
+    return map;
+  });
+
+  const totalAllCount = createMemo(() =>
+    props.boards.reduce(
+      (sum, b) => sum + b.todo.length + b.doing.length + b.hold.length + b.done.length,
+      0,
+    ),
+  );
+
+  const lanes: Array<{ key: BoardLane; label: string }> = [
+    { key: "todo", label: "todo" },
+    { key: "doing", label: "doing" },
+    { key: "hold", label: "hold" },
+    { key: "done", label: "done" },
+  ];
+
+  const sourceBoards = createMemo<AgentBoard[]>(() => {
+    if (!isAllTab()) {
+      const found = props.boards.find((b) => b.agent === props.selectedAgent);
+      return found
+        ? [found]
+        : [{ agent: props.selectedAgent, todo: [], doing: [], hold: [], done: [] }];
+    }
+    const af = agentFilter();
+    if (af) {
+      const found = props.boards.find((b) => b.agent === af);
+      return found ? [found] : [];
+    }
+    // Preserve roster order first, then any remaining boards
+    const byAgent = new Map(props.boards.map((b) => [b.agent, b]));
+    const ordered: AgentBoard[] = [];
+    for (const ag of props.snapshot.agents) {
+      const b = byAgent.get(ag.name);
+      if (b) {
+        ordered.push(b);
+        byAgent.delete(ag.name);
       }
-    );
+    }
+    for (const rest of byAgent.values()) {
+      ordered.push(rest);
+    }
+    return ordered;
   });
 
-  const allTickets = createMemo(() => {
-    const b = currentBoard();
-    return [
-      ...b.doing.map((t) => ({ lane: "doing", ticket: t })),
-      ...b.hold.map((t) => ({ lane: "hold", ticket: t })),
-      ...b.todo.map((t) => ({ lane: "todo", ticket: t })),
-      ...b.done.map((t) => ({ lane: "done", ticket: t })),
-    ];
+  function matchesSearch(entry: MergedBoardTicket, q: string): boolean {
+    if (!q) return true;
+    const t = entry.ticket;
+    if (t.title.toLowerCase().includes(q)) return true;
+    if (t.id.toLowerCase().includes(q)) return true;
+    if (entry.agent.toLowerCase().includes(q)) return true;
+    if (t.description.toLowerCase().includes(q)) return true;
+    if ((t.priority || "").toLowerCase().includes(q)) return true;
+    if (ticketDoneOutcome(t).includes(q)) return true;
+    return t.notes.some((n) => n.text.toLowerCase().includes(q));
+  }
+
+  const mergedByLane = createMemo<Record<BoardLane, MergedBoardTicket[]>>(() => {
+    const q = searchQuery().trim().toLowerCase();
+    const out: Record<BoardLane, MergedBoardTicket[]> = {
+      todo: [],
+      doing: [],
+      hold: [],
+      done: [],
+    };
+    for (const b of sourceBoards()) {
+      for (const lane of ["todo", "doing", "hold", "done"] as BoardLane[]) {
+        for (const t of b[lane]) {
+          const item: MergedBoardTicket = { agent: b.agent, lane, ticket: t };
+          if (matchesSearch(item, q)) {
+            out[lane].push(item);
+          }
+        }
+      }
+    }
+    return out;
   });
 
-  const selectedEntry = createMemo(() => {
-    const id = selectedTicketId();
-    const list = allTickets();
-    if (!id) return props.isMobile ? null : list[0] || null;
-    return list.find((e) => e.ticket.id === id) || null;
+  const visibleLanes = createMemo(() => {
+    const sf = stateFilter();
+    return sf ? lanes.filter((l) => l.key === sf) : lanes;
+  });
+
+  const flatVisibleTickets = createMemo<MergedBoardTicket[]>(() => {
+    const byLane = mergedByLane();
+    const order: BoardLane[] = ["doing", "hold", "todo", "done"];
+    const sf = stateFilter();
+    const out: MergedBoardTicket[] = [];
+    for (const lane of order) {
+      if (sf && lane !== sf) continue;
+      out.push(...byLane[lane]);
+    }
+    return out;
+  });
+
+  const selectedEntry = createMemo<MergedBoardTicket | null>(() => {
+    const ref = selectedRef();
+    const list = flatVisibleTickets();
+    if (!ref) return props.isMobile ? null : list[0] || null;
+    const exact = list.find((e) => e.ticket.id === ref.id && e.agent === ref.agent);
+    if (exact) return exact;
+    // Also check unfiltered boards in case user clicked from Overview while a filter was set
+    for (const b of props.boards) {
+      if (b.agent !== ref.agent) continue;
+      for (const lane of ["doing", "hold", "todo", "done"] as BoardLane[]) {
+        const hit = b[lane].find((t) => t.id === ref.id);
+        if (hit) return { agent: b.agent, lane, ticket: hit };
+      }
+    }
+    return null;
   });
 
   function openCreate() {
+    const target = isAllTab()
+      ? agentFilter() || props.snapshot.agents[0]?.name || ""
+      : props.selectedAgent;
+    setCreateAgent(target);
     setCreateTitle("");
     setCreateDesc("");
     setCreatePrio("");
@@ -760,9 +1206,11 @@ export function BoardView(props: {
   }
 
   async function submitCreate() {
+    const target = createAgent() || props.snapshot.agents[0]?.name || "";
+    if (!target) return;
     setMutating(true);
     const ok = await props.onCreateTicket(
-      props.selectedAgent,
+      target,
       createTitle(),
       createDesc(),
       createPrio(),
@@ -772,10 +1220,14 @@ export function BoardView(props: {
     if (ok) setShowCreate(false);
   }
 
-  function startAction(action: "note" | "hold" | "cancel" | "reopen", ticket: BoardTicket) {
+  function startAction(
+    agent: string,
+    action: "note" | "hold" | "cancel" | "reopen",
+    ticket: BoardTicket,
+  ) {
     setActionText("");
     setReopenTodo(true);
-    setPendingAction({ action, ticket, capturedRev: props.snapshot.revision });
+    setPendingAction({ agent, action, ticket, capturedRev: props.snapshot.revision });
   }
 
   async function submitAction() {
@@ -789,7 +1241,7 @@ export function BoardView(props: {
           ? { reason: actionText() }
           : { todo: reopenTodo() };
     const ok = await props.onMutateTicket(
-      props.selectedAgent,
+      pa.agent,
       pa.ticket.id,
       pa.action,
       extra,
@@ -799,13 +1251,6 @@ export function BoardView(props: {
     if (ok) setPendingAction(null);
   }
 
-  const lanes: Array<{ key: "todo" | "doing" | "hold" | "done"; label: string }> = [
-    { key: "todo", label: "todo" },
-    { key: "doing", label: "doing" },
-    { key: "hold", label: "hold" },
-    { key: "done", label: "done" },
-  ];
-
   return (
     <div class="off-stage-col">
       <header class="off-toolbar">
@@ -813,20 +1258,28 @@ export function BoardView(props: {
           <div class="off-tb-title-wrap">
             <div class="off-tb-title">
               <span>Ticket Board</span>
-              <span class="off-mpill is-neutral">Per-agent board</span>
+              <Show when={!props.isMobile}>
+                <span class={"off-mpill " + (isAllTab() ? "is-doing" : "is-neutral")}>
+                  {isAllTab() ? "All colleagues" : `${props.selectedAgent}’s board`}
+                </span>
+              </Show>
             </div>
             <Show when={!props.isMobile}>
               <div class="off-tb-subtitle">
-                No board SSE events in h-mesh · press R or click Refresh · no shared backlog
+                {isAllTab()
+                  ? "Read-only merged overview across per-agent boards · press R or click Refresh · writes stay per-agent"
+                  : "No board SSE events in h-mesh · press R or click Refresh · no cross-agent reassign"}
               </div>
             </Show>
           </div>
         </div>
         <div class="off-tb-right">
-          <span class="off-mpill is-neutral">
-            <Clock size={11} />
-            <span>{props.polledAgo}</span>
-          </span>
+          <Show when={!props.isMobile}>
+            <span class="off-mpill is-neutral">
+              <Clock size={11} />
+              <span>{props.polledAgo}</span>
+            </span>
+          </Show>
           <button
             type="button"
             class="off-btn"
@@ -843,7 +1296,7 @@ export function BoardView(props: {
               onClick={openCreate}
             >
               <Plus size={13} />
-              <span>New ticket</span>
+              <span>{props.isMobile ? "New" : "New ticket"}</span>
             </button>
           </Show>
         </div>
@@ -852,26 +1305,49 @@ export function BoardView(props: {
       <div class="off-stage-body off-rel">
         <div class="off-stage-scroll">
           <div class="off-board-controls">
-            <div class="off-agent-switcher">
+            <div class="off-agent-switcher" role="tablist" aria-label="Ticket board view">
+              <button
+                id="board-tab-all"
+                type="button"
+                role="tab"
+                aria-selected={isAllTab()}
+                class={"off-agent-sw-btn " + (isAllTab() ? "is-active" : "")}
+                onClick={() => {
+                  props.onSelectAgent(BOARD_ALL_TAB);
+                  setSelectedRef(null);
+                }}
+              >
+                <span>All</span>
+                <span class={"off-mpill " + (isAllTab() ? "is-doing" : "is-neutral")}>
+                  {totalAllCount()}
+                </span>
+              </button>
               <For each={props.snapshot.agents}>
                 {(ag) => {
                   const b = () => props.boards.find((x) => x.agent === ag.name);
                   const cnt = () =>
                     b()
-                      ? (b()!.todo.length + b()!.doing.length + b()!.hold.length + b()!.done.length)
+                      ? b()!.todo.length + b()!.doing.length + b()!.hold.length + b()!.done.length
                       : 0;
                   return (
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={props.selectedAgent === ag.name}
                       class={
                         "off-agent-sw-btn " +
                         (props.selectedAgent === ag.name ? "is-active" : "")
                       }
                       onClick={() => {
                         props.onSelectAgent(ag.name);
-                        setSelectedTicketId(null);
+                        setAgentFilter(null);
+                        setSelectedRef(null);
                       }}
                     >
+                      <span
+                        class={`off-adot ${agentDotClass(ag.name)}`}
+                        aria-hidden="true"
+                      />
                       <span>{ag.name}</span>
                       <span class="off-mpill is-neutral">{cnt()}</span>
                     </button>
@@ -879,60 +1355,180 @@ export function BoardView(props: {
                 }}
               </For>
             </div>
-            <Show when={!props.isMobile}>
-              <span class="off-muted-sm">
-                Viewing <strong>{props.selectedAgent}</strong>’s board · No cross-agent reassign
+            <Show when={props.isMobile}>
+              <span class="off-mpill is-neutral">
+                <Clock size={11} />
+                <span>{props.polledAgo}</span>
               </span>
             </Show>
           </div>
 
-          <div class="off-board-lanes">
-            <For each={lanes}>
+          {/* Search & Filter Chips Bar */}
+          <div id="board-filter-bar" class="off-board-filter-bar">
+            <div class="off-search-box off-board-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                id="board-search-input"
+                type="text"
+                class="off-search-input"
+                placeholder="Search loaded tickets (title, id, assignee, note)…"
+                aria-label="Search loaded tickets"
+                value={searchQuery()}
+                onInput={(e) => setSearchQuery(e.currentTarget.value)}
+              />
+              <Show when={searchQuery().length > 0}>
+                <button
+                  type="button"
+                  class="off-search-clear"
+                  aria-label="Clear ticket search"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <X size={12} />
+                </button>
+              </Show>
+            </div>
+
+            <Show when={isAllTab()}>
+              <div class="off-filter-group" role="group" aria-label="Filter by colleague">
+                <button
+                  type="button"
+                  class={"off-fchip " + (agentFilter() === null ? "is-active" : "")}
+                  onClick={() => setAgentFilter(null)}
+                >
+                  All agents
+                </button>
+                <For each={props.snapshot.agents}>
+                  {(ag) => (
+                    <button
+                      type="button"
+                      class={"off-fchip " + (agentFilter() === ag.name ? "is-active" : "")}
+                      onClick={() =>
+                        setAgentFilter((cur) => (cur === ag.name ? null : ag.name))
+                      }
+                    >
+                      <span
+                        class={`off-adot ${agentDotClass(ag.name)}`}
+                        aria-hidden="true"
+                      />
+                      <span>{ag.name}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+
+            <div class="off-filter-group" role="group" aria-label="Filter by state">
+              <button
+                type="button"
+                class={"off-fchip " + (stateFilter() === null ? "is-active" : "")}
+                onClick={() => setStateFilter(null)}
+              >
+                All states
+              </button>
+              <For each={lanes}>
+                {(lane) => (
+                  <button
+                    type="button"
+                    class={"off-fchip " + (stateFilter() === lane.key ? "is-active" : "")}
+                    onClick={() =>
+                      setStateFilter((cur) => (cur === lane.key ? null : lane.key))
+                    }
+                  >
+                    <span>{lane.label}</span>
+                    <span class="off-mono off-dim-sm">
+                      {mergedByLane()[lane.key].length}
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+
+          <div
+            class={
+              "off-board-lanes " +
+              (visibleLanes().length === 1 ? "is-single-lane" : "")
+            }
+          >
+            <For each={visibleLanes()}>
               {(lane) => {
-                const items = () => currentBoard()[lane.key];
+                const items = () => mergedByLane()[lane.key];
                 return (
-                  <div class="off-lane-col">
+                  <div class="off-lane-col" data-lane={lane.key}>
                     <div class="off-lane-head">
                       <span class={"off-mpill is-" + lane.key}>{lane.label}</span>
                       <span class="off-mono off-dim-sm">{items().length}</span>
                     </div>
                     <Show
                       when={items().length > 0}
-                      fallback={<div class="off-lane-empty">Empty</div>}
+                      fallback={<div class="off-lane-empty">No matching tickets</div>}
                     >
                       <For each={items()}>
-                        {(t) => (
-                          <button
-                            type="button"
-                            class={
-                              "off-ticket-card " +
-                              (selectedEntry()?.ticket.id === t.id ? "is-selected " : "") +
-                              (lane.key === "hold" ? "is-hold" : "")
-                            }
-                            onClick={() => setSelectedTicketId(t.id)}
-                          >
-                            <div class="off-ticket-id-row">
-                              <span class="off-mono">#{t.id.slice(0, 8)}</span>
-                              <Show when={t.priority}>
-                                <span>{t.priority}</span>
-                              </Show>
-                            </div>
-                            <div class="off-ticket-title">{t.title}</div>
-                            <Show when={t.description}>
-                              <div class="off-ticket-preview">
-                                {t.description.slice(0, 96)}
-                              </div>
-                            </Show>
-                            <Show when={t.notes.length > 0}>
-                              <div class="off-ticket-tags">
-                                <span class="off-mpill is-neutral">
-                                  {t.notes.length}{" "}
-                                  {t.notes.length === 1 ? "note" : "notes"}
+                        {(item) => {
+                          const age = () =>
+                            formatRelativeAge(
+                              ticketAnchorTs(
+                                item.ticket,
+                                lane.key,
+                                agentMap().get(item.agent),
+                              ),
+                            );
+                          const outcome = () =>
+                            lane.key === "done" ? ticketDoneOutcome(item.ticket) : null;
+                          const isSelected = () =>
+                            selectedEntry()?.ticket.id === item.ticket.id &&
+                            selectedEntry()?.agent === item.agent;
+                          return (
+                            <button
+                              type="button"
+                              class={
+                                "off-ticket-card " +
+                                (isSelected() ? "is-selected " : "") +
+                                (lane.key === "hold" ? "is-hold" : "")
+                              }
+                              onClick={() =>
+                                setSelectedRef({ agent: item.agent, id: item.ticket.id })
+                              }
+                            >
+                              <div class="off-ticket-top-row">
+                                <span class="off-mpill is-neutral off-assignee-pill">
+                                  <span
+                                    class={`off-adot ${agentDotClass(item.agent)}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{item.agent}</span>
+                                </span>
+                                <span class="off-mono off-dim-sm">
+                                  {age() || `#${item.ticket.id.slice(0, 6)}`}
                                 </span>
                               </div>
-                            </Show>
-                          </button>
-                        )}
+                              <div class="off-ticket-title">{item.ticket.title}</div>
+                              <div class="off-ticket-foot">
+                                <span class="off-mono">#{item.ticket.id.slice(0, 8)}</span>
+                                <span class="off-ticket-tags">
+                                  <Show when={outcome()}>
+                                    {(o) => (
+                                      <span class={"off-mpill is-outcome-" + o()}>
+                                        {o()}
+                                      </span>
+                                    )}
+                                  </Show>
+                                  <Show when={item.ticket.priority}>
+                                    <span class="off-mpill is-neutral">
+                                      {item.ticket.priority}
+                                    </span>
+                                  </Show>
+                                  <Show when={item.ticket.notes.length > 0}>
+                                    <span class="off-mpill is-neutral">
+                                      {item.ticket.notes.length}{" "}
+                                      {item.ticket.notes.length === 1 ? "note" : "notes"}
+                                    </span>
+                                  </Show>
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        }}
                       </For>
                     </Show>
                   </div>
@@ -943,127 +1539,185 @@ export function BoardView(props: {
         </div>
 
         <Show when={selectedEntry()}>
-          {(entry) => (
-            <aside class="off-inspector-col off-board-detail">
-              <div class="off-insp-tabs">
-                <div class="off-insp-tab is-active">Ticket Detail</div>
-                <Show when={props.isMobile}>
-                  <button
-                    type="button"
-                    class="off-btn off-btn-xs"
-                    onClick={() => setSelectedTicketId(null)}
-                  >
-                    <X size={13} />
-                  </button>
-                </Show>
-              </div>
-              <div class="off-insp-scroll">
-                <div class="off-insp-card">
-                  <div class="off-insp-card-head">
-                    <span class="off-mono">#{entry().ticket.id.slice(0, 12)}</span>
-                    <span class={"off-mpill is-" + entry().lane}>
-                      {entry().ticket.status || entry().lane}
-                    </span>
-                  </div>
-                  <div class="off-detail-title">{entry().ticket.title}</div>
-                  <div class="off-detail-desc">{entry().ticket.description}</div>
-                  <div class="off-kv-list">
-                    <div class="off-kv-row">
-                      <span class="off-kv-k">Board owner</span>
-                      <span class="off-kv-v">{props.selectedAgent} (per-agent)</span>
-                    </div>
-                    <Show when={entry().ticket.priority}>
-                      <div class="off-kv-row">
-                        <span class="off-kv-k">Priority</span>
-                        <span class="off-kv-v">{entry().ticket.priority}</span>
-                      </div>
-                    </Show>
-                  </div>
-                </div>
-
-                <div class="off-insp-card">
-                  <div class="off-insp-card-head">
-                    <span>Progress Notes</span>
-                    <span class="off-mono">{entry().ticket.notes.length}</span>
-                  </div>
-                  <Show
-                    when={entry().ticket.notes.length > 0}
-                    fallback={<div class="off-muted-copy">No notes yet.</div>}
-                  >
-                    <For each={entry().ticket.notes}>
-                      {(n) => (
-                        <div class="off-note-item">
-                          <div class="off-mono off-dim-sm">{n.ts}</div>
-                          <div>{n.text}</div>
-                        </div>
-                      )}
-                    </For>
+          {(entry) => {
+            const detailAge = () =>
+              formatRelativeAge(
+                ticketAnchorTs(
+                  entry().ticket,
+                  entry().lane,
+                  agentMap().get(entry().agent),
+                ),
+              );
+            const detailOutcome = () =>
+              entry().lane === "done" ? ticketDoneOutcome(entry().ticket) : null;
+            return (
+              <aside class="off-inspector-col off-board-detail">
+                <div class="off-insp-tabs">
+                  <div class="off-insp-tab is-active">Ticket Detail</div>
+                  <Show when={props.isMobile}>
+                    <button
+                      type="button"
+                      class="off-btn off-btn-xs"
+                      onClick={() => setSelectedRef(null)}
+                    >
+                      <X size={13} />
+                    </button>
                   </Show>
                 </div>
-
-                <Show when={props.canWrite}>
+                <div class="off-insp-scroll">
                   <div class="off-insp-card">
                     <div class="off-insp-card-head">
-                      <span>Ticket Actions</span>
-                      <span class="off-mpill is-neutral">confirmed</span>
-                    </div>
-                    <div class="off-action-grid">
-                      <button
-                        type="button"
-                        class="off-btn"
-                        onClick={() => startAction("note", entry().ticket)}
+                      <span class="off-mono">#{entry().ticket.id.slice(0, 12)}</span>
+                      <span
+                        class={
+                          "off-mpill " +
+                          (detailOutcome()
+                            ? "is-outcome-" + detailOutcome()
+                            : "is-" + entry().lane)
+                        }
                       >
-                        Add note
-                      </button>
-                      <Show when={entry().lane !== "hold" && entry().lane !== "done"}>
+                        {detailOutcome() || entry().ticket.status || entry().lane}
+                      </span>
+                    </div>
+                    <div class="off-detail-title">{entry().ticket.title}</div>
+                    <div class="off-detail-desc">{entry().ticket.description}</div>
+                    <div class="off-kv-list">
+                      <div class="off-kv-row">
+                        <span class="off-kv-k">Board owner</span>
+                        <span class="off-kv-v off-inline-flex">
+                          <span
+                            class={`off-adot ${agentDotClass(entry().agent)}`}
+                            aria-hidden="true"
+                          />
+                          <span>{entry().agent} (per-agent)</span>
+                        </span>
+                      </div>
+                      <Show when={detailAge()}>
+                        <div class="off-kv-row">
+                          <span class="off-kv-k">Age</span>
+                          <span class="off-kv-v off-mono">{detailAge()}</span>
+                        </div>
+                      </Show>
+                      <Show when={entry().ticket.priority}>
+                        <div class="off-kv-row">
+                          <span class="off-kv-k">Priority</span>
+                          <span class="off-kv-v">{entry().ticket.priority}</span>
+                        </div>
+                      </Show>
+                    </div>
+                  </div>
+
+                  <div class="off-insp-card">
+                    <div class="off-insp-card-head">
+                      <span>Progress Notes</span>
+                      <span class="off-mono">{entry().ticket.notes.length}</span>
+                    </div>
+                    <Show
+                      when={entry().ticket.notes.length > 0}
+                      fallback={<div class="off-muted-copy">No notes yet.</div>}
+                    >
+                      <For each={entry().ticket.notes}>
+                        {(n) => (
+                          <div class="off-note-item">
+                            <div class="off-mono off-dim-sm">{n.ts}</div>
+                            <div>{n.text}</div>
+                          </div>
+                        )}
+                      </For>
+                    </Show>
+                  </div>
+
+                  <Show when={props.canWrite}>
+                    <div class="off-insp-card">
+                      <div class="off-insp-card-head">
+                        <span>Actions ({entry().agent}’s board)</span>
+                        <span class="off-mpill is-neutral">confirmed</span>
+                      </div>
+                      <div class="off-action-grid">
                         <button
                           type="button"
                           class="off-btn"
-                          onClick={() => startAction("hold", entry().ticket)}
+                          onClick={() =>
+                            startAction(entry().agent, "note", entry().ticket)
+                          }
                         >
-                          Hold
+                          Add note
                         </button>
-                      </Show>
-                      <Show when={entry().lane === "done" || entry().lane === "hold"}>
-                        <button
-                          type="button"
-                          class="off-btn is-active"
-                          onClick={() => startAction("reopen", entry().ticket)}
-                        >
-                          Reopen
-                        </button>
-                      </Show>
-                      <Show when={entry().lane !== "done"}>
-                        <button
-                          type="button"
-                          class="off-btn off-btn-danger-soft"
-                          onClick={() => startAction("cancel", entry().ticket)}
-                        >
-                          Cancel ticket
-                        </button>
-                      </Show>
+                        <Show when={entry().lane !== "hold" && entry().lane !== "done"}>
+                          <button
+                            type="button"
+                            class="off-btn"
+                            onClick={() =>
+                              startAction(entry().agent, "hold", entry().ticket)
+                            }
+                          >
+                            Hold
+                          </button>
+                        </Show>
+                        <Show when={entry().lane === "done" || entry().lane === "hold"}>
+                          <button
+                            type="button"
+                            class="off-btn is-active"
+                            onClick={() =>
+                              startAction(entry().agent, "reopen", entry().ticket)
+                            }
+                          >
+                            Reopen
+                          </button>
+                        </Show>
+                        <Show when={entry().lane !== "done"}>
+                          <button
+                            type="button"
+                            class="off-btn off-btn-danger-soft"
+                            onClick={() =>
+                              startAction(entry().agent, "cancel", entry().ticket)
+                            }
+                          >
+                            Cancel ticket
+                          </button>
+                        </Show>
+                      </div>
                     </div>
-                  </div>
-                </Show>
-              </div>
-            </aside>
-          )}
+                  </Show>
+                </div>
+              </aside>
+            );
+          }}
         </Show>
 
         {/* Create Ticket Confirmation Modal */}
         <Show when={showCreate()}>
           <ConfirmModal
-            title={`New ticket on ${props.selectedAgent}’s board`}
+            title={`New ticket on ${createAgent() || "colleague"}’s board`}
             badge="Queued create"
             revision={props.snapshot.revision}
             capturedRevision={createRev()}
-            summary={`Creates a new ticket directly on ${props.selectedAgent}’s per-agent board. Queued creates are never auto-retried; inspect the board after submitting.`}
+            summary={`Creates a new ticket directly on ${createAgent() || "the selected colleague"}’s per-agent board. Queued creates are never auto-retried; inspect the board after submitting.`}
             confirmLabel="Confirm & create"
             busy={mutating()}
-            confirmDisabled={!createTitle().trim() || !createDesc().trim()}
+            confirmDisabled={
+              !createAgent() || !createTitle().trim() || !createDesc().trim()
+            }
             onCancel={() => setShowCreate(false)}
             onConfirm={submitCreate}
           >
+            <Show when={isAllTab()}>
+              <div class="off-form-field">
+                <label class="off-form-label" for="create-ticket-agent">
+                  Colleague board
+                </label>
+                <select
+                  id="create-ticket-agent"
+                  class="off-form-input"
+                  value={createAgent()}
+                  onChange={(e) => setCreateAgent(e.currentTarget.value)}
+                >
+                  <For each={props.snapshot.agents}>
+                    {(ag) => <option value={ag.name}>{ag.name}</option>}
+                  </For>
+                </select>
+              </div>
+            </Show>
             <div class="off-form-field">
               <label class="off-form-label">Title</label>
               <input
@@ -1104,12 +1758,12 @@ export function BoardView(props: {
           {(pa) => (
             <ConfirmModal
               title={`${pa().action.toUpperCase()} ticket #${pa().ticket.id.slice(0, 8)}`}
-              badge={props.selectedAgent}
+              badge={pa().agent}
               badgeTone={pa().action === "cancel" ? "danger" : "neutral"}
               danger={pa().action === "cancel"}
               revision={props.snapshot.revision}
               capturedRevision={pa().capturedRev}
-              summary={`Target: ${pa().ticket.title} (on ${props.selectedAgent}’s board).`}
+              summary={`Target: ${pa().ticket.title} (on ${pa().agent}’s board).`}
               confirmLabel={`Confirm ${pa().action}`}
               busy={mutating()}
               confirmDisabled={pa().action === "note" && !actionText().trim()}
