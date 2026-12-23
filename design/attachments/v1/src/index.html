@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Attachments Draw Models — Web, Office Web, Native, Telegram</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body class="mode-agent show-plus-menu" data-theme="dark">
+
+<!-- =========================================================
+     1. WEB / OFFICE WEB / MACOS / IPAD / IPHONE SHELL
+     ========================================================= -->
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sb-top">
+      <div class="traffic"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+      <span class="logo-pill">H-NETWORK</span>
+      <span class="mpill only-agent">h-ui</span>
+      <span class="mpill only-office">office</span>
+    </div>
+
+    <div class="sb-body">
+      <!-- h-agent sidebar -->
+      <div class="sb-card sb-agent-card only-agent">
+        <div class="pill-mascot"></div>
+        <div>
+          <div style="font-size:13px;font-weight:650;">h-agent</div>
+          <div class="mono muted">research · connected</div>
+        </div>
+      </div>
+      <div class="sb-card sb-col-card only-agent">
+        <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);display:flex;justify-content:space-between;">
+          <span>Attachments Policy</span><span class="mono">≤10 MiB</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-secondary);">Max 4 per prompt · 16 pending quota · 15 min expiry · last 4 jobs retained.</div>
+      </div>
+      <div class="sb-card sb-col-card only-agent">
+        <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);">Session Controls</div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;"><span class="muted">CLI</span><strong>Claude</strong></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;"><span class="muted">Effort</span><strong>Auto</strong></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;"><span class="muted">Memory</span><strong>3 turns</strong></div>
+      </div>
+
+      <!-- office sidebar -->
+      <div class="sb-sec only-office-block">Office</div>
+      <div class="sb-item only-office"><span>Overview</span></div>
+      <div class="sb-item only-office" id="nav-conv"><span>Conversations</span><span class="mpill">6</span></div>
+      <div class="sb-item only-office"><span>Ticket Board</span><span class="mpill is-accent">9</span></div>
+      <div class="sb-item only-office"><span>Alerts</span><span class="mpill">0</span></div>
+
+      <div class="sb-sec only-office-block">Colleagues</div>
+      <div class="sb-item only-office is-active" id="nav-pane">
+        <span style="display:flex;align-items:center;gap:7px;"><span class="dot d-claude"></span><strong>pane</strong><span class="mpill is-lead">Lead</span></span>
+        <span class="mpill is-ok">idle</span>
+      </div>
+      <div class="sb-item only-office">
+        <span style="display:flex;align-items:center;gap:7px;"><span class="dot d-codex"></span><span>coder</span></span>
+        <span class="mpill is-accent">working</span>
+      </div>
+      <div class="sb-item only-office">
+        <span style="display:flex;align-items:center;gap:7px;"><span class="dot d-agy"></span><span>reviewer</span></span>
+        <span class="mpill is-ok">idle</span>
+      </div>
+    </div>
+  </aside>
+
+  <section class="stage-col">
+    <div class="ios-status"><span>9:41</span><span>5G · 100%</span></div>
+
+    <header class="toolbar">
+      <div>
+        <div class="tb-title" id="tb-title-agent"><span>h-agent</span><span class="mpill">research</span></div>
+        <div class="tb-title only-office" id="tb-title-office" style="display:none;"><span>pane</span><span class="mpill is-lead">Lead</span><span class="mpill is-ok">Connected</span></div>
+        <div class="tb-title" id="tb-title-conv" style="display:none;"><span>Conversations</span><span class="mpill">Loaded messages only</span></div>
+        <div class="tb-sub" id="tb-sub-text">Connected · claude · Default effort · Attachments enabled (10 MiB max)</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span class="mpill">Controls</span>
+      </div>
+    </header>
+
+    <div class="body-wrap">
+      <!-- Chat Pane -->
+      <div class="chat-pane">
+        <!-- Desktop Drag-and-Drop Overlay -->
+        <div class="drop-overlay" aria-label="Drop files to attach">
+          <div class="drop-box">
+            <div class="drop-title">Drop files to attach to this prompt</div>
+            <div class="drop-sub">Up to 4 files per message · Max 10 MiB each · Images, PDF, logs, code, archives</div>
+            <div style="margin-top:8px;display:flex;gap:6px;justify-content:center;">
+              <span class="mpill is-accent">Drag &amp; drop</span>
+              <span class="mpill">Paste (⌘V / Ctrl+V)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 Attachment Error Toasts -->
+        <div class="toast-stack" role="status" aria-live="polite">
+          <div class="toast">
+            <div><strong>File exceeds 10 MiB limit</strong><code>archive-full.tar.gz</code> (14.2 MiB) was skipped. Maximum size per file is 10 MiB.</div>
+            <span class="dim">×</span>
+          </div>
+          <div class="toast">
+            <div><strong>Pending upload quota reached (16 pending)</strong>Remove or send existing staged uploads before adding more files.</div>
+            <span class="dim">×</span>
+          </div>
+          <div class="toast is-warn">
+            <div><strong>Unsupported file type</strong><code>diagram.svg</code> and HTML/scriptable files are never previewed inline.</div>
+            <span class="dim">×</span>
+          </div>
+          <div class="toast">
+            <div><strong>Upload failed — retry is safe</strong><code>trace.log</code> did not finish uploading. Click Retry on the staged chip.</div>
+            <span class="mpill is-err">Retry</span>
+          </div>
+        </div>
+
+        <main class="transcript">
+          <div class="measure">
+            <!-- Sent User Message with Inbound Attachment Cards (direction: in) -->
+            <div class="user-turn">
+              <div class="inbound-strip">
+                <div class="att-card" aria-label="Sent image attachment latency-chart.png 412 KB">
+                  <div class="att-thumb" title="Safe client-decoded raster preview"></div>
+                  <div class="att-meta">
+                    <span class="att-name">latency-chart.png</span>
+                    <span class="att-sub"><span>412 KB</span><span>·</span><span class="mpill">in</span></span>
+                  </div>
+                </div>
+                <div class="att-card" aria-label="Sent file attachment audit-report.pdf 1.4 MiB">
+                  <div class="att-ico is-pdf">PDF</div>
+                  <div class="att-meta">
+                    <span class="att-name">audit-report.pdf</span>
+                    <span class="att-sub"><span>1.4 MiB</span><span>·</span><span class="mpill">in</span></span>
+                  </div>
+                </div>
+              </div>
+              <div class="user-bubble">Analyze the latency spike in the chart and export a cleaned CSV summary plus the annotated PNG.</div>
+            </div>
+
+            <!-- Agent Reply with Outbound File Cards (direction: out) + attachment_error Note -->
+            <div class="agent-turn">
+              <div class="agent-head">
+                <span class="mini-pill"></span>
+                <span id="reply-agent-name">claude</span>
+                <span class="mono dim">09:41 AM</span>
+                <span class="mpill is-ok">2 pills &rsaquo;</span>
+              </div>
+              <div class="agent-text">
+                Isolated the spike to SSE reconnect bursts between 09:12 and 09:18 UTC. Attached the cleaned summary CSV and safe PNG chart below; the raw SVG export is offered as download-only (never rendered inline).
+              </div>
+
+              <div class="outbound-grid">
+                <div class="att-card" aria-label="Returned file latency-summary.csv 68 KB">
+                  <div class="att-ico">CSV</div>
+                  <div class="att-meta">
+                    <span class="att-name">latency-summary.csv</span>
+                    <span class="att-sub"><span>68 KB</span><span>·</span><span class="mpill is-accent">out</span></span>
+                  </div>
+                  <span class="dl-btn" aria-label="Download latency-summary.csv">↓ Download</span>
+                </div>
+
+                <div class="att-card" aria-label="Returned image spike-annotated.png 520 KB">
+                  <div class="att-thumb"></div>
+                  <div class="att-meta">
+                    <span class="att-name">spike-annotated.png</span>
+                    <span class="att-sub"><span>520 KB</span><span>·</span><span class="mpill is-accent">out</span></span>
+                  </div>
+                  <span class="dl-btn" aria-label="Download spike-annotated.png">↓ Download</span>
+                </div>
+
+                <div class="att-card" aria-label="Returned SVG file architecture.svg download only">
+                  <div class="att-ico is-svg">SVG</div>
+                  <div class="att-meta">
+                    <span class="att-name">architecture.svg</span>
+                    <span class="att-sub"><span>24 KB · no inline preview</span></span>
+                  </div>
+                  <span class="dl-btn" aria-label="Download architecture.svg">↓ Download</span>
+                </div>
+              </div>
+
+              <div class="att-err-note" id="att-err-banner">
+                <strong>⚠ attachment_error:</strong>
+                <span>1 returned file (<code>raw-dump.bin</code>, 12.6 MiB) exceeded the 10 MiB limit and could not be returned. Inspect the workspace or split the output.</span>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- Integrated Composer with Staged File Chips ABOVE Textarea + Active '+' Menu -->
+        <footer class="composer-dock">
+          <div class="composer-shell">
+            <!-- Active '+' Menu Popover anchored cleanly above composer container -->
+            <div class="plus-menu" role="menu" aria-label="Attach photos or files">
+              <div class="pm-head"><span>Attach</span><span class="mono">max 4 · ≤10 MiB</span></div>
+              <div class="pm-row"><div><strong>Photos</strong><div class="pm-sub">PNG, JPEG, WebP (safe preview)</div></div><span class="mono dim">IMG</span></div>
+              <div class="pm-row"><div><strong>Files</strong><div class="pm-sub">PDF, CSV, code, logs, archives</div></div><span class="mono dim">DOC</span></div>
+            </div>
+
+            <div class="staged-tray" id="staged-tray">
+              <div class="staged-chips">
+                <!-- Ready raster thumbnail chip -->
+                <div class="schip" aria-label="Staged image screenshot-02.png 640 KB">
+                  <div class="schip-thumb"></div>
+                  <div class="schip-meta">
+                    <span class="schip-name">screenshot-02.png</span>
+                    <span class="schip-sub">640 KB · ready</span>
+                  </div>
+                  <span class="schip-x" aria-label="Remove screenshot-02.png">×</span>
+                </div>
+                <!-- Uploading progress chip -->
+                <div class="schip is-uploading" aria-label="Uploading metrics.json 48 percent">
+                  <div class="schip-ico">JSON</div>
+                  <div class="schip-meta">
+                    <span class="schip-name">metrics.json</span>
+                    <span class="schip-sub">2.1 MiB · 48%</span>
+                  </div>
+                  <span class="schip-x" aria-label="Cancel upload metrics.json">×</span>
+                  <div class="schip-progress"></div>
+                </div>
+                <!-- Failed upload chip (retry safe) -->
+                <div class="schip is-error" id="chip-err" aria-label="Upload failed for trace.log">
+                  <div class="schip-ico is-err">!</div>
+                  <div class="schip-meta">
+                    <span class="schip-name">trace.log</span>
+                    <span class="schip-sub">Upload failed</span>
+                  </div>
+                  <span class="schip-retry">Retry</span>
+                  <span class="schip-x" aria-label="Remove trace.log">×</span>
+                </div>
+              </div>
+              <div class="staged-meta-row">
+                <span>3 / 4 files staged · Send unlocks once uploads finish</span>
+                <span class="mono">Pending upload expires in 15 min</span>
+              </div>
+            </div>
+
+            <div class="composer-input-line">Compare these new metrics against the previous run…</div>
+
+            <div class="composer-bar">
+              <span class="cchip icon-only is-open" id="plus-btn" aria-label="Attach photos or files">+</span>
+              <span class="cchip only-agent"><span class="dot d-claude"></span><span>Claude</span><span style="opacity:.6">▾</span></span>
+              <span class="cchip only-agent"><span>Auto</span><span style="opacity:.6">▾</span></span>
+              <span class="cchip only-office" style="opacity:.82;"><span>tmux 🔒</span></span>
+              <span class="cchip only-office"><span>Tickets (2)</span></span>
+              <div class="spacer"></div>
+              <div class="trailing">
+                <span class="cchip icon-only" aria-label="History">◷</span>
+                <span class="round-send is-disabled" id="send-btn" title="Disabled while uploading">↑</span>
+              </div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </footer>
+      </div>
+
+      <!-- Office Conversations Feed with File Message Envelopes -->
+      <div class="conv-view">
+        <div class="thread-card is-sel">
+          <div class="thread-head">
+            <div><strong>pane ↔ coder</strong> <span class="mpill">2 msgs · 1 attachment</span></div>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="mpill is-ok">delivered</span><span class="mono dim">09:38 UTC</span></div>
+          </div>
+          <div class="file-env-row">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <div class="att-ico is-pdf">PDF</div>
+              <div class="att-meta">
+                <span class="att-name">gateway-audit-2026-12-23.pdf</span>
+                <span class="att-sub"><span>2.8 MiB · application/pdf · Attachment envelope</span></span>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="mpill is-ok">delivered</span>
+              <span class="dl-btn">↓ Download</span>
+            </div>
+          </div>
+          <div style="font-size:12.5px;color:var(--text-secondary);"><strong>pane:</strong> Attached the latest audit report for ticket #4448bbaf.</div>
+        </div>
+
+        <div class="thread-card">
+          <div class="thread-head">
+            <div><strong>coder ↔ reviewer</strong> <span class="mpill">1 attachment</span></div>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="mpill is-accent">delivering</span><span class="mono dim">09:40 UTC</span></div>
+          </div>
+          <div class="file-env-row">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <div class="att-thumb"></div>
+              <div class="att-meta">
+                <span class="att-name">composer-diff-check.png</span>
+                <span class="att-sub"><span>510 KB · image/png · safe raster preview</span></span>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="mpill is-accent">delivering</span>
+              <span class="dl-btn">↓ Download</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="thread-card">
+          <div class="thread-head">
+            <div><strong>reviewer ↔ pane</strong> <span class="mpill">1 attachment</span></div>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="mpill is-warn">queued</span><span class="mono dim">09:41 UTC</span></div>
+          </div>
+          <div class="file-env-row">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <div class="att-ico is-zip">ZIP</div>
+              <div class="att-meta">
+                <span class="att-name">csp-verification-logs.zip</span>
+                <span class="att-sub"><span>4.2 MiB · application/zip · max 10 MiB</span></span>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="mpill is-warn">queued</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- History Inspector: Retained (Last 4 Jobs) vs Evicted ('No longer available') -->
+      <aside class="inspector ins-history">
+        <div class="ins-h"><span>History</span><span class="mpill">Last 4 jobs retained</span></div>
+        <div class="hist-group">TODAY · RETAINED (JOBS 1–4)</div>
+        <div class="hist-card">
+          <div style="display:flex;justify-content:space-between;"><span class="mono dim">2m ago</span><span class="mpill is-ok">retained</span></div>
+          <div class="hist-title">Analyze latency spike &amp; export CSV</div>
+          <div class="att-card" style="padding:6px 8px;">
+            <div class="att-ico" style="width:28px;height:28px;">CSV</div>
+            <div class="att-meta"><span class="att-name" style="max-width:130px;">latency-summary.csv</span><span class="att-sub">68 KB · out</span></div>
+            <span class="dl-btn" style="height:24px;padding:0 8px;">↓</span>
+          </div>
+        </div>
+
+        <div class="hist-card">
+          <div style="display:flex;justify-content:space-between;"><span class="mono dim">24m ago</span><span class="mpill is-ok">retained</span></div>
+          <div class="hist-title">Review dark/light pill contrast sheet</div>
+          <div class="att-card" style="padding:6px 8px;">
+            <div class="att-thumb" style="width:28px;height:28px;"></div>
+            <div class="att-meta"><span class="att-name" style="max-width:130px;">contrast-check.png</span><span class="att-sub">340 KB · in</span></div>
+            <span class="dl-btn" style="height:24px;padding:0 8px;">↓</span>
+          </div>
+        </div>
+
+        <div class="hist-group">EARLIER · EVICTED (OLDER THAN 4 JOBS)</div>
+        <div class="hist-card">
+          <div style="display:flex;justify-content:space-between;"><span class="mono dim">Yesterday</span><span class="mpill">evicted</span></div>
+          <div class="hist-title">Export initial gateway trace bundle</div>
+          <div class="att-card is-evicted" style="padding:6px 8px;">
+            <div class="att-ico is-zip" style="width:28px;height:28px;opacity:.6;">ZIP</div>
+            <div class="att-meta">
+              <span class="att-name" style="max-width:165px;">trace-bundle-01.zip</span>
+              <span class="att-sub"><span class="mpill">No longer available</span></span>
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--text-dim);">Files are retained for the last 4 jobs only; metadata stays in history.</div>
+        </div>
+      </aside>
+
+      <!-- Delivery Custody Inspector for Office Conversations -->
+      <aside class="inspector ins-custody">
+        <div class="ins-h"><span>Delivery Custody</span><span class="mpill">read-only</span></div>
+        <div class="hist-card">
+          <div style="font-size:12px;font-weight:650;">gateway-audit-2026-12-23.pdf</div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;"><span class="muted">Envelope</span><span class="mono">Attachment</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;"><span class="muted">Size</span><span class="mono">2.8 MiB</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;"><span class="muted">State</span><span class="mpill is-ok">delivered</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;"><span class="muted">Confirmation</span><span>none</span></div>
+        </div>
+        <div class="hist-card">
+          <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45;">
+            Attachment custody tracks switch delivery of the file envelope (≤10 MiB). No read receipts are implied; SVG and HTML files are never rendered inline.
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</div>
+
+<!-- =========================================================
+     2. TELEGRAM MESSAGE-LAYOUT SURFACE (390x844 Dark & Light)
+     ========================================================= -->
+<div class="tg-shell">
+  <div class="ios-status" style="display:flex;background:var(--tg-header);"><span>9:41</span><span>5G · 100%</span></div>
+  <header class="tg-header">
+    <span style="font-size:18px;color:var(--tg-accent);">&lsaquo;</span>
+    <div class="tg-avatar">H</div>
+    <div>
+      <div style="font-size:14px;font-weight:650;">h-ui · pane (office)</div>
+      <div style="font-size:11.5px;color:var(--tg-accent);">bot · attachments ≤10 MiB</div>
+    </div>
+  </header>
+
+  <main class="tg-chat">
+    <!-- User Inbound Attachment Message -->
+    <div class="tg-bubble is-out">
+      <div class="tg-file-row">
+        <div class="tg-dl-circle">PDF</div>
+        <div style="min-width:0;">
+          <div style="font-weight:620;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">audit-report.pdf</div>
+          <div style="font-size:11px;opacity:.72;">1.4 MiB · Sent attachment</div>
+        </div>
+      </div>
+      <div>Summarize the audit findings and return the cleaned CSV.</div>
+      <span class="tg-ts">09:39 ✓✓</span>
+    </div>
+
+    <!-- Activity Bubble (M1) -->
+    <div class="tg-bubble is-in">
+      <div style="font-size:12px;color:var(--text-secondary);"><strong>Activity</strong> · 3 pills settled</div>
+      <div class="mono muted">✓ Read audit-report.pdf · ✓ Parse table · ✓ Write summary.csv</div>
+      <span class="tg-ts">09:40</span>
+    </div>
+
+    <!-- Agent Reply + Outbound Returned File (M2) + attachment_error -->
+    <div class="tg-bubble is-in">
+      <div>Summary ready — 14 checks passed, 1 warning on token expiry. Returned file attached below:</div>
+      <div class="tg-file-row">
+        <div class="tg-dl-circle">↓</div>
+        <div style="min-width:0;">
+          <div style="font-weight:620;">latency-summary.csv</div>
+          <div style="font-size:11px;opacity:.72;">68 KB · Outbound file · Tap to download</div>
+        </div>
+      </div>
+      <div class="tg-warn-box">
+        <strong>⚠ attachment_error:</strong> 1 file (<code>raw-dump.bin</code>, 12.6 MiB) could not be returned (10 MiB limit).
+      </div>
+      <span class="tg-ts">09:40</span>
+    </div>
+
+    <!-- Oversize Rejection Notice -->
+    <div class="tg-bubble is-in">
+      <div class="tg-err-box">
+        <strong>File too large:</strong> <code>archive-full.tar.gz</code> (14.2 MiB) exceeds the 10 MiB attachment limit. Send files up to 10 MiB.
+      </div>
+      <span class="tg-ts">09:41</span>
+    </div>
+  </main>
+
+  <footer class="tg-bar">
+    <span style="font-size:18px;">📎</span>
+    <span style="flex:1;">Message or attach file (≤10 MiB)…</span>
+    <span style="color:var(--tg-accent);font-weight:700;">Send</span>
+  </footer>
+</div>
+
+</body>
+</html>
