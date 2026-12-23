@@ -471,6 +471,26 @@ expect(blocks.last == .code(language: "unterminated", text: "tail"), "unterminat
 let tail = Feed.decodeTail(Array(("é" + String(repeating: "a", count: 10)).utf8), limit: 10)
 expect(tail == String(repeating: "a", count: 10), "split character dropped at the cut")
 
+// MARK: h-mesh office
+
+do {
+    let agents = try JSON.parse(Data(#"""
+    {"agents":["api","coder","host","lead","reviewer"],"events_cursor":null,"agent_details":[
+     {"agent":"api","port_type":"api","cli":null,"presence":{"state":"unknown"},"paused":false},
+     {"agent":"coder","port_type":"headless","cli":"claude","model":"m1","presence":{"state":"idle"},"paused":false},
+     {"agent":"host","port_type":"office","presence":{"state":"unknown"},"paused":false},
+     {"agent":"lead","port_type":"headless","cli":"claude","model":"m1","presence":{"state":"working"},"paused":false},
+     {"agent":"reviewer","port_type":"tmux","cli":"codex","presence":{"state":"unknown"},"paused":true}]}
+    """#.utf8))
+    let roster = MeshAgent.roster(agents)
+    expect(roster.count == 5, "roster keeps every participant")
+    expect(roster.filter(\.isColleague).map(\.name) == ["coder", "lead", "reviewer"], "api and host are not colleagues")
+    expect(MeshAgent.lead(roster)?.name == "lead", "the lead is the colleague named lead")
+    expect(MeshAgent.lead(roster.filter { $0.name != "lead" })?.name == "coder", "otherwise the first colleague")
+    expect(MeshAgent.lead(roster.filter { !$0.isColleague }) == nil, "no colleague, no lead")
+    expect(roster.first { $0.name == "reviewer" }?.paused == true && roster.first { $0.name == "lead" }?.presence == "working", "presence and paused are read")
+}
+
 // MARK: Connection rows
 
 expect(CertificatePin.short(String(repeating: "ab", count: 32)) == "abababab…abab", "short fingerprint")

@@ -28,6 +28,8 @@ private let messages: [String: String] = [
     "account_missing": "Account is unavailable.",
     "account_conflict": "Account conflicts with the selected provider.",
     "invalid_cursor": "History cursor expired. Run /history again.",
+    "reply_unavailable": "The run finished, but its reply could not be read. Check history.",
+    "delivery_failed": "The message could not be delivered to the agent.",
     "not_found": "The agent no longer has this run, possibly after a restart. Check history or the workspace.",
     "history_unavailable": "History is currently unavailable.",
     "exchange_too_large": "Saved exchange is too large to display.",
@@ -57,7 +59,7 @@ private let messages: [String: String] = [
 private let knownCodes: Set<String> = Set(messages.keys).union([
     "finished", "invalid_request", "invalid_profile", "invalid_account", "not_found",
     "replay_expired", "invalid_provider", "invalid_session", "run_failed", "cancelled",
-    "invalid_response", "invalid_output", "runner_unavailable", "stopping", "startup_timeout",
+    "invalid_response", "invalid_output", "runner_unavailable", "stopping", "startup_timeout", "delivery_failed",
 ])
 
 func safeMessage(_ code: String) -> String? { messages[code] }
@@ -436,22 +438,5 @@ final class HAgentBackend: AgentBackend {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
-    }
-}
-
-/// Slot for the h-mesh office API (REST v2). Not designed into the app yet:
-/// every call says so instead of guessing at a contract.
-struct HMeshBackend: AgentBackend {
-    private func unsupported() -> ControllerError {
-        ControllerError("unsupported", "h-mesh is not supported by this build.")
-    }
-
-    func discover() async throws -> Discovery { throw unsupported() }
-    func history(session: String, limit: Int, before: String?) async throws -> HistoryPage { throw unsupported() }
-    func submit(body: Data) async throws -> String { throw unsupported() }
-    func cancel(runID: String) async throws { throw unsupported() }
-    func lookup(runID: String, provider: String) async throws -> JSON? { throw unsupported() }
-    func events(runID: String, provider: String, after: Int) -> AsyncThrowingStream<JSON, Error> {
-        AsyncThrowingStream { $0.finish(throwing: unsupported()) }
     }
 }

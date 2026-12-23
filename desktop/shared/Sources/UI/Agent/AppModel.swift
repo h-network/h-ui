@@ -88,7 +88,10 @@ final class AppModel {
         guard let url = profile?.server, let host = url.host else { return "" }
         return url.port.map { "\(host):\($0)" } ?? host
     }
-    let agentName = "h-agent"
+    /// The colleague this window talks to: "h-agent", or an office's lead.
+    private(set) var agentName = "h-agent"
+    /// Set when the server is an h-mesh office.
+    private(set) var office: OfficeInfo?
 
     var pillState: PillState {
         if case .failed = phase { return .error }
@@ -171,7 +174,8 @@ final class AppModel {
             await old?.shutdown()
             guard current == generation else { return }
             do {
-                let backend = try HAgentBackend(server: profile.server, token: profile.token, pin: profile.pin)
+                let probe = try await BackendProbe.make(server: profile.server, token: profile.token, pin: profile.pin)
+                let backend = probe.backend
                 let caps = try await backend.discover()
                 let store = try StateStore(directory: ProfileStore.stateDirectory(),
                                            scope: [profile.server.absoluteString, caps.session])
@@ -183,6 +187,8 @@ final class AppModel {
                 }
                 guard current == generation else { await started.shutdown(); return }
                 controller = started
+                office = probe.office
+                agentName = probe.office?.lead.name ?? "h-agent"
                 chat.snapshot = initial
                 chat.recover(started.recovery)
                 history.fetch = { limit, before in try await started.history(limit: limit, before: before) }
@@ -208,7 +214,7 @@ final class AppModel {
             let fingerprint = try ServerURL.validatePin(pin)
             if fingerprint != nil, url.scheme != "https" { return "A certificate pin only applies to an https:// address." }
             do {
-                _ = try await HAgentBackend(server: url, token: secret, pin: fingerprint).discover()
+                _ = try await BackendProbe.make(server: url, token: secret, pin: fingerprint).backend.discover()
             } catch {
                 let state = ConnectionState.from(error)
                 return "\(state.title). \(state.detail) Your current connection was not changed."

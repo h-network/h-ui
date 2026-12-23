@@ -47,6 +47,12 @@ Modules (one-way dependencies, Core ← Kit ← Agent): **Core** is the engine w
 
 Source layout: `desktop/shared/Sources/Core` (JSON, models, backend, controller, stores; no UI framework), `desktop/shared/Sources/UI` (SwiftUI views and models; platform calls only in `Platform.swift`), `desktop/macos/Sources` (app, commands, menu-bar pill, development snapshot hook).
 
+## h-mesh offices (work in progress)
+
+The same app connects to an h-mesh office. On connect the app asks `GET /capabilities`: `backend: "mesh"` means an office, anything else is treated as a single h-agent, so the Connect sheet and the Keychain entry are the same for both (token form; h-mesh pairing is not available yet). An office always has at least one colleague, so the app opens on a **direct chat with the lead** (the colleague named `lead`, otherwise the first one), using today's conversation view unchanged.
+
+How a colleague maps onto the conversation: a prompt is a `Message` envelope (`Idempotency-Key`, one key per user action, never retried automatically); the run is followed on `/agents/{name}/runs/stream?stream_id=…` (deltas, steps, usage); the final text is read from the `api` participant's mailbox, matched by `in_reply_to`, because terminal run events never carry it; Stop is `POST …/runs/{stream_id}/cancel`; history is rebuilt from the office feed (prompts) and the mailbox (replies). Model, effort and memory are the office's settings for that colleague and are shown, not changed. The pinned certificate is checked on every connection, including the streams. Roster, conversations, the board and alerts follow in later steps.
+
 ## Pairing (v1)
 
 The Connect sheet has two methods: **Pair with code** (default) and **Use a token** (the manual connection, unchanged). Pairing follows h-agent's frozen v1 contract (`docs/pairing.md` in h-agent): the host shows a QR with `{"v":1,"url","cert_sha256","code"}`; the app trades the 10-character code for its own device token with `POST /api/v1/pair`.

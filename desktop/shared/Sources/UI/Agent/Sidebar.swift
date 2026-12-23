@@ -197,6 +197,7 @@ struct UsageSection: View {
                     tile("Last run", tokens)
                     tile("Duration", duration)
                 }
+                if (model.chat.snapshot?.historyLimits.turnsMax ?? 0) > 0 {
                 VStack(spacing: 4) {
                     HStack {
                         Text("Recall depth")
@@ -205,6 +206,7 @@ struct UsageSection: View {
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     PillMeter(filled: filled, cli: model.chat.snapshot?.selectedProvider)
+                }
                 }
             }
             .groupSurface()
@@ -275,6 +277,7 @@ struct SettingsSection: View {
                     }
                     Divider()
                 }
+                if (model.chat.snapshot?.historyLimits.turnsMax ?? 0) > 0 {
                 row {
                     Text("Memory Recall")
                     Spacer()
@@ -285,6 +288,7 @@ struct SettingsSection: View {
                         .disabled(!model.actions.contains("memory"))
                 }
                 Divider()
+                }
                 row {
                     Text("Model")
                     Spacer()
