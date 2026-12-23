@@ -3215,159 +3215,197 @@ export function App() {
         </div>
         </Show>
 
-        {/* Tactile Floating Capsule Composer + Live Pill-Progress Strip */}
+        {/* Compact Integrated Composer (Single Container, Attached Gel Progress Strip & Slim Bottom Toolbar) */}
         <footer class="composer-dock">
           <div class="composer-measure">
-            <Show
-              when={activeTurnId() && snapshot()?.activity_enabled !== false}
+            <div
+              id="composer-shell"
+              class={`composer-integrated-shell ${
+                activeTurnId() && snapshot()?.activity_enabled !== false
+                  ? "has-progress-strip"
+                  : ""
+              }`}
             >
-              {(() => {
-                const entry = () => activeTurnEntry();
-                const steps = () => entry()?.steps || [];
-                const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
-                const sum = () => activeTurnSummary();
-                return (
-                  <div
-                    id="composer-pill-strip"
-                    class="composer-pill-strip"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    <button
-                      type="button"
-                      class="cps-main-btn"
-                      aria-label="Open Activity Bottle"
-                      onClick={() => openPanelTo()}
+              <Show
+                when={activeTurnId() && snapshot()?.activity_enabled !== false}
+              >
+                {(() => {
+                  const entry = () => activeTurnEntry();
+                  const steps = () => entry()?.steps || [];
+                  const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
+                  const sum = () => activeTurnSummary();
+                  return (
+                    <div
+                      id="composer-pill-strip"
+                      class="composer-pill-strip"
+                      role="status"
+                      aria-live="polite"
                     >
-                      <span class="cps-pills" aria-hidden="true">
-                        <Show
-                          when={windowSteps().length > 0}
-                          fallback={<span class="cps-dot is-running" />}
-                        >
-                          <For each={windowSteps()}>
-                            {(st) => {
-                              const b = () => classifyStep(st, false);
-                              return (
-                                <span
-                                  class={`cps-dot is-${b()}`}
-                                  title={`${st.name || st.kind}: ${b()}`}
-                                />
-                              );
-                            }}
-                          </For>
-                        </Show>
-                      </span>
-                      <span class="cps-step-name">
-                        {sum()?.currentStepName || "Thinking…"}
-                      </span>
-                      <span class="cps-count">
-                        {formatStepCount(sum()?.total || 0, mascotStyle())}
-                      </span>
-                    </button>
-                  </div>
-                );
-              })()}
-            </Show>
+                      <button
+                        type="button"
+                        class="cps-main-btn"
+                        aria-label="Open Activity Bottle"
+                        onClick={() => openPanelTo()}
+                      >
+                        <span class="cps-pills" aria-hidden="true">
+                          <Show
+                            when={windowSteps().length > 0}
+                            fallback={<span class="cps-dot is-running" />}
+                          >
+                            <For each={windowSteps()}>
+                              {(st) => {
+                                const b = () => classifyStep(st, false);
+                                return (
+                                  <span
+                                    class={`cps-dot is-${b()}`}
+                                    title={`${st.name || st.kind}: ${b()}`}
+                                  />
+                                );
+                              }}
+                            </For>
+                          </Show>
+                        </span>
+                        <span class="cps-step-name">
+                          {sum()?.currentStepName || "Thinking…"}
+                        </span>
+                        <span class="cps-count">
+                          {formatStepCount(sum()?.total || 0, mascotStyle())}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
+              </Show>
 
-            <form
-              id="composer-form"
-              class="composer-capsule"
-              onSubmit={(ev) => {
-                ev.preventDefault();
-                void submitPrompt();
-              }}
-            >
-              <textarea
-                id="prompt-input"
-                ref={promptEl}
-                class="composer-input"
-                rows={1}
-                placeholder={
-                  snapshot()?.selected_provider
-                    ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
-                    : "Send a message…"
-                }
-                aria-label="Message prompt"
-                disabled={sessionExpired() || !snapshot()}
-                value={draft()}
-                onInput={(e) => setDraft(e.currentTarget.value)}
-                onKeyDown={(ev) => {
-                  const isCoarse =
-                    window.matchMedia &&
-                    window.matchMedia("(pointer: coarse)").matches;
-                  if (ev.key === "Enter" && !ev.shiftKey && !isCoarse) {
-                    ev.preventDefault();
-                    void submitPrompt();
-                  }
+              <form
+                id="composer-form"
+                class="composer-capsule"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  void submitPrompt();
                 }}
-              />
-
-              <div class="composer-actions">
-                <Show
-                  when={!activeTurnId()}
-                  fallback={
-                    <button
-                      id="stop-btn"
-                      type="button"
-                      class="composer-stop-btn"
-                      disabled={Boolean(activeTurnEntry()?.stopping)}
-                      onClick={() => void requestStop(activeTurnId())}
-                    >
-                      <Square size={12} />
-                      <span>
-                        {activeTurnEntry()?.stopping ? "Stopping…" : "Stop"}
-                      </span>
-                    </button>
-                  }
+              >
+                <div
+                  class="composer-input-grow"
+                  data-replicated-value={draft()}
                 >
-                  <button
-                    id="send-btn"
-                    type="submit"
-                    class="composer-send-btn"
-                    aria-label="Send message"
-                    disabled={!canSend() || !draft().trim()}
+                  <textarea
+                    id="prompt-input"
+                    ref={promptEl}
+                    class="composer-input"
+                    rows={1}
+                    placeholder={
+                      snapshot()?.selected_provider
+                        ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
+                        : "Send a message…"
+                    }
+                    aria-label="Message prompt"
+                    disabled={sessionExpired() || !snapshot()}
+                    value={draft()}
+                    onInput={(e) => setDraft(e.currentTarget.value)}
+                    onKeyDown={(ev) => {
+                      const isCoarse =
+                        window.matchMedia &&
+                        window.matchMedia("(pointer: coarse)").matches;
+                      if (ev.key === "Enter" && !ev.shiftKey && !isCoarse) {
+                        ev.preventDefault();
+                        void submitPrompt();
+                      }
+                    }}
+                  />
+                </div>
+
+                <div class="composer-toolbar-row">
+                  <Show
+                    when={snapshot()}
+                    fallback={
+                      <div class="composer-quick-row">
+                        <div class="cq-spacer" />
+                        <div class="cq-trailing-group">
+                          <button
+                            id="send-btn"
+                            type="submit"
+                            class="composer-send-btn"
+                            aria-label="Send message"
+                            title="Send message (Enter · Shift+Enter newline)"
+                            disabled
+                          >
+                            <ArrowUp size={17} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    }
                   >
-                    <ArrowUp size={17} />
-                  </button>
-                </Show>
-              </div>
-            </form>
-
-            <Show when={snapshot()}>
-              <ComposerQuickRow
-                snapshot={snapshot()}
-                busy={Boolean(activeTurnId())}
-                sessionExpired={sessionExpired()}
-                historyOpen={
-                  historyDrawerOpen() || activeStageTabId() === "history-all"
-                }
-                openMenu={composerMenu()}
-                onOpenMenuChange={(m) => {
-                  if (m) setPopoverOpen(false);
-                  setComposerMenu(m);
-                }}
-                onApplyCli={(val) =>
-                  void applySetting(
-                    "cli",
-                    val,
-                    (s) =>
-                      `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
-                  )
-                }
-                onApplyEffort={(val) => void applySetting("effort", val)}
-                onToggleHistory={() => {
-                  if (historyDrawerOpen()) {
-                    setHistoryDrawerOpen(false);
-                  } else {
-                    openHistoryDrawer();
-                  }
-                }}
-              />
-            </Show>
-
-            <div id="composer-hint" class="composer-hint">
-              Enter to send · Shift+Enter for newline · Ctrl/Cmd+K commands · Esc
-              to close or stop
+                    <ComposerQuickRow
+                      snapshot={snapshot()}
+                      busy={Boolean(activeTurnId())}
+                      sessionExpired={sessionExpired()}
+                      historyOpen={
+                        historyDrawerOpen() ||
+                        activeStageTabId() === "history-all"
+                      }
+                      openMenu={composerMenu()}
+                      onOpenMenuChange={(m) => {
+                        if (m) setPopoverOpen(false);
+                        setComposerMenu(m);
+                      }}
+                      onApplyCli={(val) =>
+                        void applySetting(
+                          "cli",
+                          val,
+                          (s) =>
+                            `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                        )
+                      }
+                      onApplyEffort={(val) => void applySetting("effort", val)}
+                      onToggleHistory={() => {
+                        if (historyDrawerOpen()) {
+                          setHistoryDrawerOpen(false);
+                        } else {
+                          openHistoryDrawer();
+                        }
+                      }}
+                      trailingAction={
+                        <Show
+                          when={!activeTurnId()}
+                          fallback={
+                            <button
+                              id="stop-btn"
+                              type="button"
+                              class="composer-stop-btn"
+                              aria-label={
+                                activeTurnEntry()?.stopping
+                                  ? "Stopping current run"
+                                  : "Stop current run"
+                              }
+                              title={
+                                activeTurnEntry()?.stopping
+                                  ? "Stopping…"
+                                  : "Stop current run (Esc)"
+                              }
+                              disabled={Boolean(activeTurnEntry()?.stopping)}
+                              onClick={() => void requestStop(activeTurnId())}
+                            >
+                              <Square size={13} aria-hidden="true" />
+                            </button>
+                          }
+                        >
+                          <button
+                            id="send-btn"
+                            type="submit"
+                            class="composer-send-btn"
+                            aria-label="Send message"
+                            title="Send message (Enter · Shift+Enter newline)"
+                            disabled={!canSend() || !draft().trim()}
+                          >
+                            <ArrowUp size={17} aria-hidden="true" />
+                          </button>
+                        </Show>
+                      }
+                    />
+                  </Show>
+                </div>
+              </form>
             </div>
           </div>
         </footer>

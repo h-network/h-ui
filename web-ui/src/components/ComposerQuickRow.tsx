@@ -1,6 +1,6 @@
-/* Composer Quick-Button Row (+ Attach / CLI / Effort / History)
+/* Composer Integrated Bottom Toolbar (+ Attach / CLI / Effort / History / Send-Stop)
    Matte Soft-Touch Ceramic chips per docs/mockups/composer-chips/README.md */
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import {
   Check,
   ChevronDown,
@@ -24,6 +24,7 @@ interface ComposerQuickRowProps {
   onApplyCli: (value: string) => void;
   onApplyEffort: (value: string | null) => void;
   onToggleHistory: () => void;
+  trailingAction?: JSX.Element;
 }
 
 const FILTER_THRESHOLD = 6;
@@ -419,26 +420,31 @@ export function ComposerQuickRow(props: ComposerQuickRowProps) {
 
       <div class="cq-spacer" />
 
-      {/* 4. History Button (always usable even while working) */}
-      <Show when={actions().has("history")}>
-        <div class="cq-slot">
-          <button
-            id="composer-history-btn"
-            type="button"
-            class={`cq-chip ${props.historyOpen ? "is-active-panel" : ""}`}
-            aria-expanded={props.historyOpen}
-            aria-controls="history-drawer"
-            aria-label="Toggle conversation history"
-            onClick={() => {
-              props.onOpenMenuChange(null);
-              props.onToggleHistory();
-            }}
-          >
-            <Clock size={13} aria-hidden="true" />
-            <span class="cq-label">History</span>
-          </button>
-        </div>
-      </Show>
+      <div class="cq-trailing-group">
+        {/* 4. History Icon-Only Button (always usable even while working) */}
+        <Show when={actions().has("history")}>
+          <div class="cq-slot">
+            <button
+              id="composer-history-btn"
+              type="button"
+              class={`cq-chip is-icon-only ${props.historyOpen ? "is-active-panel" : ""}`}
+              aria-expanded={props.historyOpen}
+              aria-controls="history-drawer"
+              aria-label="Toggle conversation history"
+              title="History (Ctrl/Cmd+H)"
+              onClick={() => {
+                props.onOpenMenuChange(null);
+                props.onToggleHistory();
+              }}
+            >
+              <Clock size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </Show>
+
+        {/* 5. Round Send / Stop Action Button */}
+        {props.trailingAction}
+      </div>
     </div>
   );
 }
