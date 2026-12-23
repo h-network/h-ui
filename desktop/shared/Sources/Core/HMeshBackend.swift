@@ -204,6 +204,7 @@ enum BackendProbe {
         let client: MeshClient?
         /// The colleague this session talks to.
         let agent: MeshAgent?
+        let capabilities: MeshCapabilities?
     }
 
     /// Asks the server what it is: `GET /capabilities` answers `backend: "mesh"` for an office. Anything
@@ -217,8 +218,9 @@ enum BackendProbe {
             }
             let chosen = roster.first { $0.name == preferred && $0.isColleague } ?? lead
             return Result(backend: HMeshBackend(client: client, agent: chosen, capabilities: capabilities),
-                          office: OfficeInfo(name: capabilities.office, roster: roster, lead: lead), client: client, agent: chosen)
+                          office: OfficeInfo(name: capabilities.office, roster: roster, lead: lead), client: client, agent: chosen,
+                          capabilities: capabilities)
         }
-        return Result(backend: try HAgentBackend(server: server, token: token, pin: pin), office: nil, client: nil, agent: nil)
+        return Result(backend: try HAgentBackend(server: server, token: token, pin: pin), office: nil, client: nil, agent: nil, capabilities: nil)
     }
 }

@@ -94,6 +94,8 @@ final class AppModel {
     private(set) var office: OfficeInfo?
     /// Live roster and presence of the office, when connected to one.
     private(set) var officeFeed: OfficeFeed?
+    @ObservationIgnored private var officeClient: MeshClient?
+    @ObservationIgnored private var officeCapabilities: MeshCapabilities?
 
     var pillState: PillState {
         if case .failed = phase { return .error }
@@ -160,7 +162,9 @@ final class AppModel {
         if profile == nil { phase = .needsSetup; showConnect = true } else { connect() }
     }
 
-    func connect() {
+    /// Starts (or restarts) the session. With `colleague` set, the existing office connection is kept and
+    /// only the colleague changes: no new TCP or TLS session, no new probe, the presence stream keeps running.
+    func connect(colleague: MeshAgent? = nil) {
         guard let profile else { phase = .needsSetup; showConnect = true; return }
         generation += 1
         let current = generation
@@ -170,15 +174,22 @@ final class AppModel {
         chat.reset()
         usage = nil
         banner = nil
-        phase = .connecting(host: profile.server.host ?? "")
+        if colleague == nil { phase = .connecting(host: profile.server.host ?? "") }
 
         Task {
             await old?.shutdown()
             guard current == generation else { return }
             do {
-                let probe = try await BackendProbe.make(server: profile.server, token: profile.token, pin: profile.pin,
-                                                        agent: Preferences.lastColleague.isEmpty ? nil : Preferences.lastColleague)
-                let backend = probe.backend
+                var probed: BackendProbe.Result?
+                let backend: AgentBackend
+                if let colleague, let client = officeClient, let capabilities = officeCapabilities {
+                    backend = HMeshBackend(client: client, agent: colleague, capabilities: capabilities)
+                } else {
+                    let probe = try await BackendProbe.make(server: profile.server, token: profile.token, pin: profile.pin,
+                                                            agent: Preferences.lastColleague.isEmpty ? nil : Preferences.lastColleague)
+                    probed = probe
+                    backend = probe.backend
+                }
                 let caps = try await backend.discover()
                 let store = try StateStore(directory: ProfileStore.stateDirectory(),
                                            scope: [profile.server.absoluteString, caps.session])
@@ -190,15 +201,21 @@ final class AppModel {
                 }
                 guard current == generation else { await started.shutdown(); return }
                 controller = started
-                office = probe.office
-                officeFeed?.stop()
-                officeFeed = nil
-                if let client = probe.client, let info = probe.office {
-                    let feed = OfficeFeed(client: client, roster: info.roster)
-                    feed.start()
-                    officeFeed = feed
+                if let probe = probed {
+                    office = probe.office
+                    officeClient = probe.client
+                    officeCapabilities = probe.capabilities
+                    officeFeed?.stop()
+                    officeFeed = nil
+                    if let client = probe.client, let info = probe.office {
+                        let feed = OfficeFeed(client: client, roster: info.roster)
+                        feed.start()
+                        officeFeed = feed
+                    }
+                    agentName = probe.agent?.name ?? "h-agent"
+                } else if let colleague {
+                    agentName = colleague.name
                 }
-                agentName = probe.agent?.name ?? "h-agent"
                 chat.snapshot = initial
                 chat.recover(started.recovery)
                 history.fetch = { limit, before in try await started.history(limit: limit, before: before) }
@@ -285,12 +302,18 @@ final class AppModel {
     func openChat(with name: String) {
         guard office != nil, name != agentName else { return }
         Preferences.lastColleague = name
-        connect()
+        if let agent = officeFeed?.colleagues.first(where: { $0.name == name }), officeClient != nil {
+            connect(colleague: agent)
+        } else {
+            connect()
+        }
     }
 
     func forget() {
         officeFeed?.stop()
         officeFeed = nil
+        officeClient = nil
+        officeCapabilities = nil
         ProfileStore.forget()
         profile = nil
         generation += 1
