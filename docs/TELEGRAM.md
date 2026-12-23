@@ -9,7 +9,7 @@ REST + SSE API (`h-agent-dev/single-serve` @ `6507f4a`). Treats `h-agent` as
 
 ## Launch & Environment Variables
 
-Run with Python 3.10+ (zero third-party runtime dependencies). Reads
+Run with Python 3.10+ (standard library only). Reads
 environment variables only (ignores `sys.argv` completely) and exits cleanly on
 `SIGINT` / `SIGTERM`:
 
