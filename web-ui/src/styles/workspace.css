@@ -4502,8 +4502,8 @@ kbd, .kbd-chip {
 
 /* Open Native Transcript & Native Cards (mirrors macos-main.png) */
 .native-mac-shell .chat-stage {
-  /* 7px custom scrollbar gutter on both edges + 17px padding = exact 24px horizontal inset matching .composer-dock */
-  padding: 18px 17px 24px;
+  /* 10px thin scrollbar gutter on both edges + 14px padding = exact 24px horizontal inset matching .composer-dock */
+  padding: 18px 14px 24px;
   scrollbar-gutter: stable both-edges;
 }
 
@@ -4643,18 +4643,18 @@ kbd, .kbd-chip {
   box-shadow: 0 4px 18px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
 }
 
-.native-mac-shell .composer-integrated-shell:focus-within {
+.native-mac-shell .composer-integrated-shell:has(.composer-input:focus) {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 20px rgba(0, 0, 0, 0.22);
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .native-mac-shell .composer-integrated-shell:focus-within {
+  :root:not([data-theme="dark"]) .native-mac-shell .composer-integrated-shell:has(.composer-input:focus) {
     box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 18px rgba(15, 23, 42, 0.08);
   }
 }
 
-:root[data-theme="light"] .native-mac-shell .composer-integrated-shell:focus-within {
+:root[data-theme="light"] .native-mac-shell .composer-integrated-shell:has(.composer-input:focus) {
   box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 18px rgba(15, 23, 42, 0.08);
 }
 
