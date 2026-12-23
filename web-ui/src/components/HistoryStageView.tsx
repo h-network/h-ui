@@ -12,6 +12,10 @@ import { PillLoader } from "./HistoryDrawer";
 import { RichContent } from "./RichContent";
 import { copyText } from "../lib/clipboard";
 import {
+  formatRelativeTime,
+  groupHistoryByDate,
+} from "../lib/historyTime";
+import {
   historyExchangeKey,
   type ExpandedBlockState,
   type HistoryExchange,
@@ -46,6 +50,8 @@ export function HistoryTimelineTab(props: HistoryTimelineTabProps) {
         (r.completed_at || "").toLowerCase().includes(q),
     );
   });
+
+  const grouped = createMemo(() => groupHistoryByDate(filtered()));
 
   async function handleCopy(key: string, text: string) {
     const ok = await copyText(text);
@@ -179,54 +185,68 @@ export function HistoryTimelineTab(props: HistoryTimelineTabProps) {
         </Show>
 
         <div class="ht-cards">
-          <For each={filtered()}>
-            {(row) => {
-              const key = () => historyExchangeKey(row);
-              return (
-                <article class="ht-exchange-card">
-                  <div class="ht-card-head">
-                    <span class="hd-item-ts">
-                      {row.completed_at || "Saved exchange"}
-                    </span>
-                    <div class="ht-card-actions">
-                      <button
-                        type="button"
-                        class="ghost-mini-btn"
-                        onClick={() =>
-                          void handleCopy(key(), row.response || "")
-                        }
-                      >
-                        <Show
-                          when={copiedKey() === key()}
-                          fallback={<Copy size={12} />}
-                        >
-                          <Check size={12} />
-                        </Show>
-                        <span>
-                          {copiedKey() === key() ? "Copied" : "Copy"}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        class="ghost-mini-btn"
-                        onClick={() => props.onOpenExchangeTab(row)}
-                      >
-                        <ArrowUpRight size={12} />
-                        <span>Open tab</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div class="ht-prompt-pill">{row.prompt || ""}</div>
-                  <div class="ht-answer-body">
-                    <RichContent
-                      text={row.response || ""}
-                      onExpand={props.onExpandBlock}
-                      onCopied={props.onCopied}
-                    />
-                  </div>
-                </article>
-              );
-            }}
+          <For each={grouped()}>
+            {(group) => (
+              <section class="ht-date-group" aria-label={group.label}>
+                <div class="ht-date-group-head">
+                  <span>{group.label}</span>
+                  <span class="hd-date-count">{group.items.length}</span>
+                </div>
+                <For each={group.items}>
+                  {(row) => {
+                    const key = () => historyExchangeKey(row);
+                    const relTime = () => formatRelativeTime(row.completed_at);
+                    return (
+                      <article class="ht-exchange-card">
+                        <div class="ht-card-head">
+                          <span
+                            class="hd-item-ts"
+                            title={row.completed_at || undefined}
+                          >
+                            {relTime()}
+                          </span>
+                          <div class="ht-card-actions">
+                            <button
+                              type="button"
+                              class="ghost-mini-btn"
+                              onClick={() =>
+                                void handleCopy(key(), row.response || "")
+                              }
+                            >
+                              <Show
+                                when={copiedKey() === key()}
+                                fallback={<Copy size={12} />}
+                              >
+                                <Check size={12} />
+                              </Show>
+                              <span>
+                                {copiedKey() === key() ? "Copied" : "Copy"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              class="ghost-mini-btn"
+                              onClick={() => props.onOpenExchangeTab(row)}
+                            >
+                              <ArrowUpRight size={12} />
+                              <span>Open tab</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div class="ht-prompt-pill">{row.prompt || ""}</div>
+                        <div class="ht-answer-body">
+                          <RichContent
+                            text={row.response || ""}
+                            onExpand={props.onExpandBlock}
+                            onCopied={props.onCopied}
+                          />
+                        </div>
+                      </article>
+                    );
+                  }}
+                </For>
+              </section>
+            )}
           </For>
         </div>
 
@@ -283,8 +303,11 @@ export function ExchangeStageTab(props: ExchangeStageTabProps) {
         <div class="ex-tab-bar">
           <div class="ex-tab-meta">
             <span class="session-pill">{props.sessionName}</span>
-            <span class="hd-item-ts">
-              {props.exchange.completed_at || "Saved exchange"}
+            <span
+              class="hd-item-ts"
+              title={props.exchange.completed_at || undefined}
+            >
+              {formatRelativeTime(props.exchange.completed_at)}
             </span>
           </div>
           <div class="ex-tab-actions">

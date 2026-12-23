@@ -73,6 +73,7 @@ export interface ActivityStep {
   kind: string;
   name?: string | null;
   state: string;
+  updatedAt?: string | null;
 }
 
 export interface TurnTerminalPayload {

@@ -38,6 +38,192 @@ export interface MermaidGraph {
   edges: MermaidEdge[];
 }
 
+export type DiffLineKind = "hunk" | "add" | "del" | "context" | "meta";
+
+export interface DiffLine {
+  kind: DiffLineKind;
+  oldLine: number | null;
+  newLine: number | null;
+  sign: "+" | "-" | " " | "";
+  text: string;
+}
+
+export interface DiffFileSection {
+  path: string;
+  added: number;
+  removed: number;
+  lines: DiffLine[];
+  raw: string;
+}
+
+export interface ParsedDiff {
+  files: DiffFileSection[];
+  totalAdded: number;
+  totalRemoved: number;
+}
+
+function cleanDiffPath(rawPath: string): string {
+  const trimmed = rawPath.trim().split("\t")[0].trim();
+  if (trimmed === "/dev/null") return "";
+  return trimmed.replace(/^(?:a|b)\//, "");
+}
+
+export function parseUnifiedDiff(raw: string): ParsedDiff | null {
+  const text = typeof raw === "string" ? raw.replace(/\r\n/g, "\n") : "";
+  if (!text.trim()) return null;
+
+  const rawLines = text.split("\n");
+  const files: DiffFileSection[] = [];
+  let current: DiffFileSection | null = null;
+  let rawBuf: string[] = [];
+  let oldLn: number | null = null;
+  let newLn: number | null = null;
+  let sawDiffMarker = false;
+
+  const flushCurrent = () => {
+    if (current) {
+      current.raw = rawBuf.join("\n");
+      files.push(current);
+    }
+    current = null;
+    rawBuf = [];
+    oldLn = null;
+    newLn = null;
+  };
+
+  const ensureFile = (path = "patch"): DiffFileSection => {
+    if (!current) {
+      current = { path, added: 0, removed: 0, lines: [], raw: "" };
+    }
+    return current;
+  };
+
+  for (const line of rawLines) {
+    const gitMatch = /^diff --git\s+a\/(.+?)\s+b\/(.+)$/.exec(line);
+    if (gitMatch) {
+      sawDiffMarker = true;
+      flushCurrent();
+      ensureFile(gitMatch[2].trim());
+      rawBuf.push(line);
+      continue;
+    }
+
+    if (line.startsWith("--- ")) {
+      sawDiffMarker = true;
+      const oldPath = cleanDiffPath(line.slice(4));
+      // Start a new file section if we already saw hunks/edits in current
+      if (current !== null && (current as DiffFileSection).lines.length > 0) {
+        flushCurrent();
+      }
+      ensureFile(oldPath || "patch");
+      rawBuf.push(line);
+      continue;
+    }
+
+    if (line.startsWith("+++ ")) {
+      sawDiffMarker = true;
+      const newPath = cleanDiffPath(line.slice(4));
+      const sec = ensureFile(newPath || "patch");
+      if (newPath) {
+        sec.path = newPath;
+      }
+      rawBuf.push(line);
+      continue;
+    }
+
+    const hunk = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/.exec(line);
+    if (hunk) {
+      sawDiffMarker = true;
+      const sec = ensureFile();
+      oldLn = Number.parseInt(hunk[1], 10);
+      newLn = Number.parseInt(hunk[2], 10);
+      rawBuf.push(line);
+      sec.lines.push({
+        kind: "hunk",
+        oldLine: null,
+        newLine: null,
+        sign: "",
+        text: line,
+      });
+      continue;
+    }
+
+    if (
+      line.startsWith("index ") ||
+      line.startsWith("new file mode") ||
+      line.startsWith("deleted file mode") ||
+      line.startsWith("\\ No newline")
+    ) {
+      const sec = ensureFile();
+      rawBuf.push(line);
+      sec.lines.push({
+        kind: "meta",
+        oldLine: null,
+        newLine: null,
+        sign: "",
+        text: line,
+      });
+      continue;
+    }
+
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      sawDiffMarker = true;
+      const sec = ensureFile();
+      rawBuf.push(line);
+      sec.added += 1;
+      sec.lines.push({
+        kind: "add",
+        oldLine: null,
+        newLine: newLn,
+        sign: "+",
+        text: line.slice(1),
+      });
+      if (newLn !== null) newLn += 1;
+      continue;
+    }
+
+    if (line.startsWith("-") && !line.startsWith("---")) {
+      sawDiffMarker = true;
+      const sec = ensureFile();
+      rawBuf.push(line);
+      sec.removed += 1;
+      sec.lines.push({
+        kind: "del",
+        oldLine: oldLn,
+        newLine: null,
+        sign: "-",
+        text: line.slice(1),
+      });
+      if (oldLn !== null) oldLn += 1;
+      continue;
+    }
+
+    const sec = ensureFile();
+    rawBuf.push(line);
+    const body = line.startsWith(" ") ? line.slice(1) : line;
+    sec.lines.push({
+      kind: "context",
+      oldLine: oldLn,
+      newLine: newLn,
+      sign: " ",
+      text: body,
+    });
+    if (oldLn !== null) oldLn += 1;
+    if (newLn !== null) newLn += 1;
+  }
+
+  flushCurrent();
+  if (!sawDiffMarker || files.length === 0) return null;
+
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  for (const f of files) {
+    totalAdded += f.added;
+    totalRemoved += f.removed;
+  }
+  return { files, totalAdded, totalRemoved };
+}
+
 export function tokenizeInline(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   const re =

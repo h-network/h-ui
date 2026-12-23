@@ -39,6 +39,7 @@ class Config:
     token: str
     launch: str
     directory: Path
+    office_lead: str | None = None
 
     @classmethod
     def load(cls, env):
@@ -59,7 +60,7 @@ class Config:
         root = Path(env.get("XDG_STATE_HOME") or Path(env["HOME"]) / ".local/state")
         if not root.is_absolute():
             raise ValueError
-        return cls(bind, url, token, launch, root / "h-ui/web")
+        return cls(bind, url, token, launch, root / "h-ui/web", env.get("H_UI_WEB_OFFICE_LEAD"))
 
 
 class Session:

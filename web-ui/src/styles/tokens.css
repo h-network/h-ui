@@ -40,6 +40,11 @@
   --pill-outline: rgba(255, 255, 255, 0.14);
   --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
 
+  /* H-Network Official Brand Mark Tokens (never system accent #0a84ff) */
+  --hnet-logo-ink: #f8fafc;
+  --hnet-logo-muted: rgba(248, 250, 252, 0.56);
+  --hnet-dock-border: rgba(248, 250, 252, 0.22);
+
   /* macOS System Blue Accent */
   --accent: #0a84ff;
   --accent-text: #409cff;
@@ -47,11 +52,22 @@
   --accent-border: rgba(10, 132, 255, 0.42);
   --ambient-glow: rgba(10, 132, 255, 0.05);
 
-  /* Per-CLI mascot counterpoint accent (overridden by [data-provider]) */
+  /* Per-CLI mascot counterpoint accent & shared Hybrid Pill tokens (overridden by [data-provider]) */
   --cli-accent: #d97757;
   --cli-accent-bright: #ea987c;
   --cli-accent-soft: rgba(217, 119, 87, 0.16);
   --cli-accent-border: rgba(217, 119, 87, 0.38);
+  --cli-pill-top: #f5a587;
+  --cli-pill-mid: #d97757;
+  --cli-pill-bot: #9f4328;
+  --cli-pill-bounce: #ffb89e;
+
+  /* Hybrid Pill Material Tokens (.gel focal vs .matte dense — dark) */
+  --gel-chip-bg: linear-gradient(180deg, rgba(122, 198, 255, 0.26) 0%, rgba(10, 132, 255, 0.16) 55%, rgba(0, 77, 179, 0.18) 100%);
+  --gel-chip-border: rgba(122, 198, 255, 0.52);
+  --gel-chip-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 2px rgba(10, 132, 255, 0.24), 0 4px 12px rgba(10, 132, 255, 0.22);
+  --matte-surface-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(0, 0, 0, 0.06) 100%);
+  --matte-bevel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.18);
 
   /* Apple System Semantic Status Palette */
   --ok: #30d158;
@@ -112,28 +128,44 @@
   --cli-accent-bright: #ea987c;
   --cli-accent-soft: rgba(217, 119, 87, 0.16);
   --cli-accent-border: rgba(217, 119, 87, 0.38);
+  --cli-pill-top: #f5a587;
+  --cli-pill-mid: #d97757;
+  --cli-pill-bot: #9f4328;
+  --cli-pill-bounce: #ffb89e;
 }
 
 [data-provider="codex"] {
-  --cli-accent: #9d7bff;
-  --cli-accent-bright: #c4b0ff;
-  --cli-accent-soft: rgba(157, 123, 255, 0.16);
-  --cli-accent-border: rgba(157, 123, 255, 0.38);
+  --cli-accent: #9670ff;
+  --cli-accent-bright: #c9b5ff;
+  --cli-accent-soft: rgba(150, 112, 255, 0.16);
+  --cli-accent-border: rgba(150, 112, 255, 0.38);
+  --cli-pill-top: #c9b5ff;
+  --cli-pill-mid: #9670ff;
+  --cli-pill-bot: #5d39c7;
+  --cli-pill-bounce: #d7c7ff;
 }
 
 [data-provider="agy"],
 [data-provider="gemini"] {
   --cli-accent: #38bdf8;
-  --cli-accent-bright: #7dd3fc;
+  --cli-accent-bright: #8be0ff;
   --cli-accent-soft: rgba(56, 189, 248, 0.16);
   --cli-accent-border: rgba(56, 189, 248, 0.38);
+  --cli-pill-top: #8be0ff;
+  --cli-pill-mid: #38bdf8;
+  --cli-pill-bot: #0b74b8;
+  --cli-pill-bounce: #b3ecff;
 }
 
 [data-provider="grok"] {
-  --cli-accent: #34d399;
-  --cli-accent-bright: #6ee7b7;
-  --cli-accent-soft: rgba(52, 211, 153, 0.16);
-  --cli-accent-border: rgba(52, 211, 153, 0.38);
+  --cli-accent: #2ec990;
+  --cli-accent-bright: #7bf0c4;
+  --cli-accent-soft: rgba(46, 201, 144, 0.16);
+  --cli-accent-border: rgba(46, 201, 144, 0.38);
+  --cli-pill-top: #7bf0c4;
+  --cli-pill-mid: #2ec990;
+  --cli-pill-bot: #117a55;
+  --cli-pill-bounce: #a8fae0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -179,6 +211,10 @@
     --pill-outline: rgba(0, 0, 0, 0.13);
     --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.90);
 
+    --hnet-logo-ink: #0a0e1a;
+    --hnet-logo-muted: rgba(10, 14, 26, 0.54);
+    --hnet-dock-border: rgba(10, 14, 26, 0.18);
+
     --accent: #007aff;
     --accent-text: #0066d6;
     --accent-soft: rgba(0, 122, 255, 0.11);
@@ -219,6 +255,12 @@
 
     --scrollbar-thumb: rgba(0, 0, 0, 0.22);
     --scrollbar-thumb-hover: rgba(0, 0, 0, 0.36);
+
+    --gel-chip-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(219, 239, 255, 0.88) 100%);
+    --gel-chip-border: rgba(0, 122, 255, 0.42);
+    --gel-chip-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 12px rgba(0, 122, 255, 0.16);
+    --matte-surface-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(0, 0, 0, 0.03) 100%);
+    --matte-bevel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), inset 0 -1px 0 rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.08);
   }
 }
 
@@ -257,6 +299,10 @@
   --border-hover: rgba(0, 0, 0, 0.22);
   --pill-outline: rgba(0, 0, 0, 0.13);
   --specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.90);
+
+  --hnet-logo-ink: #0a0e1a;
+  --hnet-logo-muted: rgba(10, 14, 26, 0.54);
+  --hnet-dock-border: rgba(10, 14, 26, 0.18);
 
   --accent: #007aff;
   --accent-text: #0066d6;
@@ -297,8 +343,17 @@
 
   --scrollbar-thumb: rgba(0, 0, 0, 0.22);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.36);
+
+  --gel-chip-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(219, 239, 255, 0.88) 100%);
+  --gel-chip-border: rgba(0, 122, 255, 0.42);
+  --gel-chip-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 12px rgba(0, 122, 255, 0.16);
+  --matte-surface-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(0, 0, 0, 0.03) 100%);
+  --matte-bevel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), inset 0 -1px 0 rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --hnet-logo-ink: #f8fafc;
+  --hnet-logo-muted: rgba(248, 250, 252, 0.56);
+  --hnet-dock-border: rgba(248, 250, 252, 0.22);
 }

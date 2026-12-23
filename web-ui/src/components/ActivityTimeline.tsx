@@ -19,6 +19,7 @@ import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
 import type { ActivityStep, MascotStyle } from "../lib/types";
 
 interface ActivityTimelineProps {
+  turnId: string;
   provider: string;
   mascotStyle: MascotStyle;
   steps: ActivityStep[];
@@ -51,13 +52,36 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
   const summary = () => summarizeSteps(props.steps, props.settled);
   const startIdx = () => Math.max(0, props.steps.length - MAX_ACTIVITY_STEPS);
   const visibleSteps = () => props.steps.slice(startIdx());
+  const panelId = () => `activity-panel-${props.turnId}`;
 
-  const summaryText = () => {
-    const unit = formatStepCount(summary().total, props.mascotStyle);
-    if (props.outcomeLabel) {
-      return `Activity (${props.provider}) · ${props.outcomeLabel} · ${unit}`;
+  const unitCount = () => formatStepCount(summary().total, props.mascotStyle);
+
+  const collapsedLabel = () => {
+    const s = summary();
+    if (!props.settled && s.running > 0) {
+      return s.failed > 0
+        ? `${unitCount()} · ${s.failed} failed`
+        : unitCount();
     }
-    return `Activity (${props.provider}) · ${unit}`;
+    if (s.failed > 0) {
+      return `${unitCount()} · ${s.failed} failed`;
+    }
+    if (props.outcomeLabel && props.outcomeLabel !== "completed") {
+      return `${unitCount()} · ${props.outcomeLabel}`;
+    }
+    return unitCount();
+  };
+
+  const toggleAriaLabel = () => {
+    const s = summary();
+    const parts = [unitCount()];
+    if (s.settled > 0) parts.push(`${s.settled} settled`);
+    if (s.failed > 0) parts.push(`${s.failed} failed`);
+    if (s.running > 0) parts.push(`${s.running} running`);
+    const action = props.open
+      ? "Collapse activity steps"
+      : "Expand activity steps";
+    return `${parts.join(", ")}. ${action}`;
   };
 
   return (
@@ -69,10 +93,11 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
         type="button"
         class="activity-header"
         aria-expanded={props.open}
+        aria-controls={panelId()}
+        aria-label={toggleAriaLabel()}
         onClick={() => props.onToggle()}
       >
         <span class="activity-header-left">
-          <ChevronRight class="activity-chevron" size={14} />
           <Show
             when={!props.settled && summary().running > 0}
             fallback={
@@ -88,21 +113,70 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
           >
             <span class="activity-dot-live" aria-hidden="true" />
           </Show>
-          <span class="activity-summary-text">{summaryText()}</span>
+
+          <Show
+            when={props.open}
+            fallback={
+              <span class="activity-summary-text">{collapsedLabel()}</span>
+            }
+          >
+            <span class="activity-summary-text">
+              Activity · {unitCount()}
+            </span>
+            <span class="activity-counts-row" aria-hidden="true">
+              <Show when={summary().settled > 0}>
+                <span class="act-count-chip is-settled">
+                  {summary().settled} settled
+                </span>
+              </Show>
+              <Show when={summary().failed > 0}>
+                <span class="act-count-chip is-failed">
+                  {summary().failed} failed
+                </span>
+              </Show>
+              <Show when={summary().running > 0}>
+                <span class="act-count-chip is-running">
+                  {summary().running}{" "}
+                  {props.mascotStyle === "pill" ? "falling" : "running"}
+                </span>
+              </Show>
+            </span>
+          </Show>
         </span>
-        <Show when={startIdx() > 0}>
-          <span class="activity-rollover-pill">+{startIdx()} earlier</span>
-        </Show>
+
+        <span class="activity-header-right">
+          <Show when={startIdx() > 0}>
+            <span class="activity-rollover-pill">+{startIdx()} earlier</span>
+          </Show>
+          <Show when={props.open}>
+            <span class="activity-collapse-hint" aria-hidden="true">
+              Collapse
+            </span>
+          </Show>
+          <ChevronRight
+            class="activity-chevron"
+            size={13}
+            aria-hidden="true"
+          />
+        </span>
       </button>
 
-      <div class="activity-panel" data-open={props.open ? "true" : undefined}>
+      <div
+        id={panelId()}
+        class="activity-panel"
+        role="region"
+        aria-label={`Activity steps for ${props.provider}`}
+        data-open={props.open ? "true" : undefined}
+        hidden={!props.open}
+      >
         <div class="activity-panel-inner">
           <Show when={startIdx() > 0}>
             <div class="activity-earlier-note">
-              … +{startIdx()} earlier outside the 12-step rolling window
+              … +{startIdx()} earlier outside the {MAX_ACTIVITY_STEPS}-step
+              rolling window
             </div>
           </Show>
-          <div class="activity-grid" role="list">
+          <div class="activity-list" role="list">
             <For each={visibleSteps()}>
               {(step, idx) => {
                 const bucket = () => classifyStep(step, props.settled);
@@ -117,32 +191,36 @@ export function ActivityTimeline(props: ActivityTimelineProps) {
                 };
                 return (
                   <div
-                    class={`activity-step-card ${bucket() === "settled" ? "is-done" : bucket() === "failed" ? "is-failed" : "is-running"}`}
+                    class={`activity-step-row ${bucket() === "settled" ? "is-done" : bucket() === "failed" ? "is-failed" : "is-running"}`}
                     role="listitem"
+                    aria-label={`Step ${num()}: ${label()}, ${stateText()}${step.updatedAt ? `, at ${step.updatedAt}` : ""}`}
                   >
                     <span class="step-glyph" aria-hidden="true">
                       <Switch>
                         <Match when={bucket() === "settled"}>
-                          <Check size={12} />
+                          <Check size={11} />
                         </Match>
                         <Match when={bucket() === "failed"}>
-                          <X size={12} />
+                          <X size={11} />
                         </Match>
                         <Match when={true}>
-                          <LoaderCircle class="step-icon-spin" size={13} />
+                          <LoaderCircle class="step-icon-spin" size={12} />
                         </Match>
                       </Switch>
                     </span>
-                    <div class="step-card-copy">
-                      <div class="step-card-top">
-                        <span class="step-card-num">#{num()}</span>
-                        <span class="step-card-ico" aria-hidden="true">
-                          <StepIcon kind={step.kind} name={step.name} />
-                        </span>
-                        <span class="step-card-name">{label()}</span>
-                      </div>
-                      <span class="step-card-state">{stateText()}</span>
-                    </div>
+                    <span class="step-row-num" aria-hidden="true">
+                      #{num()}
+                    </span>
+                    <span class="step-row-ico" aria-hidden="true">
+                      <StepIcon kind={step.kind} name={step.name} />
+                    </span>
+                    <span class="step-row-name">{label()}</span>
+                    <span class="step-row-meta">
+                      <span class="step-row-state">{stateText()}</span>
+                      <Show when={step.updatedAt}>
+                        <span class="step-row-time">{step.updatedAt}</span>
+                      </Show>
+                    </span>
                   </div>
                 );
               }}

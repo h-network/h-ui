@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Office Ticket Board Overview Mockups</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body class="mode-board" data-theme="dark">
+<div class="shell">
+  <aside class="sidebar">
+    <div class="sb-top">
+      <div class="traffic"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+      <span class="logo-pill">H-NETWORK</span>
+      <span class="mpill">office</span>
+    </div>
+    <div class="sb-body">
+      <div class="sb-sec">Office</div>
+      <div class="sb-item" id="nav-overview"><span>Overview</span></div>
+      <div class="sb-item"><span>Conversations</span><span class="mpill">6</span></div>
+      <div class="sb-item is-active" id="nav-board"><span>Ticket Board</span><span class="mpill is-doing">9</span></div>
+      <div class="sb-item"><span>Alerts</span><span class="mpill">0</span></div>
+
+      <div class="sb-sec">Colleagues</div>
+      <div class="sb-agent"><div class="sb-agent-left"><span class="dot d-pane"></span><strong>pane</strong><span class="mpill is-lead">Lead</span></div><span class="mpill is-working">working</span></div>
+      <div class="sb-agent"><div class="sb-agent-left"><span class="dot d-coder"></span><span>coder</span></div><span class="mpill is-working">working</span></div>
+      <div class="sb-agent"><div class="sb-agent-left"><span class="dot d-rev"></span><span>reviewer</span></div><span class="mpill is-idle">idle</span></div>
+      <div class="sb-agent"><div class="sb-agent-left"><span class="dot d-qa"></span><span>qa</span></div><span class="mpill is-idle">idle</span></div>
+    </div>
+  </aside>
+
+  <section class="stage">
+    <!-- VIEW 1: TICKET BOARD — ALL TAB -->
+    <div class="view-board">
+      <header class="toolbar">
+        <div>
+          <div class="tb-title"><span>Ticket Board</span><span class="mpill is-doing hide-mob-tb">All colleagues</span></div>
+          <div class="tb-sub">Read-only merged overview across per-agent boards · press R or click Refresh</div>
+        </div>
+        <div class="tb-right">
+          <span class="mpill hide-mob-tb">Polled 4s ago</span>
+          <span class="btn">Refresh</span>
+          <span class="btn is-primary">+ New</span>
+        </div>
+      </header>
+
+      <div class="body-split">
+        <div class="scroll-pane">
+          <div class="tab-bar">
+            <span class="tab-btn is-active">All <span class="mpill is-doing">14</span></span>
+            <span class="tab-btn"><span class="dot d-pane"></span>pane <span class="mpill">4</span></span>
+            <span class="tab-btn"><span class="dot d-coder"></span>coder <span class="mpill">5</span></span>
+            <span class="tab-btn"><span class="dot d-rev"></span>reviewer <span class="mpill">3</span></span>
+            <span class="tab-btn"><span class="dot d-qa"></span>qa <span class="mpill">2</span></span>
+          </div>
+
+          <div class="filter-strip">
+            <div class="search-box">⌕ Search loaded tickets (title, id, assignee, note)…</div>
+            <div class="chip-group">
+              <span class="fchip is-on">All agents</span>
+              <span class="fchip"><span class="dot d-pane"></span>pane</span>
+              <span class="fchip"><span class="dot d-coder"></span>coder</span>
+              <span class="fchip"><span class="dot d-rev"></span>reviewer</span>
+              <span class="fchip"><span class="dot d-qa"></span>qa</span>
+            </div>
+            <div class="chip-group">
+              <span class="fchip is-on">All states</span>
+              <span class="fchip">todo</span>
+              <span class="fchip">doing</span>
+              <span class="fchip">hold</span>
+              <span class="fchip">done</span>
+            </div>
+          </div>
+
+          <div class="lanes">
+            <div class="lane hide-mob">
+              <div class="lane-head"><span class="mpill is-todo">todo</span><span class="mono">4</span></div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-coder"></span>coder</span><span class="mono">18m</span></div>
+                <div class="tcard-title">Add keyboard shortcut legend to Command Palette</div>
+                <div class="tcard-foot"><span class="mono">#a14b88c0</span><span class="mpill">P2</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-rev"></span>reviewer</span><span class="mono">1h</span></div>
+                <div class="tcard-title">Audit SSE cursor resync edge cases</div>
+                <div class="tcard-foot"><span class="mono">#c901f2aa</span><span class="mpill">P1</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-qa"></span>qa</span><span class="mono">2h</span></div>
+                <div class="tcard-title">Add light-theme contrast regression check</div>
+                <div class="tcard-foot"><span class="mono">#d4487e11</span><span>1 note</span></div>
+              </div>
+            </div>
+
+            <div class="lane">
+              <div class="lane-head"><span class="mpill is-doing">doing</span><span class="mono">3</span></div>
+              <div class="tcard is-selected">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-coder"></span>coder</span><span class="mono">14m</span></div>
+                <div class="tcard-title">Implement shared IntegratedComposer in office chat</div>
+                <div class="tcard-foot"><span class="mono">#4de9e560</span><span class="mpill is-doing">P1 · 2 notes</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-pane"></span>pane</span><span class="mono">42m</span></div>
+                <div class="tcard-title">Verify API-driven lead detection &amp; retire guards</div>
+                <div class="tcard-foot"><span class="mono">#f4a309c1</span><span class="mpill">P1</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-rev"></span>reviewer</span><span class="mono">55m</span></div>
+                <div class="tcard-title">Review office gateway ticket projection contract</div>
+                <div class="tcard-foot"><span class="mono">#9976fe92</span><span>1 note</span></div>
+              </div>
+            </div>
+
+            <div class="lane hide-mob">
+              <div class="lane-head"><span class="mpill is-hold">hold</span><span class="mono">2</span></div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-pane"></span>pane</span><span class="mono">3h</span></div>
+                <div class="tcard-title">Coordinate APNs token format for background badges</div>
+                <div class="tcard-foot"><span class="mono">#7a2199b4</span><span>2 notes</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-qa"></span>qa</span><span class="mono">5h</span></div>
+                <div class="tcard-title">Benchmark 500-message feed pagination on iOS</div>
+                <div class="tcard-foot"><span class="mono">#5e1092ab</span><span class="mpill">P2</span></div>
+              </div>
+            </div>
+
+            <div class="lane hide-mob">
+              <div class="lane-head"><span class="mpill is-done">done</span><span class="mono">5</span></div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-coder"></span>coder</span><span class="mono">22m</span></div>
+                <div class="tcard-title">Compact integrated single-container composer</div>
+                <div class="tcard-foot"><span class="mpill is-completed">completed</span><span class="mono">#83e751b0</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-rev"></span>reviewer</span><span class="mono">1h</span></div>
+                <div class="tcard-title">Verify strict CSP &amp; no-storage invariants</div>
+                <div class="tcard-foot"><span class="mpill is-passed">passed</span><span class="mono">#20e96591</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-qa"></span>qa</span><span class="mono">2h</span></div>
+                <div class="tcard-title">Run legacy viewport smoke script</div>
+                <div class="tcard-foot"><span class="mpill is-failed">failed</span><span class="mono">#19fa03c2</span></div>
+              </div>
+              <div class="tcard">
+                <div class="tcard-top"><span class="mpill"><span class="dot d-pane"></span>pane</span><span class="mono">4h</span></div>
+                <div class="tcard-title">Draft standalone separate-row composer variant</div>
+                <div class="tcard-foot"><span class="mpill is-cancelled">cancelled</span><span class="mono">#0d84e120</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="inspector">
+          <div class="ins-card">
+            <div class="ins-h"><span>Ticket Detail</span><span class="mpill is-doing">doing</span></div>
+            <div style="font-size:13.5px;font-weight:650;">Implement shared IntegratedComposer in office chat</div>
+            <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;">Reuse one shared composer component and CSS across h-agent web and office web chat with 0 px transcript alignment.</div>
+            <div class="kv"><span>Assignee board</span><strong>coder</strong></div>
+            <div class="kv"><span>Age</span><span class="mono">14m</span></div>
+            <div class="kv"><span>Priority</span><strong>P1</strong></div>
+          </div>
+          <div class="ins-card">
+            <div class="ins-h"><span>Progress Notes</span><span class="mono">2</span></div>
+            <div style="font-size:11.5px;color:var(--text-secondary);"><strong>14m ago</strong> — Extracted shared IntegratedComposer.tsx and verified 0.0 px alignment.</div>
+          </div>
+          <div class="ins-card">
+            <div class="ins-h"><span>Actions (coder’s board)</span><span class="mpill">confirmed</span></div>
+            <div class="act-grid">
+              <span class="btn">Add note</span>
+              <span class="btn">Hold</span>
+              <span class="btn" style="color:var(--danger-text);border-color:var(--danger-border);">Cancel</span>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- VIEW 2: OFFICE OVERVIEW WITH COMPACT TICKETS SUMMARY -->
+    <div class="view-overview">
+      <header class="toolbar">
+        <div>
+          <div class="tb-title"><span>Office Overview</span><span class="mpill is-idle hide-mob-tb">Stream synced</span></div>
+          <div class="tb-sub">demo/private · rev #14 · default landing = pane</div>
+        </div>
+        <div class="tb-right">
+          <span class="btn hide-mob-tb">Ticket Board &rarr;</span>
+          <span class="btn is-primary">Open pane</span>
+        </div>
+      </header>
+
+      <div class="body-split">
+        <div class="scroll-pane">
+          <div class="kpi-row">
+            <div class="kpi"><div class="kpi-l">Colleagues</div><div class="kpi-v">4 <span class="mpill is-working">2 working</span></div></div>
+            <div class="kpi"><div class="kpi-l">Active Tickets</div><div class="kpi-v">5 <span class="mpill is-hold">2 hold</span></div></div>
+            <div class="kpi"><div class="kpi-l">Watchdog Alerts</div><div class="kpi-v">0 <span class="mpill is-idle">clear</span></div></div>
+            <div class="kpi"><div class="kpi-l">Observed Turns</div><div class="kpi-v">12 <span class="mpill">rev #14</span></div></div>
+          </div>
+
+          <div class="summary-card">
+            <div class="sec-bar">
+              <div>
+                <div class="sec-title">Tickets Summary</div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">Per-agent lane counts · active doing tickets · last 5 done with outcome · Polled 4s ago</div>
+              </div>
+              <span class="btn">Open All Board &rarr;</span>
+            </div>
+
+            <table class="matrix-table">
+              <thead>
+                <tr><th>Colleague</th><th>todo</th><th>doing</th><th>hold</th><th>done</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="dot d-pane" style="margin-right:7px;"></span><strong>pane</strong> <span class="mpill is-lead">Lead</span></td>
+                  <td><span class="mpill is-todo">1</span></td>
+                  <td><span class="mpill is-doing">1</span></td>
+                  <td><span class="mpill is-hold">1</span></td>
+                  <td><span class="mpill is-done">1</span></td>
+                </tr>
+                <tr>
+                  <td><span class="dot d-coder" style="margin-right:7px;"></span><strong>coder</strong></td>
+                  <td><span class="mpill is-todo">1</span></td>
+                  <td><span class="mpill is-doing">1</span></td>
+                  <td><span class="mpill">0</span></td>
+                  <td><span class="mpill is-done">2</span></td>
+                </tr>
+                <tr>
+                  <td><span class="dot d-rev" style="margin-right:7px;"></span><strong>reviewer</strong></td>
+                  <td><span class="mpill is-todo">1</span></td>
+                  <td><span class="mpill is-doing">1</span></td>
+                  <td><span class="mpill">0</span></td>
+                  <td><span class="mpill is-done">1</span></td>
+                </tr>
+                <tr>
+                  <td><span class="dot d-qa" style="margin-right:7px;"></span><strong>qa</strong></td>
+                  <td><span class="mpill is-todo">1</span></td>
+                  <td><span class="mpill">0</span></td>
+                  <td><span class="mpill is-hold">1</span></td>
+                  <td><span class="mpill is-done">1</span></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="summary-cols">
+              <div class="subpanel">
+                <div class="ins-h"><span>Doing Now</span><span class="mpill is-doing">3 active</span></div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-coder"></span>coder</span><span class="list-title">Implement shared IntegratedComposer in office chat</span></div>
+                  <span class="mono">14m</span>
+                </div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-pane"></span>pane</span><span class="list-title">Verify API-driven lead detection &amp; retire guards</span></div>
+                  <span class="mono">42m</span>
+                </div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-rev"></span>reviewer</span><span class="list-title">Review office gateway ticket projection contract</span></div>
+                  <span class="mono">55m</span>
+                </div>
+              </div>
+
+              <div class="subpanel">
+                <div class="ins-h"><span>Last 5 Done</span><span class="mono">newest first</span></div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-coder"></span>coder</span><span class="list-title">Compact integrated single-container composer</span></div>
+                  <span class="mpill is-completed">completed</span>
+                </div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-rev"></span>reviewer</span><span class="list-title">Verify strict CSP &amp; no-storage invariants</span></div>
+                  <span class="mpill is-passed">passed</span>
+                </div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-qa"></span>qa</span><span class="list-title">Run legacy viewport smoke script</span></div>
+                  <span class="mpill is-failed">failed</span>
+                </div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-pane"></span>pane</span><span class="list-title">Draft standalone separate-row composer variant</span></div>
+                  <span class="mpill is-cancelled">cancelled</span>
+                </div>
+                <div class="list-row">
+                  <div class="list-left"><span class="mpill"><span class="dot d-coder"></span>coder</span><span class="list-title">Publish 1-page shared design-tokens spec</span></div>
+                  <span class="mpill is-completed">completed</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="mob-tabs">
+      <div id="mtab-ov">Overview</div>
+      <div>Chat</div>
+      <div class="is-on" id="mtab-bd">Board (9)</div>
+      <div>Alerts</div>
+    </nav>
+  </section>
+</div>
+</body>
+</html>
