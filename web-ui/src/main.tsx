@@ -3,6 +3,7 @@ import { render } from "solid-js/web";
 import "./styles/tokens.css";
 import "./styles/workspace.css";
 import "./styles/office.css";
+import "./styles/composer.css";
 import { App } from "./App";
 import { OfficeApp } from "./office/OfficeApp";
 

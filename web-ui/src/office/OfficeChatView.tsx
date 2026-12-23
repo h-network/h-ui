@@ -3,16 +3,17 @@ import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   ArrowDown,
   ArrowLeft,
-  ArrowUp,
   Clock,
   Lock,
   PanelRight,
   Pause,
   Play,
-  Plus,
-  Square,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "../components/AgentAvatar";
+import {
+  ComposerAttachSlot,
+  IntegratedComposer,
+} from "../components/IntegratedComposer";
 import { OfficeMarkdown } from "./OfficeMarkdown";
 import type {
   AgentBoard,
@@ -203,13 +204,6 @@ export function OfficeChatView(props: OfficeChatViewProps) {
     queueMicrotask(scrollToBottom);
   }
 
-  function onKeyDown(e: KeyboardEvent) {
-    if (e.key === "Enter" && !e.shiftKey && !props.isMobile) {
-      e.preventDefault();
-      submit();
-    }
-  }
-
   return (
     <div class="off-stage-col">
       <header class="off-toolbar">
@@ -283,18 +277,6 @@ export function OfficeChatView(props: OfficeChatViewProps) {
               <Play size={13} />
               <span>Resume</span>
             </button>
-          </Show>
-          <Show when={canStop() && props.activeTurn}>
-            {(t) => (
-              <button
-                type="button"
-                class="off-btn off-btn-danger-soft"
-                onClick={() => props.onStop(t().turn_id)}
-              >
-                <Square size={12} />
-                <span>Stop run</span>
-              </button>
-            )}
           </Show>
           <Show when={!props.isMobile}>
             <button
@@ -483,105 +465,144 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             </button>
           </Show>
 
-          <div class="off-composer-dock">
-            <div class="off-composer-measure">
-              <Show when={isWorking() && props.activeTurn}>
-                <div class="off-composer-strip">
-                  <span class="off-inline-flex">
-                    <span class="off-gel-dot" />
-                    <span>
-                      {props.agent.name} is{" "}
-                      {props.activeTurn?.stopping ? "stopping…" : "working"}
-                    </span>
+          <IntegratedComposer
+            shellId="office-composer-shell"
+            formId="office-composer-form"
+            inputId="office-prompt-input"
+            value={draft()}
+            onInput={(v) => setDraft(v)}
+            onSubmit={submit}
+            placeholder={
+              props.agent.paused
+                ? `${props.agent.name} is paused — resume before messaging`
+                : canSend()
+                  ? `Message ${props.agent.name}…`
+                  : "Sending is unavailable with this token"
+            }
+            ariaLabel={`Message ${props.agent.name}`}
+            disabled={!canSend() || props.sending}
+            working={Boolean(isWorking() && props.activeTurn)}
+            stopping={Boolean(props.activeTurn?.stopping)}
+            canSend={canSend() && !props.sending}
+            canStop={canStop()}
+            onStop={() => {
+              if (props.activeTurn) props.onStop(props.activeTurn.turn_id);
+            }}
+            hasProgressStrip={Boolean(isWorking() && props.activeTurn)}
+            progressStrip={
+              <div
+                id="composer-pill-strip"
+                class="composer-pill-strip"
+                role="status"
+                aria-live="polite"
+              >
+                <button
+                  type="button"
+                  class="cps-main-btn"
+                  aria-label="Open Activity Bottle"
+                  onClick={() => {
+                    setInspTab("agent");
+                    if (!props.isMobile && !props.inspectorOpen) {
+                      props.onToggleInspector();
+                    }
+                  }}
+                >
+                  <span class="cps-pills" aria-hidden="true">
+                    <Show
+                      when={props.activeTools.length > 0}
+                      fallback={<span class="cps-dot is-running" />}
+                    >
+                      <For each={props.activeTools.slice(-12)}>
+                        {(t) => (
+                          <span
+                            class={`cps-dot ${
+                              t.state === "running" ? "is-running" : "is-settled"
+                            }`}
+                            title={`${t.tool}: ${t.state}`}
+                          />
+                        )}
+                      </For>
+                    </Show>
                   </span>
-                  <span class="off-mono off-muted">
+                  <span class="cps-step-name">
+                    {props.activeTurn?.stopping
+                      ? `${props.agent.name} is stopping…`
+                      : props.activeTools.length > 0
+                        ? props.activeTools[props.activeTools.length - 1].tool
+                        : `${props.agent.name} is working…`}
+                  </span>
+                  <span class="cps-count">
                     {props.activeTools.length} / 12 pills
                   </span>
-                </div>
-              </Show>
-
-              <Show when={attachOpen()}>
-                <div class="off-attach-popover">
-                  <div class="off-attach-head">
-                    <strong>Attachments</strong>
-                    <span class="off-mpill is-working">Coming soon</span>
-                  </div>
-                  <p class="off-attach-copy">
-                    File attachments are not enabled on the embedded office web gateway yet.
-                  </p>
-                </div>
-              </Show>
-
-              <div class="off-composer-capsule">
-                <textarea
-                  class="off-composer-input"
-                  rows={1}
-                  placeholder={
-                    props.agent.paused
-                      ? `${props.agent.name} is paused — resume before messaging`
-                      : canSend()
-                        ? `Message ${props.agent.name}…`
-                        : "Sending is unavailable with this token"
-                  }
-                  disabled={!canSend() || props.sending}
-                  value={draft()}
-                  onInput={(e) => setDraft(e.currentTarget.value)}
-                  onKeyDown={onKeyDown}
-                />
-                <button
-                  type="button"
-                  class="off-send-btn"
-                  disabled={!canSend() || props.sending || !draft().trim()}
-                  aria-label="Send message"
-                  onClick={submit}
-                >
-                  <ArrowUp size={15} />
                 </button>
               </div>
+            }
+            leadingControls={
+              <>
+                <Show when={attachOpen()}>
+                  <div
+                    class="cq-scrim"
+                    onClick={() => setAttachOpen(false)}
+                  />
+                </Show>
 
-              <div class="off-quick-row">
-                <button
-                  type="button"
-                  class="off-cq-chip is-icon-only"
-                  title="Attachments coming soon"
-                  aria-label="Attachments coming soon"
-                  onClick={() => setAttachOpen((v) => !v)}
-                >
-                  <Plus size={14} />
-                </button>
+                <ComposerAttachSlot
+                  open={attachOpen()}
+                  onToggle={() => setAttachOpen((v) => !v)}
+                  copy="File attachments are not enabled on the embedded office web gateway yet."
+                />
+
                 <span
-                  class="off-cq-chip is-readonly"
+                  class="cq-chip is-readonly"
                   title="Colleague port configuration is read-only in h-mesh"
                 >
                   <span>{props.agent.port_type}</span>
-                  <Lock size={11} />
+                  <Lock size={11} aria-hidden="true" />
                 </span>
+
                 <button
                   type="button"
-                  class="off-cq-chip"
-                  onClick={() => props.onOpenBoard()}
+                  class="cq-chip"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    props.onOpenBoard();
+                  }}
                 >
                   <span>Tickets ({ticketCount()})</span>
                 </button>
-                <Show when={!props.isMobile}>
-                  <button
-                    type="button"
-                    class="off-cq-chip"
-                    onClick={() => {
+              </>
+            }
+            trailingControls={
+              <div class="cq-slot">
+                <button
+                  id="composer-history-btn"
+                  type="button"
+                  class={`cq-chip is-icon-only ${
+                    !props.isMobile &&
+                    props.inspectorOpen &&
+                    inspTab() === "history"
+                      ? "is-active-panel"
+                      : ""
+                  }`}
+                  aria-label="Toggle colleague history"
+                  title="History"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    if (props.isMobile) {
+                      props.onReloadHistory();
+                    } else if (props.inspectorOpen && inspTab() === "history") {
+                      props.onToggleInspector();
+                    } else {
                       setInspTab("history");
                       if (!props.inspectorOpen) props.onToggleInspector();
-                    }}
-                  >
-                    <Clock size={12} />
-                    <span>History</span>
-                  </button>
-                  <span class="off-cq-hint">
-                    Config read-only · Enter sends, Shift+Enter newline
-                  </span>
-                </Show>
+                    }
+                  }}
+                >
+                  <Clock size={14} aria-hidden="true" />
+                </button>
               </div>
-            </div>
-          </div>
+            }
+          />
         </div>
 
         <Show when={!props.isMobile && props.inspectorOpen}>
