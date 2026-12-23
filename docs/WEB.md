@@ -1,6 +1,6 @@
 # Embedded Web UI proof of concept
 
-One operator, one h-agent startup session, one active Web turn across tabs. The browser uses packaged HTML, CSS and JavaScript. Python 3.10+ serves those files and the authenticated gateway. See [DESIGN-web.md](DESIGN-web.md) for the protocol and [the verification plan](DESIGN-web.md#7-offline-verification).
+One operator and one embedded connection. The h-agent client shares a single startup session and active turn across tabs. The [office gateway](#office-mode) serves h-mesh. The browser uses packaged HTML, CSS and JavaScript. Python 3.10+ serves those files and the authenticated gateway. See [DESIGN-web.md](DESIGN-web.md) for the protocol and [the verification plan](DESIGN-web.md#7-offline-verification).
 
 ## Try scripted replies
 
@@ -32,7 +32,7 @@ Only `--demo-bind` permits a LAN listener. The tool checks a literal IPv4 host o
 
 ## Run the installed gateway by hand
 
-Use a private environment with the package installed and a separately running loopback h-agent backend. This branch adds no launcher integration. Set the following four values through a trusted parent process. Keep secrets out of shell history, URLs sent to the server, logs and process arguments.
+Use a private environment with the package installed and a separately running loopback backend. This branch adds no launcher integration. Set the following four values through a trusted parent process. Keep secrets out of shell history, URLs sent to the server, logs and process arguments.
 
 | Variable | Required value |
 | --- | --- |
@@ -51,7 +51,7 @@ Wait for the exact stdout line `READY` after discovery, controller initializatio
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Normal SIGINT or SIGTERM shutdown. Revoke browser access, close streams and ask core to cancel its own pending turn with a three-second shutdown budget. |
+| 0 | Normal SIGINT or SIGTERM shutdown. Revoke browser access, close streams and ask h-agent core to cancel its own pending turn with a three-second shutdown budget. Office messages continue independently. |
 | 2 | Invalid configuration, initial backend discovery or authentication failure, incompatible capabilities or unsafe private state. |
 | 1 | Bind failure, missing assets or fatal runtime failure. An occupied port prints `Web UI port in use.` on stderr. No automatic port change or restart. |
 
@@ -105,3 +105,92 @@ The server limits concurrency to 16 handlers, four SSE readers and ten ordinary 
 One reducer retains 512 frames or 4 MiB, a 64 KiB draft tail and the latest terminal result. SSE heartbeats run every 15 seconds. Reconnect prefers Last-Event-ID. A stale cursor triggers snapshot recovery. The private mode-0600 checkpoint under `h-ui/web` retains settings, up to 512 action keys and pending turn references. It contains no prompts, replies, auth secrets or browser cursors. There is no permanent exactly-once guarantee.
 
 Run `python -m tools.run_tests` without `H_UI_AGENT_SOURCE` for offline regression checks, then again with the pinned local source for the scripted contract tests. These use loopback sockets, a cookie jar, SSE readers, fault injection and temporary state. Browser layout, native EventSource reconnect, CSP enforcement, clipboard, keyboard, touch and accessibility still need a real browser check. No network deployment is part of the test suite.
+
+## Office mode
+
+This branch supplies the **gateway**. The packaged h-agent screens remain unchanged. The office frontend is a separate build. No client-side switch selects an office. A 404 on initial h-agent discovery allows an authenticated `GET /capabilities` probe. Require mesh API 2.0, target scope, the same office and unbound operator at `/whoami`, and grants `agents_read` and `events_stream`. Failure to authenticate never selects a different backend. The managed backend hop is literal loopback HTTP. External HTTPS, certificate pinning, a LAN listener and a forwarding proxy are outside this module.
+
+### Host launch
+
+Install h-ui into the interpreter used by the trusted parent. Start the private h-mesh HTTP door first. The following parent-side example assumes its operator bearer is in a private file, and the host has already created a dedicated mode-0700 state directory. Substitute the host's actual ports and paths. Keep one stable state directory per office. Supply the actual lead name if known, otherwise omit the optional fifth variable.
+
+```python
+from pathlib import Path
+import secrets, subprocess, sys
+
+launch = secrets.token_urlsafe(32)
+bind = "127.0.0.1:8787"
+env = {
+    "H_UI_WEB_BIND": bind,
+    "BACKEND_URL": "http://127.0.0.1:8080",
+    "BACKEND_TOKEN": Path("/run/h-mesh/operator.token").read_text().strip(),
+    "H_UI_WEB_LAUNCH_TOKEN": launch,
+    "XDG_STATE_HOME": "/var/lib/h-ui/private-state",
+}
+# Optional, only if this host knows the lead's current colleague name.
+# env["H_UI_WEB_OFFICE_LEAD"] = trusted_lead_name
+child = subprocess.Popen([sys.executable, "-I", "-m", "h_ui.surfaces.web"],
+                         env=env, stdout=subprocess.PIPE, text=True)
+if child.stdout.readline() != "READY\n":
+    raise RuntimeError("Office gateway did not become ready")
+private_link = f"http://{bind}/#launch={launch}"
+# Hand private_link directly to the operator. Never log it.
+```
+
+For a trusted source checkout the equivalent interpreter arguments are `python3 -I -c "import sys,runpy; sys.path.insert(0,'/absolute/path/to/h-ui'); runpy.run_module('h_ui.surfaces.web',run_name='__main__')"`. Use the same private environment. Stop the child with SIGTERM. Neither browser disconnect nor process exit cancels office messages.
+
+`H_UI_WEB_OFFICE_LEAD` accepts a colleague name, 1–63 lowercase ASCII letters, digits or hyphens, beginning with a letter or digit and never all digits. A future top-level `GET /agents` field `lead` takes precedence. If neither source identifies a current colleague, or the two sources disagree, retirement is hidden and refused for everyone. Infrastructure and the lead are always protected.
+
+### Browser contract
+
+Use the [same session flow](DESIGN-web.md) and policies as h-agent. Remove the launch fragment with replaceState before exchanging it once at `POST /api/session` with `{launch_token}`. Keep returned `csrf` in memory only. Restore it with `GET /api/session`. Send `X-H-UI-CSRF` on every subsequent POST and on `DELETE /api/session`. Use same-origin requests, application/json, no browser storage. Render all remote content as untrusted text.
+
+`GET /api/connections` returns `{"connections":[{"id":"office","kind":"h-mesh","label":"<pod>/<tenant>"}]}`. Below, paths are relative to **`/api/connections/office/`**. Request `GET snapshot` on entry, after mutations and on stream reset. The following example illustrates the field names. Actions vary by capability.
+
+```json
+{
+  "office": "demo/private", "revision": 7,
+  "actions": ["alerts","board","conversations","coop_create","coop_revoke","coops","delivery","hire","ticket"],
+  "agents": [{
+    "name": "alice", "port_type": "headless", "paused": false,
+    "presence": {"state":"idle","since":"2026-12-23T00:00:00Z","last_activity":""},
+    "delivery_unverified": false, "actions": ["send","stop","history","pause"]
+  }],
+  "hire_models": {"claude":["local-model"]},
+  "turns": [], "cursor": "aaaaaaaaaaaaaaaaaaaaaaaa:0"
+}
+```
+
+Use the listed office actions and per-colleague actions. Hide absent controls. Each tab selects a colleague locally. Presence is working, idle or unknown. Paused and delivery_unverified are independent. Turns carry `turn_id,op,phase` and, when applicable, `agent,ticket_id,draft,stopping`. They include recent sends, ticket creates and uncertain writes. Phases include pending, admitted, running, answered, reply_unavailable, cancelled, failed, rejected, queued and admission_unknown. A draft is a bounded tail, never the final answer.
+
+| GET | Response and use |
+|---|---|
+| `history?agent=NAME&limit=25&before=CURSOR` | `{turns:[{role,content}],source,has_more,next_cursor}`. Omit before initially. Newest page first, ordered oldest to newest within the page. Headless/openshell use only this pairing's private context. tmux uses the last 50 in-memory Web messages, cleared on restart. Reload on stale_page. |
+| `conversations?after=CURSOR&limit=25` | `{messages:[{from,to,ts,stream_id,correlation_id,in_reply_to,text}],next_cursor}`. Omit after initially. Read oldest first, continuing to an empty page. Office-wide forwarded previews are capped at 16,384 characters. Reply references here are unverified. Keep them separate from private chat. |
+| `delivery?turn_id=ID` or `delivery?stream_id=ID` | `{state,confirmation}`. Use a locally accepted turn or an ID observed on the Conversations page. States are queued, delivering, delivered, failed, unresolved, partial or unknown. Confirmation is null, pending or unverified. Delivery does not establish a reply. |
+| `alerts?limit=25` | `{alerts:[{kind,agent,ts,alert_id}]}`. Recent blocked, stalled or credential alerts. Older IDs and some agent names may be null. All page limits are optional, 1–100. |
+| `board` or `board?agent=NAME` | `{agents:[{agent,todo,doing,hold,done}]}`. Each lane contains tickets with id, status, title, description, priority and notes (text, ts). |
+| `coops` | `{coops:[{id,participant,kinds}]}`. Metadata only. |
+
+Open one `GET events?after=<snapshot.cursor>` EventSource per tab. Last-Event-ID wins on reconnect. Keep each cursor in its own feed. On `reset` close the source and restart from a fresh snapshot. The gateway rebuilds after upstream 410 using the first pre-snapshot watermark, restores owned live runs and checks delivery. Gaps can lose history. No write is replayed.
+
+- `presence` carries agent and presence. `alert` carries the projected alert. `message` with `{"refresh":"conversations"}` wakes the office feed. Only `message` with `{agent,turn_id,stream_id,text}` carries verified mailbox text matching an owned send.
+- `run` carries agent, turn_id, sequence and type. Handle run.started, assistant.delta (append text), assistant.message (replace), tool.started/completed (optional tool and call_id), and run.completed/failed/cancelled (phase). A completed run can remain reply_unavailable until its message arrives. Events may race the POST response.
+
+### Mutations and recovery
+
+Send a fresh `dedup_key` (32 lowercase hex characters) per action and the snapshot's integer `revision` on each POST except stop. For ticket and admin actions also require `confirmed:true` after reviewing the exact action, target and inputs. Changed inputs or a new revision require a fresh review. Claims are consumed before dispatch. Unknown fields are refused.
+
+| POST | Additional JSON fields and response |
+|---|---|
+| `send` | `agent,text` → 202 `{turn_id,phase:"admitted"}`. One implicit-api Message, one upstream Idempotency-Key. Identical duplicate returns the known admission without another send. |
+| `stop` | Only `turn_id` → 202 `{stopping:true}`. Only owned live turns with stop enabled. Await the outcome. |
+| `ticket` | `agent,action:"create",title,description,priority?` → 202 `{turn_id,ticket_id,phase:"queued"}`. Priority is one nonempty line. Inspect the board for the ID. A queued create can duplicate even with that ID. |
+| `ticket` | `agent,ticket_id,action` plus note → text, hold/cancel → optional reason, reopen → optional boolean todo. 200 `{agent,state,ticket}`. Notes and reasons are at most 2,000 characters. Warn at 50 notes, when a cancel can silently drop its reason. |
+| `admin` | `action:"hire",agent,cli,port_type?,model?,effort?`. CLI is claude, codex, agy or grok. Port is headless (default), openshell or tmux. Only live ports allow models from hire_models for that CLI and low, medium or high effort. No cwd, profile, account or provider fields. |
+| `admin` | `agent,action` for pause/resume or retire. Retirement additionally requires `typed_name` matching exactly. All lifecycle operations including hire return 202 `{turn_id,phase:"queued"}`. Refresh snapshot to verify roster or paused changes. |
+| `admin` | `action:"coop_create",participant` → 201 `{id,participant,kinds,token}` for Message only. **Single disclosure.** Show once, discard immediately on dismissal. Never log, persist or replay. Lost response requires checking metadata and revoking unwanted access. `action:"coop_revoke",token_id` (16 lowercase hex) → 200 `{id,revoked:true}`. |
+
+Errors use `{error:{code,message,…}}`. Handle 400 invalid_request, 401 session_expired, 403 forbidden/origin/csrf, 404 not_found or refused, 405 method, 413 too_large, 422 refused, 429 rate_limit, 502 backend_access and 503 busy/unavailable/state_failed. On 409 duplicate, stale_revision, stale_page, stale or office_conflict, refresh before deciding what to do. **409 or 503 admission_unknown** can include turn_id and ticket_id. A reservation conflict can mean the first write succeeded. Never automatically repeat a mutation or rotate its key after a timeout, lost response or ambiguous failure. Inspect roster, conversations, delivery or board first.
+
+Office checkpoints in `h-ui/web/office` retain up to 512 claims, private context identifiers and delivery references per backend URL and office. They contain no transcript or cooperation secret. This bounded protection cannot guarantee permanent deduplication. No generic proxy, broadcast, ticket deletion, provider, account, peer-office, audit or memory-management routes exist. Run `python -m unittest tests.test_web_office` for the scripted mesh fixture and `python -m tools.run_tests` for the combined suite. No lab office is contacted.

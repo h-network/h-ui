@@ -37,10 +37,14 @@ def translate(exc):
 
 
 class Connection:
-    def __init__(self, config, *, before_submit=None):
+    base, public, reads, writes = BASE, PUBLIC, READS, WRITES
+    queries = {"events", "history"}
+    max_fields = 2
+
+    def __init__(self, config, *, before_submit=None, adapter=None):
         self.feed = Feed()
         self.mutations = threading.Lock()
-        self.controller = core.Controller(core.Adapter(config.backend, config.token), chat_id=CHAT,
+        self.controller = core.Controller(adapter or core.Adapter(config.backend, config.token), chat_id=CHAT,
                                           bot_id="embedded-web", state_dir=config.directory,
                                           emit=self.feed.incoming.put, before_submit=before_submit)
         initial = self.controller.dispatch(core.GetSnapshot(CHAT))
@@ -114,3 +118,35 @@ class Connection:
                 require(type(value) is bool)
             result = self.controller.dispatch(CHOICES[action](CHAT, value, key))
             return 200, {"snapshot": project(result)}
+
+
+class _OfficeProbe(Exception):
+    pass
+
+
+class _DiscoveryAdapter(core.Adapter):
+    probing = True
+
+    def _json(self, path, *args, **kwargs):
+        try:
+            return super()._json(path, *args, **kwargs)
+        except core.ControllerError as exc:
+            if self.probing and path == "/capabilities" and exc.status == 404:
+                raise _OfficeProbe from None
+            raise
+
+
+def connect(config):
+    # No extra requests on h-agent. A 404 on an optional discovery subresource,
+    # an auth failure or a malformed reply must never switch backend modes.
+    try:
+        adapter = _DiscoveryAdapter(config.backend, config.token)
+        connection = Connection(config, adapter=adapter)
+        adapter.probing = False
+        return connection
+    except _OfficeProbe:
+        from .office import Office
+        try:
+            return Office(config)
+        except Problem:
+            raise ValueError("Office discovery failed.") from None
