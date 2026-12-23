@@ -173,6 +173,17 @@ export function ContextPanel(props: ContextPanelProps) {
     if (!list.some((p) => p.val === String(turnsMax))) {
       list.push({ label: `${turnsMax} turns (max)`, val: String(turnsMax) });
     }
+    const cur = props.snapshot?.tuning?.history_turns;
+    if (
+      typeof cur === "number" &&
+      cur > 0 &&
+      !list.some((p) => p.val === String(cur))
+    ) {
+      list.push({
+        label: `${cur} ${cur === 1 ? "turn" : "turns"}`,
+        val: String(cur),
+      });
+    }
     return list;
   });
 
@@ -418,9 +429,7 @@ export function ContextPanel(props: ContextPanelProps) {
                       props.latestActivityPhase === "uncertain"
                     }
                     fallback={
-                      <div class="bottle-empty">
-                        Ready for capsules · 12-step window
-                      </div>
+                      <div class="bottle-empty">Ready · 12-step bottle</div>
                     }
                   >
                     <Show when={liveActivityWindow().running.length > 0}>
@@ -718,7 +727,7 @@ export function ContextPanel(props: ContextPanelProps) {
           <div class="card-head-row">
             <h3 class="card-heading">Session Controls</h3>
             <span class="card-sub">
-              {props.busy ? "Locked" : "Applies on next prompt"}
+              {props.busy ? "Locked" : "Next prompt"}
             </span>
           </div>
           <p class="ctrl-next-hint">

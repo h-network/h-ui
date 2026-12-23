@@ -4609,23 +4609,23 @@ kbd, .kbd-chip {
   background: var(--bg-glass);
   backdrop-filter: blur(24px);
   border-top: 1px solid var(--border);
-  padding: 8px 24px 12px;
+  padding: 10px 24px 12px;
 }
 
 .native-mac-shell .composer-measure {
   max-width: 840px;
   width: 100%;
   margin-inline: auto;
-  gap: 6px;
+  gap: 7px;
 }
 
 .native-mac-shell .composer-capsule {
-  border-radius: 10px;
+  border-radius: 20px;
   background: var(--bg-inset);
   border: 1px solid var(--border-strong);
-  box-shadow: none;
-  padding: 4px 6px 4px 8px;
-  min-height: 40px;
+  box-shadow: var(--specular-top);
+  padding: 5px 7px 5px 15px;
+  min-height: 44px;
 }
 
 .native-mac-shell .composer-capsule:focus-within {
@@ -4633,32 +4633,9 @@ kbd, .kbd-chip {
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-.native-mac-shell .composer-plus-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-}
-
-.native-mac-shell .composer-plus-btn:hover {
-  background: var(--bg-control-hover);
-  color: var(--text-primary);
-}
-
-.composer-cli-tag {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-dim);
-  padding-inline: 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .native-mac-shell .composer-send-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: var(--accent);
   color: #ffffff;
@@ -4671,10 +4648,44 @@ kbd, .kbd-chip {
 }
 
 .native-mac-shell .composer-hint {
-  text-align: right;
+  text-align: center;
   font-size: 11px;
   color: var(--text-dim);
-  padding-top: 0;
+  padding-top: 2px;
+  opacity: 0.85;
+}
+
+.native-mac-shell .cps-main-btn {
+  width: 100%;
+}
+
+/* Start-page hero leaning pill (-8.5deg, matching 65bd77e without affecting sidebar mascot) */
+.empty-hero-halo .mascot-style-pill.mascot-size-xl {
+  width: 138px;
+  height: 98px;
+}
+
+.mascot-style-pill.is-hero-tilted.mascot-mood-idle .pill-body-group {
+  transform-origin: 80px 48px;
+  transform: rotate(-8.5deg);
+  animation: pill-hero-roll 5.5s ease-in-out infinite;
+}
+
+@keyframes pill-hero-roll {
+  0%, 100% { transform: rotate(-8.5deg); }
+  50% { transform: rotate(-11deg); }
+}
+
+/* Keep Activity Bottle tally chips (falling · settled · failed) on one clean row in sidebar */
+.native-mac-shell .bottle-tally-row {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.native-mac-shell .bt-chip {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  white-space: nowrap;
 }
 
 /* Trailing Native macOS History Inspector (right column on desktop) */
@@ -4799,7 +4810,6 @@ kbd, .kbd-chip {
   .panel-resizer,
   .mac-left-sidebar .desktop-sidebar-toggle,
   .mac-cli-picker,
-  .mac-tb-pill-group .mac-tb-icon-btn:not(.toolbar-history-btn),
   .tb-sub-meta {
     display: none !important;
   }
@@ -4856,19 +4866,12 @@ kbd, .kbd-chip {
   }
 
   .mac-tb-pill-group {
-    height: 36px;
-    width: 36px;
-    padding: 0;
-    border-radius: 50%;
+    height: 34px;
+    padding: 0 3px;
+    border-radius: 999px;
     justify-content: center;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
-  }
-
-  .mac-tb-pill-group .toolbar-history-btn {
-    width: 34px;
-    height: 34px;
-    color: var(--text-primary);
   }
 
   /* Left Sidebar slides up as a native iOS Sheet on Mobile */
@@ -5384,17 +5387,23 @@ kbd, .kbd-chip {
 }
 
 @media (max-width: 768px) {
-  /* Mobile <=768px: remove duplicate CLI/History from top header (moved under composer) */
+  /* Mobile <=768px: keep top bar minimal (controls live under composer; single Stop in composer) */
   .mac-unified-toolbar .mac-tb-pill-group,
   .mac-unified-toolbar .mac-cli-picker,
+  .mac-unified-toolbar .mac-tb-stop-btn,
   .native-mac-shell .composer-plus-btn,
   .native-mac-shell .composer-hint {
     display: none !important;
   }
 
+  .toolbar-title-stack {
+    gap: 3px;
+  }
+
   .native-mac-shell .composer-capsule {
-    border-radius: 19px;
-    padding: 4px 6px 4px 12px;
+    border-radius: 20px;
+    padding: 5px 6px 5px 14px;
+    min-height: 44px;
   }
 
   .cq-effort-menu {
