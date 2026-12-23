@@ -491,6 +491,27 @@ do {
     expect(roster.first { $0.name == "reviewer" }?.paused == true && roster.first { $0.name == "lead" }?.presence == "working", "presence and paused are read")
 }
 
+// MARK: Board
+
+do {
+    let board = try JSON.parse(Data(#"""
+    {"agents":[
+      {"agent":"coder","todo":[],"doing":[{"id":"a1","title":"Fix the timezone bug","description":"Jobs fire late.","created_by":"api","status":"doing","created_ts":"2026-12-23T00:27:14.460Z","started_ts":"2026-12-23T00:29:18.880Z","done_ts":null,"held_ts":null,"priority":"normal"}],
+       "hold":[{"id":"a2","title":"Parked","description":"","status":"hold","created_ts":"2026-12-23T00:00:00Z","held_ts":"2026-12-23T00:10:00Z","hold_reason":"Waiting for the key","priority":"low"}],
+       "done":[{"id":"a3","title":"Shipped","description":"x","status":"done","created_ts":"2026-12-22T10:00:00Z","done_ts":"2026-12-22T11:00:00Z","notes":["first",{"text":"second"}]}]},
+      {"agent":"lead","todo":[{"id":"b1","title":"Plan","description":"y","status":"todo","created_ts":"2026-12-23T00:20:00Z","priority":"high","related":["a1"]},{"title":"no id"}],"doing":[],"hold":[],"done":[]}]}
+    """#.utf8))
+    let tickets = MeshBoard.tickets(board)
+    expect(tickets.count == 4, "four valid tickets, the one without an id is skipped: \(tickets.count)")
+    expect(tickets.first { $0.id == "a1" }?.lane == .doing && tickets.first { $0.id == "a1" }?.agent == "coder", "lane and owner")
+    expect(tickets.first { $0.id == "a2" }?.holdReason == "Waiting for the key", "hold reason")
+    expect(tickets.first { $0.id == "a3" }?.notes == ["first", "second"], "notes in both forms")
+    expect(tickets.first { $0.id == "b1" }?.related == ["a1"] && tickets.first { $0.id == "b1" }?.priority == "high", "related and priority")
+    expect(tickets.first { $0.id == "a1" }?.laneDate == Dates.parse("2026-12-23T00:29:18.880Z"), "doing uses the start time")
+    let single = MeshBoard.tickets(try JSON.parse(Data(#"{"agent":"x","todo":[{"id":"c","title":"t"}],"doing":[],"hold":[],"done":[]}"#.utf8)))
+    expect(single.count == 1 && single[0].lane == .todo, "one agent's board has the same shape")
+}
+
 // MARK: Connection rows
 
 expect(CertificatePin.short(String(repeating: "ab", count: 32)) == "abababab…abab", "short fingerprint")

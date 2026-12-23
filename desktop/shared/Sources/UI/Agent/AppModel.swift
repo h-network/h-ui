@@ -94,6 +94,9 @@ final class AppModel {
     private(set) var office: OfficeInfo?
     /// Live roster and presence of the office, when connected to one.
     private(set) var officeFeed: OfficeFeed?
+    /// What the detail area shows in an office: the conversation or one of the office views.
+    var section = OfficeSection.chat
+    private(set) var board: BoardModel?
     @ObservationIgnored private var officeClient: MeshClient?
     @ObservationIgnored private var officeCapabilities: MeshCapabilities?
 
@@ -207,6 +210,7 @@ final class AppModel {
                     officeCapabilities = probe.capabilities
                     officeFeed?.stop()
                     officeFeed = nil
+                    board = probe.client.map(BoardModel.init)
                     if let client = probe.client, let info = probe.office {
                         let feed = OfficeFeed(client: client, roster: info.roster)
                         feed.start()
@@ -300,7 +304,9 @@ final class AppModel {
 
     /// Opens a direct chat with another colleague of the office: the same conversation view, one colleague at a time.
     func openChat(with name: String) {
-        guard office != nil, name != agentName else { return }
+        guard office != nil else { return }
+        if section != .chat { section = .chat }
+        guard name != agentName else { return }
         Preferences.lastColleague = name
         if let agent = officeFeed?.colleagues.first(where: { $0.name == name }), officeClient != nil {
             connect(colleague: agent)
@@ -314,6 +320,8 @@ final class AppModel {
         officeFeed = nil
         officeClient = nil
         officeCapabilities = nil
+        board = nil
+        section = .chat
         ProfileStore.forget()
         profile = nil
         generation += 1

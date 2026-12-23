@@ -10,6 +10,7 @@ struct StatusSidebar: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 AgentCard(model: model)
+                OfficeSections(model: model)
                 OfficeRoster(model: model)
                 if model.showActivityBottle, model.chat.snapshot?.activityEnabled != false {
                     ActivityBottle(model: model)

@@ -29,7 +29,21 @@ struct AdaptiveMain: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        if sizeClass == .compact { PhoneMainView(model: model) } else { MainView(model: model) }
+        if sizeClass == .compact {
+            if model.office != nil, let board = model.board {
+                TabView {
+                    PhoneMainView(model: model).tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                    NavigationStack {
+                        BoardView(board: board).navigationTitle("Ticket Board").navigationBarTitleDisplayMode(.inline)
+                    }
+                    .tabItem { Label("Board", systemImage: "rectangle.split.3x1") }
+                }
+            } else {
+                PhoneMainView(model: model)
+            }
+        } else {
+            MainView(model: model)
+        }
     }
 }
 #endif
@@ -47,10 +61,16 @@ struct MainView: View {
             StatusSidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 340)
         } detail: {
-            ConversationView(model: model)
-                .navigationTitle(model.agentName)
-                .subtitle(model.statusLine)
-                .toolbar { toolbar }
+            Group {
+                if model.office != nil, model.section == .board, let board = model.board {
+                    BoardView(board: board)
+                } else {
+                    ConversationView(model: model)
+                }
+            }
+            .navigationTitle(model.section == .chat || model.office == nil ? model.agentName : model.section.title)
+            .subtitle(model.section == .chat || model.office == nil ? model.statusLine : (model.office?.name ?? ""))
+            .toolbar { if model.section == .chat || model.office == nil { toolbar } }
         }
         .inspector(isPresented: $model.showHistory) {
             HistoryInspector(model: model)

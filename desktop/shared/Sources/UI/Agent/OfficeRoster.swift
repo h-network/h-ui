@@ -20,6 +20,38 @@ extension MeshAgent {
     }
 }
 
+/// Office views other than a chat: today the ticket board.
+struct OfficeSections: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.office != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("OFFICE").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.horizontal, 4)
+                VStack(spacing: 0) {
+                    ForEach(Array(OfficeSection.allCases.enumerated()), id: \.element) { index, section in
+                        if index > 0 { Divider() }
+                        Button { model.section = section } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: section.symbol).frame(width: 20)
+                                Text(section == .chat ? "Chat with \(model.agentName)" : section.title)
+                                Spacer()
+                                if model.section == section { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+                            }
+                            .font(.callout.weight(model.section == section ? .semibold : .regular))
+                            .frame(minHeight: 40)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(model.section == section ? .isSelected : [])
+                    }
+                }
+                .groupSurface()
+            }
+        }
+    }
+}
+
 /// The colleagues of the office with live presence. Tapping one opens a direct chat with it in the
 /// same conversation view.
 struct OfficeRoster: View {

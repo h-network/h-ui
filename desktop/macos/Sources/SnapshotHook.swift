@@ -116,6 +116,9 @@ final class SnapshotDriver {
         case "chat":
             model.openChat(with: argument)
             finish(after: 3)
+        case "section":
+            model.section = OfficeSection(rawValue: argument) ?? .chat
+            finish(after: 2.5)
         case "steps":
             for entry in model.chat.entries.reversed() { if case .assistant(let turn) = entry { model.chat.toggleSteps(turn.turnID); break } }
             finish(after: 0.6)
