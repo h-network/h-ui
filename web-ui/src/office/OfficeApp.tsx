@@ -761,6 +761,7 @@ export function OfficeApp(props: OfficeAppProps) {
         }
         return { ...prev, [ag.name]: list };
       });
+      void refreshSnapshot(false);
       return;
     }
 
