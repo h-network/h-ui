@@ -210,7 +210,7 @@ Ranked by operational impact on replacing both legacy clients (`P0` = cutover bl
 | `BACKEND_URL` | Derived from `API_URL`/`H_MESH_API_URL` (`https://` or loopback `http://`) | Required; `https://` or loopback `http://` | **Match.** |
 | `BACKEND_TOKEN` | From `API_TOKEN`/`H_MESH_API_TOKEN` | Required operator or device bearer | **Match.** |
 | `BACKEND_CA_FILE` | From `API_CA_CERT`/`H_MESH_CA_CERT` (HTTPS only, symlink-checked) | Optional readable file | **Match.** |
-| `TELEGRAM_BOT_TOKEN` | Validated `<id>:<secret>` | Secret must match `[A-Za-z0-9_-]{8,128}` | Use the v0.9.0 length limits for fixtures. |
+| `TELEGRAM_BOT_TOKEN` | Validated `<id>:<secret>` | Positive ID without leading zeros and a secret matching `[A-Za-z0-9_-]{8,128}` | Use the v0.9.0 length limits for fixtures. |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | Exactly one positive private ID (falls back to `TELEGRAM_CHAT_ID`; exits `2` on CSV or padding) | Accepts one positive private numeric ID without padding (falls back to `TELEGRAM_CHAT_ID` when absent; rejects CSVs/padding/negative/zero) | **Match (v0.9.0).** |
 | `H_UI_OFFICE_ALERT_PUSH` | Always `'1'` or `'0'` (`'0'` when `NO_ALERT_PUSH=1`); `TELEGRAM_ALERT_CHAT_IDS` not sent | Honours exact `'0'` (no proactive alert pushes; `/alerts` still works) and `'1'` (default when unset); rejects other values; ignores `TELEGRAM_ALERT_CHAT_IDS` | **Match (v0.9.0).** |
 | `TELEGRAM_VOICE_HELPER`, `TELEGRAM_VOICE_DIR` | Passed through when configured (both-or-neither, absolute, printable, symlink-free, readable regular helper, existing dir) | Validated identically at startup and re-validated without following symlinks at use (readable regular helper, no `+x` needed, existing dir) | **Match (v0.9.0).** |

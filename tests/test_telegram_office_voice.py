@@ -457,5 +457,27 @@ class OfficeVoiceTests(unittest.TestCase):
         api.send_voice.assert_not_called()
 
 
+    def test_replacing_paths_after_validation_does_not_redirect_voice(self):
+        work = self.root / "work"
+        work.mkdir()
+        self._write_helper("import sys, pathlib\npathlib.Path('used').touch()\n"
+                           "sys.stdout.buffer.write(b'OggS---OpusHead-original')\n")
+        voice = VoiceReplies(str(self.helper), str(work), mock.Mock(), 42, threading.Event())
+        self.addCleanup(voice.close)
+        launch = subprocess.Popen
+
+        def replace_then_launch(*args, **kwargs):
+            self.helper.rename(self.root / "original.py")
+            self._write_helper("raise RuntimeError()")
+            work.rename(self.root / "original-dir")
+            work.mkdir()
+            return launch(*args, **kwargs)
+
+        with mock.patch.object(subprocess, "Popen", side_effect=replace_then_launch):
+            self.assertEqual(voice._render("read", threading.Event()), b"OggS---OpusHead-original")
+        self.assertTrue((self.root / "original-dir" / "used").exists())
+        self.assertFalse((work / "used").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

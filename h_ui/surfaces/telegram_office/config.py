@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 from h_ui.surfaces.telegram.voice import validate_voice_paths
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-_BOT_TOKEN_RE = re.compile(r"^[0-9]{1,20}:[A-Za-z0-9_-]{8,128}$")
+_BOT_TOKEN_RE = re.compile(r"^[1-9][0-9]{0,19}:[A-Za-z0-9_-]{8,128}$")
 _POS_CHAT_ID_RE = re.compile(r"^[1-9][0-9]{0,19}$")
 _PARTICIPANT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _SCOPE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,64}$")
@@ -65,12 +65,16 @@ class OfficeConfig:
 
 
 def _validate_url_common(raw: str, name: str, *, allow_https: bool) -> str:
-    if not raw or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+    if not raw or not raw.isascii() or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
         raise OfficeConfigError(f"Invalid {name}.")
     if "?" in raw or "#" in raw:
         raise OfficeConfigError(f"{name} must not contain a query or fragment.")
-    parts = urlsplit(raw)
-    host = (parts.hostname or "").lower()
+    try:
+        parts = urlsplit(raw)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        raise OfficeConfigError(f"Invalid {name}.") from None
     schemes = ("http", "https") if allow_https else ("http",)
     if (
         parts.scheme not in schemes
@@ -85,10 +89,6 @@ def _validate_url_common(raw: str, name: str, *, allow_https: bool) -> str:
         raise OfficeConfigError(f"{name} must be {kind} without credentials, query, or fragment.")
     if parts.scheme == "http" and host not in _LOOPBACK_HOSTS:
         raise OfficeConfigError(f"Plaintext HTTP {name} is allowed only on loopback (127.0.0.1, localhost, ::1).")
-    try:
-        port = parts.port
-    except ValueError:
-        raise OfficeConfigError(f"{name} has an invalid port.") from None
     if port is not None and not (1 <= port <= 65535):
         raise OfficeConfigError(f"{name} has an invalid port.")
     return raw.rstrip("/")

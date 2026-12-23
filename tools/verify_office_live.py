@@ -22,6 +22,7 @@ from h_ui.surfaces.telegram_office.surface import OfficeStartGate, OfficeTelegra
 from tools.demo_telegram_fixed import LoopbackBotApiServer
 
 CHAT = 1001
+FILE_BYTES = 10 * 1024 * 1024
 LAB = os.environ.get("H_UI_TEST_OFFICE_URL", "").rstrip("/")
 
 
@@ -145,8 +146,9 @@ class Lab:
         return self.bot.wait_for(lambda c: c[0] in ("sendMessage", "editMessageText")
                                  and fragment in c[1].get("text", ""), since=since, timeout=seconds)[1]
 
-    def receipt(self, mid):
-        self.bot.wait_for(lambda c: c[0] == "setMessageReaction" and c[1]["message_id"] == mid)
+    def receipt(self, mid, timeout=15):
+        self.bot.wait_for(lambda c: c[0] == "setMessageReaction" and c[1]["message_id"] == mid,
+                          timeout=timeout)
         check(sum(m == "setMessageReaction" and b["message_id"] == mid for m, b in self.bot.calls) == 1,
               "one prompt receipt")
 
@@ -236,10 +238,54 @@ class Lab:
         self.command("/status", "Queues")
         check(self.core.snapshot().selected_agent == "pane", "nonsticky reads")
 
-    def lifecycle(self):
-        agent = "reviewer"
+    def _delivery(self, mid):
+        accepted = [e for e in self.events if e.kind == "accepted" and e.prompt_ref == mid]
+        check(len(accepted) == 1 and accepted[0].agent == "pane2", "one admission to pane2")
+        return accepted[0].stream_id
+
+    def inbound(self):
+        check(self.api.agent("pane2")["paused"] is False, "unpaused upload target")
+        self.bot.files["boundary"] = ("docs/inbound.bin", b"X" * FILE_BYTES)
+        self.uid += 1
+        item = update(self.uid, "")
+        del item["message"]["text"]
+        item["message"].update(
+            document=dict(file_id="boundary", file_name="hui-inbound.bin",
+                          file_size=FILE_BYTES, mime_type="application/octet-stream"),
+            caption="@pane2 File delivery check only. No action needed. Do not open the file.")
+        self.bot.updates.put(item)
+        self.receipt(self.uid, timeout=40)
+        sid = self._delivery(self.uid)
+        check(wait(lambda: self.api.delivery(sid).state == "delivered", 30), "10 MiB upload delivered")
+        self.command("/delivery", "Delivery status")
+        check(self.core.snapshot().selected_agent == "pane", "upload override left selection intact")
+
+    def outbound(self):
+        check(wait(lambda: "/events/stream" in self.api.opened), "ready for reviewer file and following text")
+        text = "reviewer: hui-after-file"
+        check(wait(lambda: any(m == "sendMessage" and b.get("text") == text for m, b in self.bot.calls),
+                   180), "reviewer text received")
+        files = [i for i, (method, body) in enumerate(self.bot.calls) if method == "sendDocument"]
+        messages = [i for i, (method, body) in enumerate(self.bot.calls)
+                    if method == "sendMessage" and body.get("text") == text]
+        check(len(files) == len(messages) == 1 and files[0] < messages[0], "one file then one text")
+        upload = self.bot.calls[files[0]][1]
+        boundary = upload["content_type"].split("boundary=")[1].encode("ascii")
+        parts = upload["raw"].split(b"--" + boundary)
+        documents = [part for part in parts if b'name="document"' in part]
+        check(len(documents) == 1, "one document field")
+        header, _, data = documents[0].partition(b"\r\n\r\n")
+        check(b'filename="hui-boundary.bin"' in header and b"application/octet-stream" in header,
+              "outbound basename and MIME")
+        check(data == b"X" * FILE_BYTES + b"\r\n", "all 10 MiB match")
+        check(any(e.kind == "attachment" and e.agent == "reviewer" for e in self.events),
+              "verified colleague mailbox source")
+
+    @contextmanager
+    def _paused(self, agent):
         def paused():
             return self.api.agent(agent).get("paused")
+
         def change(verb):
             menu = self.command("/lifecycle", "Lifecycle")
             index = self.bot.count()
@@ -249,13 +295,43 @@ class Lab:
             check(paused() is (verb == "Resume"), "no effect before confirmation")
             self.tap(confirm, "Confirm " + verb)
             check(wait(lambda: paused() is (verb == "Pause")), verb + " verified")
+
         check(paused() is False, "initially unpaused")
         try:
             change("Pause")
+            yield
         finally:
             if paused():
                 change("Resume")
-        check(paused() is False, "unpaused after test")
+            check(paused() is False, "unpaused after test")
+
+    def lifecycle(self):
+        with self._paused("reviewer"):
+            pass
+
+    def paused(self):
+        agent = "pane2"
+        check(self.api.agent(agent)["depths"]["ingress"] == 0, "empty initial ingress")
+        ids = []
+        tag = secrets.token_hex(4)
+        with self._paused(agent):
+            for number in (1, 2):
+                start = self.bot.count()
+                mid = self.send(f"@pane2 Queue check {tag} item {number}. No action needed.")
+                self.receipt(mid)
+                self.output("queued until resume", since=start)
+                ids.append(self._delivery(mid))
+            self.output("Superseded")
+            check(len(set(ids)) == 2, "independent admissions")
+            check(wait(lambda: self.api.agent(agent)["depths"]["ingress"] == 2), "both held in ingress")
+            check(all(self.api.delivery(sid).state == "queued" for sid in ids), "both queued while paused")
+            forwarded = [row["stream_id"] for row in self.api.pages("/messages")
+                         if row.get("source") == "telegram" and row.get("destination") == agent
+                         and row.get("stream_id") in ids]
+            check(forwarded == ids, "office feed order matches prompt order")
+        check(wait(lambda: all(self.api.delivery(sid).state == "delivered" for sid in ids), 40),
+              "both delivered after resume")
+        check(self.api.agent(agent)["depths"]["ingress"] == 0, "final ingress empty")
 
     def cancel(self):
         mid = self.send("@coder Write a numbered list of 120 short weather words. Use no tools.")
@@ -348,16 +424,101 @@ def pairing(root, source):
         bot.close()
 
 
+def launcher(root, source):
+    """Check the host's exported contract and actual isolated child, using a local Bot API."""
+    token, cert = credentials(root, False)
+    office = Adapter(LAB, token, cert, participant="telegram").discover(startup=True).office
+    _launcher_checks(source, LAB, token, str(Path(cert).resolve()), office)
+
+
+def _launcher_checks(source, url, token, cert, office):
+    pod, tenant = office.split("/")
+    bot_token = "127001:" + secrets.token_urlsafe(24)
+    bot = LoopbackBotApiServer(bot_token)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = Path(tmp, "voice.py")
+            helper.write_text("raise SystemExit(1)\n")
+            helper.chmod(0o400)
+            link = Path(tmp, "link.py")
+            link.symlink_to(helper)
+            env = dict(HOME=tmp, H_MESH_STATE_DIR=tmp, TELEGRAM_API_BASE=bot.url,
+                       POD=pod, TENANT=tenant, LANG="C.UTF-8", PATH=os.environ["PATH"],
+                       TELEGRAM_BOT_TOKEN=bot_token, TELEGRAM_CHAT_ID=str(CHAT),
+                       API_URL=url, API_TOKEN=token, H_UI_OFFICE_PARTICIPANT="telegram",
+                       H_UI_PATH=str(Path(__file__).resolve().parents[1]), NO_ALERT_PUSH="1",
+                       TELEGRAM_VOICE_HELPER=str(helper), TELEGRAM_VOICE_DIR=tmp)
+            if cert:
+                env["API_CA_CERT"] = cert
+            cwd = source.resolve() / "h-app"
+            args = [sys.executable, "-I", "-B", "-u", "-c",
+                    "import sys,runpy; sys.path.insert(0,sys.argv[1]); "
+                    "runpy.run_module('services.telegram_hui',run_name='__main__')", str(cwd)]
+            probe = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from services.telegram_hui import build_hui_env, build_hui_argv
+sys.path.insert(0, os.environ["H_UI_PATH"])
+from h_ui.surfaces.telegram_office.config import load_office_config
+assert "-I" in build_hui_argv(os.environ)
+for flag in ("0", "1"):
+    child = build_hui_env(dict(os.environ, NO_ALERT_PUSH=flag), pod=os.environ["POD"], tenant=os.environ["TENANT"])
+    assert not {"API_TOKEN", "TELEGRAM_ALERT_CHAT_IDS", "NO_ALERT_PUSH"} & child.keys()
+    cfg = load_office_config(child)
+    assert cfg.alert_push == (flag == "0") and cfg.participant == "telegram"
+    assert cfg.scope == os.environ["POD"] + "/" + os.environ["TENANT"]
+    assert cfg.allowed_chat_id == int(os.environ["TELEGRAM_CHAT_ID"])
+    assert str(cfg.voice_helper) == os.environ["TELEGRAM_VOICE_HELPER"]
+    assert str(cfg.voice_dir) == os.environ["TELEGRAM_VOICE_DIR"]
+"""
+            result = subprocess.run([*args[:5], probe, str(cwd)], cwd=cwd, env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            check(result.returncode == 0, "isolated host export, scope, participant, chat fallback, alert flags and voice")
+            for label, bad in (
+                ("multiple chats", {"TELEGRAM_ALLOWED_CHAT_IDS": "1001,1002"}),
+                ("padded chat", {"TELEGRAM_ALLOWED_CHAT_IDS": " 1001"}),
+                ("short bot secret", {"TELEGRAM_BOT_TOKEN": "127001:short"}),
+                ("reserved participant", {"H_UI_OFFICE_PARTICIPANT": "host"}),
+                ("non-HTTP test endpoint", {"TELEGRAM_API_BASE": bot.url.replace("http:", "https:")}),
+                ("empty query", {"TELEGRAM_API_BASE": bot.url + "?"}),
+                ("symlink helper", {"TELEGRAM_VOICE_HELPER": str(link)}),
+            ):
+                result = subprocess.run(args, cwd=cwd, env={**env, **bad}, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=8)
+                check(result.returncode == 2 and bot.count() == 0 and not any(
+                    x.encode() in result.stdout + result.stderr for x in (token, bot_token)),
+                    "rejected before polling: " + label)
+            with subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                try:
+                    bot.wait_for(lambda c: c[0] == "setMyCommands", timeout=20)
+                    bot.updates.put(update(1, "/voice"))
+                    bot.updates.put(update(2, "/overview"))
+                    for phrase in ("Voice replies are on.", "Office Overview"):
+                        bot.wait_for(lambda c: c[0] == "sendMessage" and phrase in c[1].get("text", ""))
+                    check(True, "real child accepts 0400 helper and renders roster")
+                    proc.terminate()
+                    out, err = proc.communicate(timeout=6)
+                    check(proc.returncode == 0 and not any(x.encode() in out + err for x in (token, bot_token)),
+                          "clean isolated shutdown")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+    finally:
+        bot.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--source", type=Path)
-    parser.add_argument("case", choices=["pairing", "headless", "pane", "late", "device", "read", "lifecycle", "cancel", "resync", "restart", "alerts"])
+    parser.add_argument("case", choices=["pairing", "headless", "pane", "late", "device", "read", "lifecycle", "cancel", "resync", "restart", "alerts",
+                                         "paused", "inbound", "outbound", "launcher"])
     args = parser.parse_args()
-    if args.case == "pairing":
+    if args.case in ("pairing", "launcher"):
         if not args.source:
-            parser.error("pairing requires a trusted --source checkout")
-        return pairing(args.bundle, args.source)
+            parser.error("a trusted --source checkout is required")
+        return (pairing if args.case == "pairing" else launcher)(args.bundle, args.source)
     with Lab(args.bundle, device=args.case == "device", stale=args.case == "resync", replay=args.case == "alerts",
              timeout={"pane": 3, "late": .3}.get(args.case, 60)) as lab:
         getattr(lab, args.case)()

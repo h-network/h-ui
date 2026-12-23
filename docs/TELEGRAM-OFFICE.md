@@ -34,7 +34,7 @@ absolute root into `sys.path` before calling `runpy.run_module`. Isolated mode
 | `BACKEND_CA_FILE` | No | Optional readable pinned CA file for private HTTPS offices. |
 | `BACKEND_KIND` | No | Optional; when set must be `mesh` (any other value exits `2`). |
 | `H_UI_SCOPE` | No | Optional `<pod>/<tenant>` office scope. When set, validated against `GET /whoami` `office` at startup and on refresh (fails closed with exit `2` on mismatch). |
-| `TELEGRAM_BOT_TOKEN` | Yes | `<bot_id>:<secret>` where `<secret>` matches `[A-Za-z0-9_-]{8,128}` without padding (never logged). Enforces a local exclusive single-poller file lease keyed by non-secret bot ID. |
+| `TELEGRAM_BOT_TOKEN` | Yes | `<bot_id>:<secret>` where `<bot_id>` is a positive decimal ID of up to 20 digits without leading zeros and `<secret>` matches `[A-Za-z0-9_-]{8,128}` without padding (never logged). Enforces a local exclusive single-poller file lease keyed by non-secret bot ID. |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | Yes | Exactly one positive private chat ID (`[1-9][0-9]{0,19}`, no padding; falls back to `TELEGRAM_CHAT_ID` if `TELEGRAM_ALLOWED_CHAT_IDS` is absent). CSV lists, padding, group/negative IDs, zero, bots, and edited messages are rejected/ignored silently. |
 | `H_UI_OFFICE_ALERT_PUSH` | No | Exactly `'1'` or `'0'` (default `'1'` when unset; any other value exits `2`). `'0'` suppresses proactive live alert pushes while keeping `/alerts` on demand. `TELEGRAM_ALERT_CHAT_IDS` is ignored. |
 | `XDG_STATE_HOME` / `HOME` | No | Private `0700` state directory root (`$XDG_STATE_HOME/h-ui/telegram-office/`). Files are written atomically with `0600` permissions; symlinks and corrupt checkpoints fail closed. |
@@ -42,6 +42,12 @@ absolute root into `sys.path` before calling `runpy.run_module`. Isolated mode
 | `TELEGRAM_VOICE_HELPER` | No | Absolute, printable, symlink-free path to a readable regular local Python renderer (no `+x` needed; re-validated without following symlinks at use). Must be set together with `TELEGRAM_VOICE_DIR` (partial, unreadable, symlinked, or invalid paths exit `2`). |
 | `TELEGRAM_VOICE_DIR` | No | Absolute, printable, symlink-free path to the renderer's existing working directory (re-validated at use). Set together with `TELEGRAM_VOICE_HELPER`. |
 | `H_UI_OFFICE_PARTICIPANT` | No | Optional validated lowercase segment name when set; unset defaults to `api`. An operator can name a pre-enrolled API mailbox on a private door. Devices require the default identity. Published doors requiring a signature cannot use the override. |
+
+When voice is enabled the renderer opens the helper and working directory
+one component at a time without following symlinks. It uses those open
+descriptors through `/dev/fd` to launch the helper, so changing a path
+between validation and execution cannot redirect it. Use the working
+directory for relative resources.
 
 The first launch selects the sendable office lead from the roster. A saved
 selection takes precedence on restart. The name of a colleague alone conveys
@@ -154,13 +160,14 @@ For a disposable office only, supply a private directory (0700) containing
 `api.crt`, `pin.txt` (leaf SHA-256 hex), and mode 0600 `operator.env` and
 `device.env`. Both files contain `API_URL`. They respectively supply
 `API_TOKEN` and `DEVICE_TOKEN`. Set `H_UI_TEST_OFFICE_URL` independently
-to the same HTTPS root and `BUNDLE` to the directory. For pairing only,
+to the same HTTPS root and `BUNDLE` to the directory. For `pairing` and `launcher`,
 set `SOURCE` to the trusted h-mesh checkout at the tested revision.
 
 ```sh
 python -m tools.verify_office_live --bundle "$BUNDLE" read
 python -m tools.verify_office_live --bundle "$BUNDLE" device
 python -m tools.verify_office_live --bundle "$BUNDLE" pairing --source "$SOURCE"
+python -m tools.verify_office_live --bundle "$BUNDLE" launcher --source "$SOURCE"
 ```
 
 Choose one case per invocation. The roster check expects headless colleagues
@@ -172,3 +179,25 @@ only with permission and exclusive access to those targets. Verify the final
 pause state. The `alerts` case needs a retained record. The `resync` case
 uses an expired local cursor. For `restart`, coordinate a volume-preserving
 restart after the ready signal. The harness never restarts the server.
+
+### Short cutover checks
+
+Use a fresh operator bundle and one harness process at a time. Only
+`device` needs the additional device file. Use the launcher source at
+`a370633` for `launcher`. This checks the host export, startup refusals,
+private chat access, an isolated child and a mode 0400 voice helper. The
+helper is only used for configuration discovery.
+
+- `inbound` sends a synthetic 10 MiB document named `hui-inbound.bin` to
+  `pane2` and checks admission and delivery. Have the lab owner verify the
+  saved file against 10,485,760 ASCII X bytes.
+- `outbound` waits for the dedicated mailbox. After the ready signal the
+  lab owner sends `hui-boundary.bin` (the same byte pattern, MIME type
+  `application/octet-stream`) from `reviewer` to `telegram` followed by
+  `hui-after-file` as a separate message. The harness verifies the actual
+  multipart bytes, order and sender. Infrastructure messages are ignored.
+- `paused` needs an initially unpaused, empty `pane2`. It confirms pause,
+  sends two numbered prompts, checks both receipts, queue notices, custody
+  and feed order, then confirms resume even if a check fails. Verify both
+  deliveries and final empty ingress. Delivery means terminal paste and
+  gives no guarantee of a model reply.

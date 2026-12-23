@@ -11,77 +11,56 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import suppress
+from contextlib import ExitStack, contextmanager, suppress
 
 from .api import TelegramError
 
 MAX_VOICE_BYTES = 50 * 1024 * 1024
 
 
-def _check_symlink_free(path: Path, name: str) -> os.stat_result:
-    cur = Path(path.anchor)
-    for part in path.parts[1:]:
-        if part in ("", ".", ".."):
-            raise ValueError(f"Invalid {name} path.")
-        cur = cur / part
-        try:
-            st = os.lstat(cur)
-        except OSError:
-            raise ValueError(f"{name} does not exist or is not accessible.") from None
-        if stat.S_ISLNK(st.st_mode):
-            raise ValueError(f"{name} must be symlink-free.")
+def _open_voice_path(stack, raw, name, *, directory):
+    if not isinstance(raw, str) or not raw or not raw.isprintable():
+        raise ValueError(f"Invalid {name}.")
+    path = Path(raw)
+    if not path.is_absolute() or ".." in path.parts or (not directory and raw.endswith("/")):
+        raise ValueError(f"Invalid {name} path.")
+    # Resolve each component relative to the already-open parent. A renamed
+    # parent or a replaced final component cannot redirect an existing handle.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        st = os.lstat(path)
+        walk = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", walk)
+        stack.callback(os.close, fd)
+        for part in path.parent.parts[1:]:
+            fd = os.open(part, walk, dir_fd=fd)
+            stack.callback(os.close, fd)
+        if directory:
+            fd = os.open(path.name or ".", flags | os.O_DIRECTORY, dir_fd=fd)
+            stack.callback(os.close, fd)
+            if not os.access(".", os.X_OK, dir_fd=fd):
+                raise ValueError(f"{name} must be searchable.")
+        else:
+            fd = os.open(path.name, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError(f"{name} must be a readable regular file.")
     except OSError:
-        raise ValueError(f"{name} does not exist or is not accessible.") from None
-    if stat.S_ISLNK(st.st_mode):
-        raise ValueError(f"{name} must be symlink-free.")
-    return st
+        raise ValueError(f"{name} must be readable and symlink-free.") from None
+    return fd
+
+
+@contextmanager
+def _voice_handles(helper, directory):
+    with ExitStack() as stack:
+        script = _open_voice_path(stack, helper, "TELEGRAM_VOICE_HELPER", directory=False)
+        work = _open_voice_path(stack, directory, "TELEGRAM_VOICE_DIR", directory=True)
+        yield script, work
 
 
 def validate_voice_paths(helper_raw: str, dir_raw: str) -> tuple[Path, Path]:
-    """Validate voice helper (readable regular file, no +x needed) and dir without following symlinks."""
-    if not isinstance(helper_raw, str) or not helper_raw or not isinstance(dir_raw, str) or not dir_raw:
-        raise ValueError("Set both TELEGRAM_VOICE_HELPER and TELEGRAM_VOICE_DIR to valid absolute paths.")
-    for val, name in ((helper_raw, "TELEGRAM_VOICE_HELPER"), (dir_raw, "TELEGRAM_VOICE_DIR")):
-        if "\n" in val or "\r" in val or "\x00" in val or not val.isprintable():
-            raise ValueError(f"Invalid {name}.")
-    helper = Path(helper_raw)
-    directory = Path(dir_raw)
-    if not helper.is_absolute() or not directory.is_absolute():
-        raise ValueError("TELEGRAM_VOICE_HELPER and TELEGRAM_VOICE_DIR must be absolute paths.")
-    if ".." in helper.parts or ".." in directory.parts:
-        raise ValueError("TELEGRAM_VOICE_HELPER and TELEGRAM_VOICE_DIR must not contain '..'.")
-
-    st_helper = _check_symlink_free(helper, "TELEGRAM_VOICE_HELPER")
-    if not stat.S_ISREG(st_helper.st_mode):
-        raise ValueError("TELEGRAM_VOICE_HELPER must be a readable regular file.")
-    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        fd = os.open(helper, open_flags)
-    except OSError:
-        raise ValueError("TELEGRAM_VOICE_HELPER must be a readable regular file.") from None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("TELEGRAM_VOICE_HELPER must be a readable regular file.")
-    finally:
-        os.close(fd)
-
-    st_dir = _check_symlink_free(directory, "TELEGRAM_VOICE_DIR")
-    if not stat.S_ISDIR(st_dir.st_mode):
-        raise ValueError("TELEGRAM_VOICE_DIR must be an existing directory.")
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        dfd = os.open(directory, dir_flags)
-    except OSError:
-        raise ValueError("TELEGRAM_VOICE_DIR must be an existing directory.") from None
-    try:
-        if not stat.S_ISDIR(os.fstat(dfd).st_mode):
-            raise ValueError("TELEGRAM_VOICE_DIR must be an existing directory.")
-    finally:
-        os.close(dfd)
-
-    return helper, directory
+    """Check both paths at startup. Rendering obtains fresh handles at use."""
+    with _voice_handles(helper_raw, dir_raw):
+        return Path(helper_raw), Path(dir_raw)
 
 
 class VoiceReplies:
@@ -137,12 +116,11 @@ class VoiceReplies:
                 self._pending.task_done()
 
     def _render(self, text: str, mute: threading.Event) -> bytes | None:
-        # Re-validate symlink-free identity and file type right before reopening by name.
-        helper, directory = validate_voice_paths(self._helper, self._directory)
-        with subprocess.Popen(
-            [sys.executable, "-I", "-B", "-S", str(helper)],
-            env={"TELEGRAM_VOICE_DIR": str(directory), "LANG": "C.UTF-8"},
-            cwd=str(directory), start_new_session=True,
+        with _voice_handles(self._helper, self._directory) as (script, work), subprocess.Popen(
+            [sys.executable, "-I", "-B", "-S", f"/dev/fd/{script}"],
+            pass_fds=(script, work),
+            env={"TELEGRAM_VOICE_DIR": self._directory, "LANG": "C.UTF-8"},
+            cwd=f"/dev/fd/{work}", start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ) as proc, selectors.DefaultSelector() as pipes:
             deadline = time.monotonic() + 40

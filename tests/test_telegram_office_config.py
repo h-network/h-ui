@@ -144,6 +144,7 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
                 {"TELEGRAM_VOICE_HELPER": str(helper_ro)},
                 {"TELEGRAM_VOICE_DIR": str(vdir)},
                 {"TELEGRAM_VOICE_HELPER": str(helper_ro) + "\n", "TELEGRAM_VOICE_DIR": str(vdir)},
+                {"TELEGRAM_VOICE_HELPER": str(helper_ro) + "/", "TELEGRAM_VOICE_DIR": str(vdir)},
                 {"TELEGRAM_VOICE_HELPER": "relative.py", "TELEGRAM_VOICE_DIR": str(vdir)},
                 {"TELEGRAM_VOICE_HELPER": str(vdir), "TELEGRAM_VOICE_DIR": str(vdir)},
                 {"TELEGRAM_VOICE_HELPER": str(sym_helper), "TELEGRAM_VOICE_DIR": str(vdir)},
@@ -192,6 +193,9 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
             bad_cases = [
                 {"BACKEND_URL": "http://172.16.1.34:8080"},
                 {"BACKEND_URL": "http://127.0.0.1:0"},
+                {"BACKEND_URL": "https://[::1"},
+                {"BACKEND_URL": "https://é.invalid"},
+                {"TELEGRAM_API_BASE": "http://[::1"},
                 {"BACKEND_URL": "http://127.0.0.1:65536"},
                 {"BACKEND_URL": "http://127.0.0.1:"},
                 {"BACKEND_URL": "http://127.0.0.1:8080?x=1"},
@@ -227,7 +231,7 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
             base = self._base_env(tmp)
             self.assertEqual(load_office_config({**base, "TELEGRAM_BOT_TOKEN": "123:" + "a" * 8}).telegram_bot_token, "123:" + "a" * 8)
             self.assertEqual(load_office_config({**base, "TELEGRAM_BOT_TOKEN": "123:" + "A" * 128}).telegram_bot_token, "123:" + "A" * 128)
-            for bad in ("123:" + "a" * 7, "123:" + "a" * 129, " 123:abcdefgh", "123:abcdefgh ", "123:abcd efgh"):
+            for bad in ("0:abcdefgh", "001:abcdefgh", "123:" + "a" * 7, "123:" + "a" * 129, " 123:abcdefgh", "123:abcdefgh ", "123:abcd efgh"):
                 with self.subTest(bad=bad):
                     with self.assertRaises(OfficeConfigError):
                         load_office_config({**base, "TELEGRAM_BOT_TOKEN": bad})
