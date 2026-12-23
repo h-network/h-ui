@@ -43,6 +43,7 @@ import {
   ComposerQuickRow,
   type ComposerMenuKind,
 } from "./components/ComposerQuickRow";
+import { IntegratedComposer } from "./components/IntegratedComposer";
 import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
 import { HistoryDrawer, PillLoader } from "./components/HistoryDrawer";
 import {
@@ -3215,200 +3216,136 @@ export function App() {
         </div>
         </Show>
 
-        {/* Compact Integrated Composer (Single Container, Attached Gel Progress Strip & Slim Bottom Toolbar) */}
-        <footer class="composer-dock">
-          <div class="composer-measure">
-            <div
-              id="composer-shell"
-              class={`composer-integrated-shell ${
-                activeTurnId() && snapshot()?.activity_enabled !== false
-                  ? "has-progress-strip"
-                  : ""
-              }`}
-            >
-              <Show
-                when={activeTurnId() && snapshot()?.activity_enabled !== false}
-              >
-                {(() => {
-                  const entry = () => activeTurnEntry();
-                  const steps = () => entry()?.steps || [];
-                  const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
-                  const sum = () => activeTurnSummary();
-                  return (
-                    <div
-                      id="composer-pill-strip"
-                      class="composer-pill-strip"
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <button
-                        type="button"
-                        class="cps-main-btn"
-                        aria-label="Open Activity Bottle"
-                        onClick={() => openPanelTo()}
-                      >
-                        <span class="cps-pills" aria-hidden="true">
-                          <Show
-                            when={windowSteps().length > 0}
-                            fallback={<span class="cps-dot is-running" />}
-                          >
-                            <For each={windowSteps()}>
-                              {(st) => {
-                                const b = () => classifyStep(st, false);
-                                return (
-                                  <span
-                                    class={`cps-dot is-${b()}`}
-                                    title={`${st.name || st.kind}: ${b()}`}
-                                  />
-                                );
-                              }}
-                            </For>
-                          </Show>
-                        </span>
-                        <span class="cps-step-name">
-                          {sum()?.currentStepName || "Thinking…"}
-                        </span>
-                        <span class="cps-count">
-                          {formatStepCount(sum()?.total || 0, mascotStyle())}
-                        </span>
-                      </button>
-                    </div>
-                  );
-                })()}
-              </Show>
-
-              <form
-                id="composer-form"
-                class="composer-capsule"
-                onSubmit={(ev) => {
-                  ev.preventDefault();
-                  void submitPrompt();
-                }}
-              >
+        {/* Shared Compact Integrated Composer (Single Container, Attached Gel Strip & Internal Toolbar) */}
+        <IntegratedComposer
+          shellId="composer-shell"
+          formId="composer-form"
+          inputId="prompt-input"
+          textareaRef={(el) => {
+            promptEl = el;
+          }}
+          value={draft()}
+          onInput={(v) => setDraft(v)}
+          onSubmit={() => void submitPrompt()}
+          placeholder={
+            snapshot()?.selected_provider
+              ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
+              : "Send a message…"
+          }
+          disabled={sessionExpired() || !snapshot()}
+          working={Boolean(activeTurnId())}
+          stopping={Boolean(activeTurnEntry()?.stopping)}
+          canSend={canSend()}
+          canStop={true}
+          onStop={() => void requestStop(activeTurnId())}
+          hasProgressStrip={Boolean(
+            activeTurnId() && snapshot()?.activity_enabled !== false,
+          )}
+          progressStrip={
+            (() => {
+              const entry = () => activeTurnEntry();
+              const steps = () => entry()?.steps || [];
+              const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
+              const sum = () => activeTurnSummary();
+              return (
                 <div
-                  class="composer-input-grow"
-                  data-replicated-value={draft()}
+                  id="composer-pill-strip"
+                  class="composer-pill-strip"
+                  role="status"
+                  aria-live="polite"
                 >
-                  <textarea
-                    id="prompt-input"
-                    ref={promptEl}
-                    class="composer-input"
-                    rows={1}
-                    placeholder={
-                      snapshot()?.selected_provider
-                        ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
-                        : "Send a message…"
-                    }
-                    aria-label="Message prompt"
-                    disabled={sessionExpired() || !snapshot()}
-                    value={draft()}
-                    onInput={(e) => setDraft(e.currentTarget.value)}
-                    onKeyDown={(ev) => {
-                      const isCoarse =
-                        window.matchMedia &&
-                        window.matchMedia("(pointer: coarse)").matches;
-                      if (ev.key === "Enter" && !ev.shiftKey && !isCoarse) {
-                        ev.preventDefault();
-                        void submitPrompt();
-                      }
-                    }}
-                  />
-                </div>
-
-                <div class="composer-toolbar-row">
-                  <Show
-                    when={snapshot()}
-                    fallback={
-                      <div class="composer-quick-row">
-                        <div class="cq-spacer" />
-                        <div class="cq-trailing-group">
-                          <button
-                            id="send-btn"
-                            type="submit"
-                            class="composer-send-btn"
-                            aria-label="Send message"
-                            title="Send message (Enter · Shift+Enter newline)"
-                            disabled
-                          >
-                            <ArrowUp size={17} aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-                    }
+                  <button
+                    type="button"
+                    class="cps-main-btn"
+                    aria-label="Open Activity Bottle"
+                    onClick={() => openPanelTo()}
                   >
-                    <ComposerQuickRow
-                      snapshot={snapshot()}
-                      busy={Boolean(activeTurnId())}
-                      sessionExpired={sessionExpired()}
-                      historyOpen={
-                        historyDrawerOpen() ||
-                        activeStageTabId() === "history-all"
-                      }
-                      openMenu={composerMenu()}
-                      onOpenMenuChange={(m) => {
-                        if (m) setPopoverOpen(false);
-                        setComposerMenu(m);
-                      }}
-                      onApplyCli={(val) =>
-                        void applySetting(
-                          "cli",
-                          val,
-                          (s) =>
-                            `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
-                        )
-                      }
-                      onApplyEffort={(val) => void applySetting("effort", val)}
-                      onToggleHistory={() => {
-                        if (historyDrawerOpen()) {
-                          setHistoryDrawerOpen(false);
-                        } else {
-                          openHistoryDrawer();
-                        }
-                      }}
-                      trailingAction={
-                        <Show
-                          when={!activeTurnId()}
-                          fallback={
-                            <button
-                              id="stop-btn"
-                              type="button"
-                              class="composer-stop-btn"
-                              aria-label={
-                                activeTurnEntry()?.stopping
-                                  ? "Stopping current run"
-                                  : "Stop current run"
-                              }
-                              title={
-                                activeTurnEntry()?.stopping
-                                  ? "Stopping…"
-                                  : "Stop current run (Esc)"
-                              }
-                              disabled={Boolean(activeTurnEntry()?.stopping)}
-                              onClick={() => void requestStop(activeTurnId())}
-                            >
-                              <Square size={13} aria-hidden="true" />
-                            </button>
-                          }
-                        >
-                          <button
-                            id="send-btn"
-                            type="submit"
-                            class="composer-send-btn"
-                            aria-label="Send message"
-                            title="Send message (Enter · Shift+Enter newline)"
-                            disabled={!canSend() || !draft().trim()}
-                          >
-                            <ArrowUp size={17} aria-hidden="true" />
-                          </button>
-                        </Show>
-                      }
-                    />
-                  </Show>
+                    <span class="cps-pills" aria-hidden="true">
+                      <Show
+                        when={windowSteps().length > 0}
+                        fallback={<span class="cps-dot is-running" />}
+                      >
+                        <For each={windowSteps()}>
+                          {(st) => {
+                            const b = () => classifyStep(st, false);
+                            return (
+                              <span
+                                class={`cps-dot is-${b()}`}
+                                title={`${st.name || st.kind}: ${b()}`}
+                              />
+                            );
+                          }}
+                        </For>
+                      </Show>
+                    </span>
+                    <span class="cps-step-name">
+                      {sum()?.currentStepName || "Thinking…"}
+                    </span>
+                    <span class="cps-count">
+                      {formatStepCount(sum()?.total || 0, mascotStyle())}
+                    </span>
+                  </button>
                 </div>
-              </form>
-            </div>
-          </div>
-        </footer>
+              );
+            })()
+          }
+          leadingControls={
+            <Show when={snapshot()}>
+              <ComposerQuickRow
+                snapshot={snapshot()}
+                busy={Boolean(activeTurnId())}
+                sessionExpired={sessionExpired()}
+                openMenu={composerMenu()}
+                onOpenMenuChange={(m) => {
+                  if (m) setPopoverOpen(false);
+                  setComposerMenu(m);
+                }}
+                onApplyCli={(val) =>
+                  void applySetting(
+                    "cli",
+                    val,
+                    (s) =>
+                      `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                  )
+                }
+                onApplyEffort={(val) => void applySetting("effort", val)}
+              />
+            </Show>
+          }
+          trailingControls={
+            <Show
+              when={snapshot()?.effective_actions.includes("history")}
+            >
+              <div class="cq-slot">
+                <button
+                  id="composer-history-btn"
+                  type="button"
+                  class={`cq-chip is-icon-only ${
+                    historyDrawerOpen() || activeStageTabId() === "history-all"
+                      ? "is-active-panel"
+                      : ""
+                  }`}
+                  aria-expanded={
+                    historyDrawerOpen() || activeStageTabId() === "history-all"
+                  }
+                  aria-controls="history-drawer"
+                  aria-label="Toggle conversation history"
+                  title="History (Ctrl/Cmd+H)"
+                  onClick={() => {
+                    setComposerMenu(null);
+                    if (historyDrawerOpen()) {
+                      setHistoryDrawerOpen(false);
+                    } else {
+                      openHistoryDrawer();
+                    }
+                  }}
+                >
+                  <Clock size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </Show>
+          }
+        />
       </div>
 
       {/* Trailing Native macOS History Inspector (inline right column on desktop; full-height sheet on mobile) */}

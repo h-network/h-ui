@@ -1,0 +1,411 @@
+/* Shared Compact Integrated Composer Styles (h-agent web & h-mesh office web).
+   Single container, 28px Matte chips, 36px/32px round Send/Stop, >=44px touch hit-area,
+   pure-CSS auto-growing textarea, attached flush Liquid Gel progress strip. */
+
+.composer-dock.is-integrated {
+  flex-shrink: 0;
+  background: linear-gradient(to bottom, transparent 0%, var(--bg-canvas) 24%);
+  backdrop-filter: none;
+  border-top: none;
+  padding: 6px 24px 14px;
+}
+
+.composer-dock.is-integrated .composer-measure {
+  max-width: 840px;
+  width: 100%;
+  margin-inline: auto;
+  display: block;
+}
+
+.composer-dock.is-integrated .composer-integrated-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22), var(--specular-top);
+  transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .composer-dock.is-integrated .composer-integrated-shell {
+    background: var(--bg-inset);
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+  }
+}
+
+:root[data-theme="light"] .composer-dock.is-integrated .composer-integrated-shell {
+  background: var(--bg-inset);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.composer-dock.is-integrated .composer-integrated-shell:has(.composer-input:focus) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .composer-dock.is-integrated .composer-integrated-shell:has(.composer-input:focus) {
+    box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 18px rgba(15, 23, 42, 0.08);
+  }
+}
+
+:root[data-theme="light"] .composer-dock.is-integrated .composer-integrated-shell:has(.composer-input:focus) {
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 18px rgba(15, 23, 42, 0.08);
+}
+
+/* Attached Flush Top Liquid Gel Progress Strip */
+.composer-dock.is-integrated .composer-pill-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 12px;
+  border: none;
+  border-bottom: 1px solid var(--gel-chip-border);
+  border-radius: 19px 19px 0 0;
+  background: var(--gel-chip-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+/* Inner Vertical Form (Textarea top + Slim Toolbar bottom) */
+.composer-dock.is-integrated .composer-capsule {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  border-radius: 19px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 12px 12px 10px 12px;
+  min-height: 0;
+}
+
+.composer-dock.is-integrated .composer-integrated-shell.has-progress-strip .composer-capsule {
+  border-radius: 0 0 19px 19px;
+}
+
+.composer-dock.is-integrated .composer-capsule:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Pure-CSS Auto-Growing Textarea (1 line idle -> ~7 lines max -> internal scroll) */
+.composer-dock.is-integrated .composer-input-grow {
+  display: grid;
+  width: 100%;
+  max-height: 164px;
+}
+
+.composer-dock.is-integrated .composer-input-grow::after,
+.composer-dock.is-integrated .composer-input-grow > .composer-input {
+  grid-area: 1 / 1 / 2 / 2;
+  width: 100%;
+  min-height: 24px;
+  max-height: 164px;
+  padding: 1px 4px;
+  margin: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.48;
+  letter-spacing: inherit;
+  box-sizing: border-box;
+}
+
+.composer-dock.is-integrated .composer-input-grow::after {
+  content: attr(data-replicated-value) " ";
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.composer-dock.is-integrated .composer-input-grow > .composer-input {
+  resize: none;
+  overflow-y: auto;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.composer-dock.is-integrated .composer-input-grow > .composer-input::placeholder {
+  color: var(--text-dim);
+}
+
+.composer-dock.is-integrated .composer-input-grow > .composer-input:disabled {
+  opacity: 0.52;
+}
+
+/* Integrated Bottom Toolbar Row */
+.composer-dock.is-integrated .composer-toolbar-row {
+  width: 100%;
+}
+
+.composer-dock.is-integrated .composer-quick-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding-top: 0;
+}
+
+.composer-dock.is-integrated .cq-slot {
+  position: relative;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  flex-shrink: 0;
+}
+
+.composer-dock.is-integrated .cq-slot:has(.cq-popover) {
+  z-index: 34;
+}
+
+.composer-dock.is-integrated .cq-spacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.composer-dock.is-integrated .cq-trailing-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 28px Visual Matte Soft-Touch Ceramic Chips */
+.composer-dock.is-integrated .cq-chip {
+  position: relative;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  background-color: var(--bg-control);
+  background-image: var(--matte-surface-grad);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--matte-bevel-shadow);
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.composer-dock.is-integrated .cq-chip:hover:not(:disabled):not(.is-readonly) {
+  background-color: var(--bg-control-hover);
+  border-color: var(--border-hover);
+}
+
+.composer-dock.is-integrated .cq-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.composer-dock.is-integrated .cq-chip:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.composer-dock.is-integrated .cq-chip.is-readonly {
+  cursor: default;
+  color: var(--text-muted);
+  opacity: 0.86;
+}
+
+.composer-dock.is-integrated .cq-chip.is-icon-only {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.composer-dock.is-integrated .cq-chip.is-coming-soon {
+  color: var(--text-muted);
+  opacity: 0.68;
+  border-style: dashed;
+}
+
+.composer-dock.is-integrated .cq-chip.is-coming-soon:hover {
+  opacity: 0.92;
+  color: var(--text-primary);
+}
+
+.composer-dock.is-integrated .cq-chip.is-open,
+.composer-dock.is-integrated .cq-chip.is-active-panel {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+/* Round 36px Send & Stop Buttons */
+.composer-dock.is-integrated .composer-send-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), opacity 140ms ease, background-color 140ms ease;
+}
+
+.composer-dock.is-integrated .composer-send-btn:hover:not(:disabled) {
+  background: var(--bg-inverse-hover);
+  transform: scale(1.04);
+}
+
+.composer-dock.is-integrated .composer-send-btn:disabled {
+  background: var(--bg-control-hover);
+  color: var(--text-dim);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.composer-dock.is-integrated .composer-stop-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: var(--danger);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), background-color 140ms ease, opacity 140ms ease;
+}
+
+.composer-dock.is-integrated .composer-stop-btn svg {
+  fill: currentColor;
+}
+
+.composer-dock.is-integrated .composer-stop-btn:hover:not(:disabled) {
+  background: var(--danger-hover);
+  transform: scale(1.04);
+}
+
+.composer-dock.is-integrated .composer-stop-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.composer-dock.is-integrated .composer-send-btn:focus-visible,
+.composer-dock.is-integrated .composer-stop-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* >=44px Touch Hit-Area without Inflating 28px Visual Chips */
+@media (max-width: 768px), (pointer: coarse) {
+  .composer-dock.is-integrated .cq-chip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+
+  .composer-dock.is-integrated .cq-chip.is-icon-only::after {
+    inset: -8px;
+  }
+
+  .composer-dock.is-integrated .composer-send-btn,
+  .composer-dock.is-integrated .composer-stop-btn {
+    position: relative;
+  }
+
+  .composer-dock.is-integrated .composer-send-btn::after,
+  .composer-dock.is-integrated .composer-stop-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+}
+
+/* Mobile Compact Rhythm (~78px idle height) */
+@media (max-width: 768px) {
+  .composer-dock.is-integrated {
+    padding: 6px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .composer-dock.is-integrated .composer-integrated-shell {
+    border-radius: 18px;
+  }
+
+  .composer-dock.is-integrated .composer-pill-strip {
+    border-radius: 17px 17px 0 0;
+    padding: 5px 10px;
+  }
+
+  .composer-dock.is-integrated .composer-capsule {
+    border-radius: 17px;
+    padding: 8px 10px 8px 10px;
+    gap: 6px;
+    min-height: 0;
+  }
+
+  .composer-dock.is-integrated .composer-integrated-shell.has-progress-strip .composer-capsule {
+    border-radius: 0 0 17px 17px;
+  }
+
+  .composer-dock.is-integrated .composer-input-grow,
+  .composer-dock.is-integrated .composer-input-grow::after,
+  .composer-dock.is-integrated .composer-input-grow > .composer-input {
+    min-height: 22px;
+    max-height: 140px;
+    padding: 0 3px;
+    font-size: 15px;
+    line-height: 1.42;
+  }
+
+  .composer-dock.is-integrated .composer-quick-row {
+    min-height: 32px;
+    gap: 6px;
+  }
+
+  .composer-dock.is-integrated .cq-trailing-group {
+    gap: 6px;
+  }
+
+  .composer-dock.is-integrated .composer-send-btn,
+  .composer-dock.is-integrated .composer-stop-btn {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* Narrow Mobile <= 420px */
+@media (max-width: 420px) {
+  .composer-dock.is-integrated .composer-quick-row {
+    gap: 5px;
+  }
+
+  .composer-dock.is-integrated .cq-trailing-group {
+    gap: 5px;
+  }
+
+  .composer-dock.is-integrated .cq-chip {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
+  .composer-dock.is-integrated .cq-chip.is-icon-only {
+    width: 28px;
+    padding: 0;
+  }
+}
