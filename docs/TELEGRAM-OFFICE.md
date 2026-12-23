@@ -1,0 +1,123 @@
+# `h-mesh` Office Telegram Client (`h_ui.surfaces.telegram_office`)
+
+Standalone env-only Telegram surface for an `h-mesh` office. It leaves the
+standalone `h-agent` Telegram clients (`h_ui.surfaces.telegram`,
+`h_ui.surfaces.telegram_fixed`), `h-agent` core, and release pins untouched.
+
+Contract reference: `h-mesh` `origin/develop` at
+`0aa1b120b505704dd9fb6a1c196c102c04a536f2`
+([REST and SSE contract](https://github.com/h-network/h-mesh/blob/0aa1b120b505704dd9fb6a1c196c102c04a536f2/docs/telegram-office-api.md),
+[client guide](https://github.com/h-network/h-mesh/blob/0aa1b120b505704dd9fb6a1c196c102c04a536f2/docs/building-clients.md);
+the earlier `telegram-office` branch is archived as tag `archive/telegram-office`
+at `ecee3ca`). See [OFFICE-V2-GAPS.md](OFFICE-V2-GAPS.md) for the route-by-route
+coverage matrix and [DESIGN-telegram-office.md](DESIGN-telegram-office.md) for
+the full architecture and security design.
+
+## Launch, Environment Variables & Exit Codes
+
+Runs as an isolated env-only child process (ignores `sys.argv`). Have the host
+supervisor supply the private environment below and keep credentials out of
+command arguments and shell history.
+
+```sh
+python3 -I -c "import runpy; runpy.run_module('h_ui.surfaces.telegram_office', run_name='__main__')"
+```
+
+For a host-provided checkout outside `site-packages`, insert its trusted
+absolute root into `sys.path` before calling `runpy.run_module`. Isolated mode
+(`-I`) ignores `PYTHONPATH`.
+
+| Variable | Required | Rules |
+| --- | --- | --- |
+| `BACKEND_URL` | Yes | Loopback `http://` (`127.0.0.1`, `localhost`, `::1`) or strict `https://` off loopback (no credentials, query, fragment, redirects, or `--insecure`). |
+| `BACKEND_TOKEN` | Yes | Operator bearer token (never logged). Cooperation tokens are rejected (`403`). |
+| `BACKEND_CA_FILE` | No | Optional readable pinned CA file for private HTTPS offices. |
+| `TELEGRAM_BOT_TOKEN` | Yes | `<bot_id>:<secret>` (never logged). Enforces a local exclusive single-poller file lease keyed by non-secret bot ID. |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | Yes | Exactly one positive private chat ID (`[1-9][0-9]{0,19}`). Pairing stays in `h-mesh`; group chats, lists, bots, and edited messages are rejected/ignored silently. |
+| `XDG_STATE_HOME` / `HOME` | No | Private `0700` state directory root (`$XDG_STATE_HOME/h-ui/telegram-office/`). Files are written atomically with `0600` permissions; symlinks and corrupt checkpoints fail closed. |
+| `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub for offline tests/demos (defaults to `https://api.telegram.org`). |
+| `TELEGRAM_VOICE_HELPER` | No | Absolute path to a trusted local Python renderer. Must be set together with `TELEGRAM_VOICE_DIR` (partial or invalid paths exit `2`). |
+| `TELEGRAM_VOICE_DIR` | No | Absolute path to the renderer's existing working directory. Set together with `TELEGRAM_VOICE_HELPER`. |
+| `H_UI_OFFICE_PARTICIPANT` | No | Leave unset or set to `api`. Dedicated signed participant mailboxes are outside this client. |
+
+### Exit Codes & Lifecycle
+
+- **`0`:** Clean shutdown (`SIGINT` / `SIGTERM` interrupts held long-polls and SSE streams promptly).
+- **`2`:** Invalid environment, non-operator/incompatible office, `401`/`403` auth failure, TLS/CA mismatch, or unsafe state directory (fail-fast; no retry).
+- **`1`:** Transient backend startup retries exhausted across the 30-second monotonic budget, duplicate poller lease conflict, or fatal Telegram/runtime error.
+
+## Persistent Keyboard & Commands
+
+Every keyboard row, inline action, and `setMyCommands` entry is gated on
+`GET /capabilities` (`grants.office_grants`, `grants.target_grants_by_port_type`,
+and `agent_details[].capabilities`). Unavailable controls and empty rows are
+omitted automatically.
+
+### Persistent Keyboard (up to 6 rows, capability-filtered)
+
+1. `🎯 Agent: <name>` (or `🎯 Choose agent`) — requires `agents_read`
+2. `📋 Overview` (`overview`/`agents_read`) · `🎫 Add ticket` (`board_write`)
+3. `⏯ Lifecycle` (`agents_admin`) · `➕ Hire` (`agents_admin` + `providers`)
+4. `🔔 Alerts` (`alerts`) · `📢 Broadcast` (`broadcast` + `Message`)
+5. `✨ New chat` (selected target has `contexts` + `supports_new_session`; hidden on `tmux`) · `📊 Usage` (`usage`)
+6. `🛠 Activity · On|Off` · `❓ Help` · `🙈 Hide menu` (`/menu` restores)
+
+### Registered Slash Commands
+
+| Command | Gate | Behaviour |
+| --- | --- | --- |
+| `/start`, `/help` | Always | Show office summary, commands, and persistent keyboard. |
+| `/menu` | Always | Restore the persistent keyboard (`🙈 Hide menu` removes it). |
+| `/status` | Always | Show office identity, selected colleague config (`cli`, `provider`, `model`, `effort`, `accounts`), queue depths (`ingress`, `egress`, `dead`), `stalled` / `delivery_unverified` warnings, Activity, and active turn status. |
+| `/agents [name]` | `agents_read` | Paginated `<= 64 B` inline picker of colleague agents (`headless`, `openshell`, `tmux`) with presence, `paused`, and `unverified` markers. |
+| `/overview` | `overview` / `agents_read` (+ `board_read` for active task) | Roster summary with presence, safe model/CLI config, and each agent's current `doing[0]` ticket title when `board_read` is granted. |
+| `/board [all\|agent]` | `board_read` | Read-only `doing`, `todo` (up to 10), `hold`, and `done` count for the selected agent or whole office. |
+| `/ticket [agent]` (`/addticket`) | `board_write` | Multi-step wizard (agent → title → nonblank description, `-` copies title → optional single-line priority) → **single-use confirmation** bound to revision. |
+| `/lifecycle` | `agents_admin` | Pick colleague → **Pause / Resume** (single-use confirm; `↩ Undo` opens a fresh confirm) or **Retire** (eligible colleagues only; excludes infrastructure, selected, and in-flight targets; requires exact case-sensitive typed name + separate single-use confirm). |
+| `/hire` | `agents_admin` + `providers` | Multi-step wizard: validated name (rejects reserved/duplicate names) → CLI (`claude`/`codex`/`agy`/`grok`) → port type (`headless`/`openshell`/`tmux`) → discovered provider from `GET /providers` (names/models only; no free-text URLs/secrets) → optional model/effort (`headless`/`openshell` only) → **single-use confirmation**. |
+| `/broadcast [text]` | `broadcast` + `Message` | Exact message + explicit full-audience warning (every registered participant except sender receives a copy, including `host` which dead-letters plain messages; delivery may be `partial`; server cannot limit fan-out to a reviewed roster) → **single-use confirmation**. |
+| `/alerts` | `alerts` | Show recent watchdog alerts (`blocked`, `stalled`, `credential`); live alerts also push automatically. |
+| `/usage` | `usage` | Show office cost, per-agent input/output token counts and run counts when present, and `cost unknown` instead of `$0.0000` when price is missing or zero for an unpriced model (e.g. local vLLM / headless). |
+| `/delivery` | `deliveries` | Check custody of the latest journaled send or administrative write (`GET /deliveries/{stream_id}`). |
+| `/dead [agent\|host]` | `agents_read` | Inspect dead-letter queue metadata only (`position`, `valid`, `kind`, `source`, `destination`, `stream_id`, `size_bytes`), including `host` diagnostics after a broadcast. Never displays raw text, errors, or previews. |
+| `/new`, `/forget` | Target `contexts` + `supports_new_session` | Single-use confirmed local context rotation for `headless`/`openshell` targets only (`/forget` warns that previous server memory is not deleted). Hidden on `tmux`. |
+| `/history [agent]` | Target `contexts` + `supports_history` | Read-only turns from this pairing's own current locally generated context (never enumerates other clients' contexts). |
+| `/accounts` | Always | Read-only host CLI account names (`GET /capabilities` `accounts`) and per-colleague `tuning.accounts` (names only; no switching or hire account field). |
+| `/activity [on\|off]` | Always | Toggle live tool activity display (persisted across restarts). |
+| `/voice [on\|off]` | Local voice helper configured | Toggle local voice replies until restart (speech starts enabled when configured). |
+| `/cancel` | Always | On an active live (`headless`/`openshell`) turn with `cancel` grant, requests remote cancellation; on `tmux`, dismisses the local wait indicator only; otherwise cancels any open wizard or menu. |
+
+## Messaging, Live Runs, Recovery & Voice
+
+- **Leading `@agent <text>`:** Anchored to the start of a message only; sends a one-off prompt to `<agent>` without changing the sticky target.
+- **👀 Receipt invariant:** Best-effort `👀` reaction on the prompt message **only after validated `202` admission** (off the polling thread, even with Activity off; never on commands, buttons, errors, duplicates, or unauthorized chats).
+- **`headless` / `openshell` (live) turns:** Sent over the resumable envelope path (`Message.payload.{text,context}`). Only one open wait is allowed whenever either the open wait or the new target is a live (`headless`/`openshell`) agent (concurrent overlap is rejected without receipt or a second submission). Shows an inline `⏹ Stop` button (`POST /agents/{agent}/runs/{stream_id}/cancel`) and streams tool-name Activity from `GET /agents/{agent}/runs/stream?stream_id=...`. Final answers come **only** from the verified paired mailbox (`GET /agents/api/messages`).
+- **`tmux` turns:** Ordered follow-ups are accepted immediately; each supersedes the prior thinking bubble (`"Superseded. Later replies will appear separately."`) and moves the Activity watcher (`GET /agents/{agent}/activity/stream`, opened only while a wait is open) to the newest wait. No remote Stop button; the first verified `in_reply_to == stream_id` mailbox reply finishes the bubble (or a 120 s timeout shows `GET /deliveries/{stream_id}` status). Later and unsolicited messages arrive as standalone messages (`<agent>: ...`).
+- **Write & recovery safeguards:**
+  - Every confirmation is single-use, bound to owner, message ID, revision, target, and exact payload, and burned before I/O.
+  - Every write carries a fresh 32-hex `Idempotency-Key` (envelopes honor it for 24 hours; hire, retire, and board writes lack server idempotency).
+  - Lost `202` on chat sends never auto-resubmits; offers a single-use **`Retry safely (same key)`** button within 23 hours, clearing retry on `409` (reservation conflict = admission unknown).
+  - Hire, retire, and ticket creation **never** offer automatic replay or a retry button after an uncertain response — re-check `/overview`, `/agents`, or `/board`.
+  - `/events/stream` resumes with `Last-Event-ID`; `410 Gone` retains the **first** pre-snapshot `events_cursor` from `GET /agents` (including `null`, omitting both `after` and `Last-Event-ID`), reconciles roster/deliveries/mailbox/alerts, and resumes cleanly.
+- **Optional local voice replies:** Text is always delivered first. Only the first verified reply finishing an open prompt is spoken (up to 40 s timeout, 50 MiB cap, one worker + queue of 2, never retried). Commands, alerts, confirmations, errors, empty/unsolicited/late replies stay silent.
+
+## Explicitly Deferred or Dropped
+
+- **Deferred (CLI only for now):** Message attachments (inbound/outbound), board `PATCH`/`DELETE` (ticket edit/delete/reopen/hold), per-agent `/agents/{agent}/usage` drill-down, `/documents` upload/download, and `DELETE /agents/{agent}/contexts/{context}`.
+- **Dropped / CLI only:** `/watch` / `/unwatch` (legacy WS `:8081` pane tail), `/run` (`Command` envelope), `POST`/`DELETE /providers`, `/coops`, `/offices`, `/audit`, AG-UI second admission path, and `--insecure`.
+
+## Offline Verification & Demo
+
+```sh
+# Full offline suite (office engine, surface, confirmations, voice, fake h-mesh REST/SSE faults, fake Bot API)
+python3 -m tools.run_tests
+
+# End-to-end offline real-rendering transcript
+python3 -s tools/demo_telegram_office.py
+```
+
+## Still Unverified
+
+- Real supervisor handoff (`h-mesh` launcher), off-loopback TLS trust chain, and exclusive chat authorization for the shared `api` mailbox.
+- Live `h-mesh` `headless`/`openshell`/`tmux` reply timing, run cancellation races, retention `410` gaps, and host pause/resume/hire/retire/broadcast latency against a real office.
+- Real Telegram Bot API rendering, inline-button UX, and live rate limits (all tests run against loopback fakes).
