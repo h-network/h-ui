@@ -64,3 +64,20 @@ enum MeshThreads {
         .sorted { ($0.last?.ts ?? .distantPast) > ($1.last?.ts ?? .distantPast) }
     }
 }
+
+/// How much of the office feed the app keeps and shows. The server has no "newest N" query (only
+/// `after`, oldest first) but retains about the newest 1000, so one read is bounded by that.
+enum MeshFeedWindow {
+    static let first = 200
+    static let step = 200
+    static let retained = 1000
+
+    /// Appends `incoming` (oldest first) to `existing`, skipping what is already held by
+    /// (stream id, destination), and keeps only the newest `retained`.
+    static func merge(_ existing: [MeshMessage], _ incoming: [MeshMessage]) -> [MeshMessage] {
+        var seen = Set(existing.map(\.id))
+        var all = existing
+        for message in incoming where seen.insert(message.id).inserted { all.append(message) }
+        return all.count > retained ? Array(all.suffix(retained)) : all
+    }
+}

@@ -45,8 +45,11 @@ struct ConversationsView: View {
                 }
             }
             Divider()
-            Text("\(feed.messages.count) loaded messages · older ones are not shown")
-                .font(.caption2).foregroundStyle(.tertiary).padding(6)
+            HStack(spacing: 8) {
+                Text("Loaded messages only (last \(feed.messages.count))").font(.caption2).foregroundStyle(.tertiary)
+                if feed.hasOlder { Button("Load older") { feed.loadOlder() }.font(.caption2) }
+            }
+            .padding(6)
         }
     }
 

@@ -534,6 +534,11 @@ do {
     expect(threads.first { $0.participants == ["api", "lead"] }?.title == "You ↔ lead", "operator participant reads as You")
     expect(MeshThreads.group(all, matching: "bug").count == 2, "search matches message text, any case")
     expect(MeshThreads.group(all, matching: "reviewer").count == 1, "search matches a participant")
+    let merged = MeshFeedWindow.merge(Array(all.prefix(3)), Array(all.suffix(3)))
+    expect(merged.count == 5 && merged.map(\.cursor) == ["1-0", "2-0", "3-0", "4-0", "5-0"], "merge skips what is held, keeps order")
+    let many = try (0..<1200).compactMap { try msg("m\($0)", "a", "b", "2026-12-23T10:00:00Z", "x", cursor: "\($0)-0") }
+    let capped = MeshFeedWindow.merge([], many)
+    expect(capped.count == MeshFeedWindow.retained && capped.last?.streamID == "m1199" && capped.first?.streamID == "m200", "merge keeps the newest 1000")
     expect(MeshMessage(try JSON.parse(Data(#"{"cursor":"1","source":"a"}"#.utf8))) == nil, "a record without a stream id is skipped")
 }
 

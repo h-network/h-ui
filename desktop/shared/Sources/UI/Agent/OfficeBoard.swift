@@ -68,6 +68,7 @@ struct BoardView: View {
     @Bindable var board: BoardModel
     @State private var lane = TicketLane.doing
     @State private var open: MeshTicket?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,7 +79,8 @@ struct BoardView: View {
                 stacked
             }
         }
-        .task { await board.poll() }
+        // Polls only while the view is on screen and the app is in the foreground.
+        .task(id: scenePhase == .active) { if scenePhase == .active { await board.poll() } }
         .sheet(item: $open) { TicketSheet(ticket: $0) }
     }
 

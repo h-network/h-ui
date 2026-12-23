@@ -11,12 +11,17 @@ final class OfficeFeed {
     private(set) var roster: [MeshAgent]
     private(set) var syncedAt: Date?
     private(set) var connected = false
-    /// The office feed as loaded: oldest first, deduplicated by (stream id, destination).
-    private(set) var messages: [MeshMessage] = []
+    /// Every message read so far, oldest first, deduplicated by (stream id, destination), at most the
+    /// newest `MeshFeedWindow.retained`.
+    private(set) var loaded: [MeshMessage] = []
+    /// How many of the newest loaded messages the Conversations view uses; "Load older" raises it.
+    private(set) var shown = MeshFeedWindow.first
+    var messages: [MeshMessage] { Array(loaded.suffix(shown)) }
+    var hasOlder: Bool { loaded.count > shown }
     /// The conversation open in the Conversations view; kept here so it survives a section switch.
     var selectedThread: String?
     private(set) var deliveries: [String: String] = [:]
-    @ObservationIgnored private var known: Set<String> = []
+    @ObservationIgnored private var lastCursor: String?
     @ObservationIgnored private let client: MeshClient
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -41,18 +46,32 @@ final class OfficeFeed {
     /// Foreground again: take a fresh snapshot and reconnect.
     func resync() { start() }
 
+    func loadOlder() { shown += MeshFeedWindow.step }
+
     private func add(_ message: MeshMessage) {
-        guard known.insert(message.id).inserted else { return }
-        messages.append(message)
-        if messages.count > 3000 { messages.removeFirst(messages.count - 3000) }
+        let before = loaded.count
+        loaded = MeshFeedWindow.merge(loaded, [message])
+        if loaded.count != before || loaded.last == message { lastCursor = loaded.last?.cursor }
     }
 
-    /// Reads the whole retained feed (the server keeps about the newest 1000 records).
+    /// Reads what the office holds, at most `retained` messages (`GET /messages` only pages forward, so
+    /// a full read is one 1000-message page, plus a second only if the first was full). After a gap it
+    /// continues from the last cursor instead of starting over.
     private func loadMessages() async throws {
-        var cursor: String?
+        do {
+            try await readPages(after: lastCursor)
+        } catch where lastCursor != nil {
+            loaded = []
+            lastCursor = nil
+            try await readPages(after: nil)
+        }
+    }
+
+    private func readPages(after start: String?) async throws {
+        var cursor = start
         var fresh: [MeshMessage] = []
-        while true {
-            var query = [("limit", "1000")]
+        for _ in 0..<3 {
+            var query = [("limit", String(MeshFeedWindow.retained))]
             if let cursor { query.append(("after", cursor)) }
             let page = try await client.json("GET", "/messages", query: query)
             let items = (page["messages"]?.array ?? []).compactMap(MeshMessage.init)
@@ -60,9 +79,8 @@ final class OfficeFeed {
             guard !items.isEmpty, let next = page["next_cursor"]?.string else { break }
             cursor = next
         }
-        known = []
-        messages = []
-        fresh.forEach(add)
+        loaded = MeshFeedWindow.merge(loaded, fresh)
+        if let last = fresh.last { lastCursor = last.cursor }
     }
 
     /// Where a message is according to the office's custody records. Asked on demand; a settled answer is kept, the others are asked again.
