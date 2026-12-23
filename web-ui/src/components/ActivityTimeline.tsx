@@ -1,4 +1,3 @@
-/* Adapted from OpenBot (PolyForm Noncommercial 1.0.0), see NOTICE */
 import { For, Match, Show, Switch } from "solid-js";
 import {
   Check,
