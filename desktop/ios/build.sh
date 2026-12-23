@@ -37,6 +37,5 @@ xcrun --sdk "$sdk" swiftc $flags -target "$target" -O -parse-as-library $link \
 cp "$here/Resources/Info.plist" "$app/Info.plist"
 revision=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $revision" "$app/Info.plist"
-cp "$root/NOTICE" "$root/LICENSE" "$root/docs/THIRD-PARTY.md" "$app/"
 [ "$sdk" = iphonesimulator ] && codesign --force --sign - "$app"
 echo "$app"

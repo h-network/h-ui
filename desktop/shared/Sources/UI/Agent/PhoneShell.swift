@@ -92,10 +92,7 @@ struct PhoneStatusSheet: View {
             }
             .background(Platform.groupedBackground)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 4) {
-                    BrandWordmark()
-                    Text("PolyForm Noncommercial · H-Network").font(.caption2).foregroundStyle(.tertiary)
-                }
+                BrandWordmark()
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
                 .background(Platform.groupedBackground)

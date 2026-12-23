@@ -193,11 +193,7 @@ struct HUICommands: Commands {
                 .keyboardShortcut("d", modifiers: [.option, .command])
         }
 
-        CommandGroup(replacing: .help) {
-            Button("Third-Party Notices") {
-                if let url = Bundle.main.resourceURL?.appendingPathComponent("THIRD-PARTY.md") { NSWorkspace.shared.open(url) }
-            }
-        }
+        CommandGroup(replacing: .help) {}
     }
 
     private var memoryTitle: String {
@@ -222,14 +218,7 @@ struct HUICommands: Commands {
         func add(_ text: String) {
             body.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
         }
-        add("Native client for the H-Network h-agent.\n\n")
-        if let url = Bundle.main.resourceURL?.appendingPathComponent("NOTICE"),
-           let notice = try? String(contentsOf: url, encoding: .utf8) {
-            add(notice)
-        } else {
-            add("Licensed under the PolyForm Noncommercial License 1.0.0. See LICENSE.")
-        }
-        add("\nThe third-party register is under Help ▸ Third-Party Notices.")
+        add("Native client for the H-Network h-agent.")
         NSApp.orderFrontStandardAboutPanel(options: [.credits: body])
     }
 }

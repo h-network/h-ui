@@ -18,7 +18,7 @@ out="$here/build/xcode"
 bundle="${BUNDLE_ID:-nl.h-network.h-ui.dev}"
 
 rm -rf "$out"
-mkdir -p "$out/Assets.xcassets/AppIcon.appiconset" "$out/Resources"
+mkdir -p "$out/Assets.xcassets/AppIcon.appiconset"
 
 # Opaque 1024 icon for the asset catalog.
 xcrun --sdk macosx swiftc -o "$out/make_icon" "$root/desktop/macos/tools/make_icon.swift"
@@ -33,8 +33,6 @@ cat > "$out/Assets.xcassets/AppIcon.appiconset/Contents.json" <<'EOF'
   "info" : { "author" : "xcode", "version" : 1 }
 }
 EOF
-
-cp "$root/NOTICE" "$root/LICENSE" "$root/docs/THIRD-PARTY.md" "$out/Resources/"
 
 # Info.plist from the shared one, with the identity left to build settings.
 cp "$here/Resources/Info.plist" "$out/Info.plist"
@@ -65,7 +63,7 @@ def q(text):
 
 
 files = [(path, os.path.basename(path)) for path in sources if path]
-resources = [(f"{out}/Resources/{n}", n) for n in ("NOTICE", "LICENSE", "THIRD-PARTY.md")]
+resources = []
 catalog = (f"{out}/Assets.xcassets", "Assets.xcassets")
 plist = (f"{out}/Info.plist", "Info.plist")
 

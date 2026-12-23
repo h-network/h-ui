@@ -28,8 +28,6 @@
 	<string>15.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSHumanReadableCopyright</key>
-	<string>Copyright Halil Ibrahim Baysal / H-Network. PolyForm Noncommercial License 1.0.0.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSAppTransportSecurity</key>

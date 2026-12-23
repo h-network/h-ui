@@ -36,9 +36,6 @@ cp "$here/Resources/Info.plist" "$app/Contents/Info.plist"
 revision=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $revision" "$app/Contents/Info.plist"
 
-# Notices shown by About and the Help menu.
-cp "$root/NOTICE" "$root/LICENSE" "$root/docs/THIRD-PARTY.md" "$app/Contents/Resources/"
-
 # Dock icon from the pill logo.
 icons="$build/AppIcon.iconset"
 rm -rf "$icons"

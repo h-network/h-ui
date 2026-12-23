@@ -50,8 +50,6 @@
 	<string>H-UI talks to your h-agent on your local network. Nothing else on the network is contacted.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera scans the pairing QR code shown by your h-agent. Nothing is recorded or stored.</string>
-	<key>NSHumanReadableCopyright</key>
-	<string>Copyright Halil Ibrahim Baysal / H-Network. PolyForm Noncommercial License 1.0.0.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

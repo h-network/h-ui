@@ -129,7 +129,7 @@ desktop/macos/build.sh --test     # compiles and runs the Swift self-test
 open desktop/macos/build/H-UI.app
 ```
 
-`build.sh` calls `swiftc` directly (no Xcode project), targets macOS 15 on the building Mac's architecture, renders the Dock icon (the pill mascot on the H-Network navy), copies the notices and applies an **ad-hoc** code signature, which arm64 requires to run. It uses no signing identity and does no notarisation. A rebuild changes the code hash, so macOS may ask once more for Keychain access.
+`build.sh` calls `swiftc` directly (no Xcode project), targets macOS 15 on the building Mac's architecture, renders the Dock icon (the pill mascot on the H-Network navy), applies an **ad-hoc** code signature, which arm64 requires to run. It uses no signing identity and does no notarisation. A rebuild changes the code hash, so macOS may ask once more for Keychain access.
 
 ### Trying it without an agent
 
