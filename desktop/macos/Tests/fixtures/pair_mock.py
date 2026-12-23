@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Disposable loopback fixture for native pairing. No h-agent install required."""
 import argparse
 import hashlib
