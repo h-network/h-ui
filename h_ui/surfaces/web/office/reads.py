@@ -1,5 +1,6 @@
 """Grant-gated views. The office feed is deliberately separate from private chat."""
 from collections import deque
+from datetime import datetime
 import hashlib
 import re
 import secrets
@@ -24,6 +25,16 @@ def limit(query):
 
 def _age(value):
     return value if type(value) is int and 0 <= value < 2**53 else None
+
+
+def _timestamp(value):
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        return None
+    return value if parsed.tzinfo is not None else None
 
 
 def alert(row):
@@ -73,6 +84,14 @@ def ticket(item):
     check(matches(ID, item.get("id")))
     result = {k: text(item.get(k)) for k in ("id", "status", "title", "description")}
     result["priority"] = text(item.get("priority")) or None
+    outcome = item.get("outcome")
+    result["outcome"] = outcome if outcome in ("completed", "passed", "failed", "cancelled") else None
+    for field in ("created_ts", "started_ts", "held_ts", "done_ts"):
+        result[field] = _timestamp(item.get(field))
+    result["created_by"] = text(item.get("created_by"), 63) or None
+    related = item.get("related")
+    result["related"] = ([text(value, 120) for value in related[:8] if isinstance(value, str)]
+                         if isinstance(related, list) else [])
     result["notes"] = [dict(text=text(n.get("text"), 2000), ts=text(n.get("ts"), 64))
                        for n in rows(item, "notes")] if item.get("notes") else []
     return result
