@@ -22,12 +22,51 @@ def limit(query):
     return int(n)
 
 
+def _age(value):
+    return value if type(value) is int and 0 <= value < 2**53 else None
+
+
 def alert(row):
-    kind = row.get("kind")
-    if kind in ("stalled", "blocked", "credential"):
-        aid = row.get("alert_id")
-        return dict(kind=kind, alert_id=aid if matches(ID, aid) else None,
-                    agent=row.get("agent") if name(row.get("agent")) else None, ts=text(row.get("ts"), 64))
+    """Shared REST/SSE watchdog projection. Keep account alerts independent of the roster."""
+    kind, aid = row.get("kind"), row.get("alert_id")
+    if aid is not None and not matches(ID, aid):
+        return None
+    data = dict(kind=kind, alert_id=aid, ts=text(row.get("ts"), 64))
+    if kind == "credential":
+        status = row.get("status")
+        if status not in ("absent", "unknown", "expired", "expiring", "present"):
+            return None
+        return dict(data, account=text(row.get("account"), 128), cli=text(row.get("cli"), 32),
+                    status=status, expires_ts=text(row.get("expires_ts"), 64) or None)
+    if not name(row.get("agent")):
+        return None
+    data["agent"] = row["agent"]
+    if kind == "blocked":
+        return dict(data, since=text(row.get("since"), 64), unconsumed_s=_age(row.get("unconsumed_s")))
+    if kind == "stalled":
+        data["ticket"] = text(row.get("ticket"), 512)
+        for field in ("doing_age_s", "no_activity_s", "no_output_s"):
+            data[field] = _age(row.get(field))
+        activity = row.get("last_activity_kind")
+        if activity in ("input", "tool", "output"):
+            data["last_activity_kind"] = activity
+            tool = row.get("last_activity_tool")
+            if activity == "tool" and isinstance(tool, str) and re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", tool):
+                data["last_activity_tool"] = tool
+        return data
+
+
+def recent_alerts(items, count):
+    # Per read, independent of the SSE replay cache. Legacy IDs belong to /alerts only.
+    seen, recent = set(), deque(maxlen=count)
+    for row in items:
+        info = alert(row)
+        if info:
+            identity = info["alert_id"] or ("/alerts", row["cursor"])
+            if identity not in seen:
+                seen.add(identity)
+                recent.append(info)
+    return list(recent)
 
 
 def ticket(item):
@@ -61,8 +100,7 @@ class Views:
             return dict(coops=self.coops())
         if action == "alerts":
             require(query.keys() <= {"limit"})
-            return dict(alerts=list(deque((a for item in self.api.drain("/alerts") if (a := alert(item))),
-                                          maxlen=limit(query))))
+            return dict(alerts=recent_alerts(self.api.drain("/alerts"), limit(query)))
         if action == "board":
             require(query.keys() <= {"agent"})
             return dict(agents=self.board(query.get("agent")))
