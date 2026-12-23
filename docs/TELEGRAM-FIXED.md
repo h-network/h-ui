@@ -1,7 +1,7 @@
 # Run the fixed-session Telegram client
 
 Use Python 3.10+ and the single-session h-agent service at `431ae3a`.
-The client has no third-party runtime dependencies. The host can start
+The client has no runtime dependencies beyond the Python standard library. The host can start
 it with `h-agent serve --client telegram SESSION` and owns its shutdown.
 Keep one poller per bot.
 
