@@ -37,6 +37,11 @@ struct AdaptiveMain: View {
                         ConversationsView(feed: feed)
                             .tabItem { Label("Feed", systemImage: "text.bubble") }.tag(OfficeSection.conversations)
                     }
+                    if let feed = model.officeFeed {
+                        NavigationStack { AlertsView(feed: feed).navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline) }
+                            .tabItem { Label("Alerts", systemImage: "bell.badge") }.tag(OfficeSection.alerts)
+                            .badge(feed.unreadAlerts)
+                    }
                     NavigationStack {
                         BoardView(board: board).navigationTitle("Ticket Board").navigationBarTitleDisplayMode(.inline)
                     }
@@ -70,6 +75,8 @@ struct MainView: View {
                     BoardView(board: board)
                 } else if model.office != nil, model.section == .conversations, let feed = model.officeFeed {
                     ConversationsView(feed: feed)
+                } else if model.office != nil, model.section == .alerts, let feed = model.officeFeed {
+                    AlertsView(feed: feed)
                 } else {
                     ConversationView(model: model)
                 }

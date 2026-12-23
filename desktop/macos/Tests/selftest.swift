@@ -542,6 +542,17 @@ do {
     expect(MeshMessage(try JSON.parse(Data(#"{"cursor":"1","source":"a"}"#.utf8))) == nil, "a record without a stream id is skipped")
 }
 
+// MARK: Office alerts
+
+do {
+    let a = MeshAlert(try JSON.parse(Data(#"{"alert_id":"abc","cursor":"5-0","ts":"2026-12-23T10:00:00Z","kind":"stalled","agent":"coder","text":"18 queued"}"#.utf8)), source: "events")
+    expect(a?.id == "abc" && a?.kind == "stalled" && a?.agent == "coder" && a?.text == "18 queued", "alert with an id")
+    let old = MeshAlert(try JSON.parse(Data(#"{"cursor":"7-0","type":"blocked","message":"waiting"}"#.utf8)), source: "alerts")
+    expect(old?.id == "alerts|7-0" && old?.kind == "blocked" && old?.text == "waiting", "an old alert is keyed by stream and cursor")
+    expect(MeshAlert(try JSON.parse(Data(#"{"kind":"stalled"}"#.utf8)), source: "events") == nil, "no id and no cursor is skipped")
+    expect(MeshAlert(try JSON.parse(Data(#"{"alert_id":"x"}"#.utf8)), source: "events")?.kind == "alert", "unknown kind has a plain label")
+}
+
 // MARK: Connection rows
 
 expect(CertificatePin.short(String(repeating: "ab", count: 32)) == "abababab…abab", "short fingerprint")

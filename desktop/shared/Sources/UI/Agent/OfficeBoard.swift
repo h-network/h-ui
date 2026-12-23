@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum OfficeSection: String, CaseIterable, Identifiable {
-    case chat, conversations, board
+    case chat, conversations, alerts, board
     var id: String { rawValue }
     var title: String {
         switch self {
         case .chat: return "Chat"
         case .conversations: return "Conversations"
+        case .alerts: return "Alerts"
         case .board: return "Ticket Board"
         }
     }
@@ -14,6 +15,7 @@ enum OfficeSection: String, CaseIterable, Identifiable {
         switch self {
         case .chat: return "bubble.left.and.bubble.right"
         case .conversations: return "text.bubble"
+        case .alerts: return "bell.badge"
         case .board: return "rectangle.split.3x1"
         }
     }

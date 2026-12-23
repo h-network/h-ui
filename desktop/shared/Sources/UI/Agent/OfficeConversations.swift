@@ -151,3 +151,38 @@ struct DeliveryChip: View {
         }
     }
 }
+
+/// Watchdog alerts, newest first. Read-only; opening the view marks what is listed as seen.
+struct AlertsView: View {
+    let feed: OfficeFeed
+
+    var body: some View {
+        List(feed.alerts) { alert in
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(alert.kind).font(.caption2.weight(.semibold)).foregroundStyle(color(alert.kind))
+                        .padding(.horizontal, 7).padding(.vertical, 2).background(color(alert.kind).opacity(0.15), in: Capsule())
+                    if let agent = alert.agent { Text(agent).font(.callout.weight(.semibold)) }
+                    Spacer()
+                    if let ts = alert.ts { Text(BoardView.ago(ts)).font(.caption2).foregroundStyle(.tertiary) }
+                }
+                if let text = alert.text { Text(text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+            }
+            .padding(.vertical, 3)
+            .accessibilityElement(children: .combine)
+        }
+        .listStyle(.plain)
+        .overlay {
+            if feed.alerts.isEmpty { Text("No alerts").font(.callout).foregroundStyle(.tertiary) }
+        }
+        .task(id: feed.alerts.count) { feed.markAlertsRead() }
+    }
+
+    private func color(_ kind: String) -> Color {
+        switch kind {
+        case "blocked": return .red
+        case "stalled": return .orange
+        default: return .secondary
+        }
+    }
+}

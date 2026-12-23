@@ -36,6 +36,11 @@ struct OfficeSections: View {
                                 Image(systemName: section.symbol).frame(width: 20)
                                 Text(section == .chat ? "Chat with \(model.agentName)" : section.title)
                                 Spacer()
+                                if section == .alerts, let unread = model.officeFeed?.unreadAlerts, unread > 0 {
+                                    Text("\(unread)").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                                        .padding(.horizontal, 6).padding(.vertical, 1).background(.red, in: Capsule())
+                                        .accessibilityLabel("\(unread) new alerts")
+                                }
                                 if model.section == section { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
                             }
                             .font(.callout.weight(model.section == section ? .semibold : .regular))

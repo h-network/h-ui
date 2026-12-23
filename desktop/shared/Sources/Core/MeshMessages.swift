@@ -81,3 +81,34 @@ enum MeshFeedWindow {
         return all.count > retained ? Array(all.suffix(retained)) : all
     }
 }
+
+/// A watchdog alert (`GET /alerts`, `/events/stream` `alert` frame). The record's fields are not
+/// documented beyond `alert_id`, so each one is optional and read from the names it is likely to use;
+/// nothing unknown is shown.
+struct MeshAlert: Identifiable, Equatable {
+    let id: String
+    let cursor: String?
+    let ts: Date?
+    let kind: String
+    let agent: String?
+    let text: String?
+
+    /// `source` says which stream the record came from: an alert with no `alert_id` is only unique
+    /// by (stream, cursor), and one may arrive twice across streams.
+    init?(_ json: JSON, source: String) {
+        guard json.pairs != nil else { return nil }
+        let cursor = json["cursor"]?.string
+        if let id = json["alert_id"]?.string, !id.isEmpty {
+            self.id = id
+        } else if let cursor {
+            self.id = source + "|" + cursor
+        } else {
+            return nil
+        }
+        self.cursor = cursor
+        ts = json["ts"]?.string.flatMap(Dates.parse)
+        kind = [json["kind"], json["type"], json["alert"]].compactMap { $0?.string }.first(where: { !$0.isEmpty }) ?? "alert"
+        agent = json["agent"]?.string
+        text = [json["text"], json["message"], json["detail"], json["reason"]].compactMap { $0?.string }.first(where: { !$0.isEmpty })
+    }
+}

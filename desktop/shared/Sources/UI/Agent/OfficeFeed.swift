@@ -21,6 +21,13 @@ final class OfficeFeed {
     /// The conversation open in the Conversations view; kept here so it survives a section switch.
     var selectedThread: String?
     private(set) var deliveries: [String: String] = [:]
+    /// Alerts newest first, deduplicated by `alert_id` (or by stream and cursor when an old one has none).
+    private(set) var alerts: [MeshAlert] = []
+    /// How many alerts had been seen when the Alerts view was last open; the badge counts the ones after.
+    private(set) var alertsRead = 0
+    var unreadAlerts: Int { max(0, alerts.count - alertsRead) }
+    @ObservationIgnored private var alertIDs: Set<String> = []
+    @ObservationIgnored private var alertsPrimed = false
     @ObservationIgnored private var lastCursor: String?
     @ObservationIgnored private let client: MeshClient
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -45,6 +52,32 @@ final class OfficeFeed {
 
     /// Foreground again: take a fresh snapshot and reconnect.
     func resync() { start() }
+
+    /// The Alerts view is on screen: everything so far counts as seen.
+    func markAlertsRead() { alertsRead = alerts.count }
+
+    private func add(alert: MeshAlert) {
+        guard alertIDs.insert(alert.id).inserted else { return }
+        alerts.insert(alert, at: alerts.firstIndex { ($0.ts ?? .distantPast) < (alert.ts ?? .distantPast) } ?? alerts.endIndex)
+        if alerts.count > MeshFeedWindow.retained { alerts.removeLast() }
+        // Insertion in the middle (an older alert arriving late) must not turn a read alert into an unread one.
+        if !alertsPrimed { alertsRead = alerts.count }
+    }
+
+    /// Reads what the office holds. Alerts present when the app connects are not "new".
+    private func loadAlerts() async throws {
+        var cursor: String?
+        for _ in 0..<3 {
+            var query = [("limit", String(MeshFeedWindow.retained))]
+            if let cursor { query.append(("after", cursor)) }
+            let page = try await client.json("GET", "/alerts", query: query)
+            let items = (page["alerts"]?.array ?? []).compactMap { MeshAlert($0, source: "alerts") }
+            items.forEach { add(alert: $0) }
+            guard !items.isEmpty, let next = page["next_cursor"]?.string else { break }
+            cursor = next
+        }
+        alertsPrimed = true
+    }
 
     func loadOlder() { shown += MeshFeedWindow.step }
 
@@ -106,10 +139,12 @@ final class OfficeFeed {
                 syncedAt = Date()
                 let cursor = snapshot["events_cursor"]?.string
                 try await loadMessages()
+                try await loadAlerts()
                 for try await frame in client.stream("/events/stream", query: cursor.map { [("after", $0)] } ?? []) {
                     connected = true
                     delay = 1
                     if frame.event == "presence" { apply(presence: frame.data) }
+                    if frame.event == "alert", let alert = MeshAlert(frame.data, source: "events") { add(alert: alert) }
                     if frame.event == "message", let message = MeshMessage(frame.data) { add(message) }
                 }
             } catch is CancellationError {
