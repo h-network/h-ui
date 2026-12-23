@@ -24,4 +24,10 @@ enum Preferences {
         get { UserDefaults.standard.string(forKey: "lastPin") ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: "lastPin") }
     }
+
+    /// The office colleague the window last had open. Not secret.
+    static var lastColleague: String {
+        get { UserDefaults.standard.string(forKey: "lastColleague") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "lastColleague") }
+    }
 }

@@ -92,6 +92,8 @@ final class AppModel {
     private(set) var agentName = "h-agent"
     /// Set when the server is an h-mesh office.
     private(set) var office: OfficeInfo?
+    /// Live roster and presence of the office, when connected to one.
+    private(set) var officeFeed: OfficeFeed?
 
     var pillState: PillState {
         if case .failed = phase { return .error }
@@ -174,7 +176,8 @@ final class AppModel {
             await old?.shutdown()
             guard current == generation else { return }
             do {
-                let probe = try await BackendProbe.make(server: profile.server, token: profile.token, pin: profile.pin)
+                let probe = try await BackendProbe.make(server: profile.server, token: profile.token, pin: profile.pin,
+                                                        agent: Preferences.lastColleague.isEmpty ? nil : Preferences.lastColleague)
                 let backend = probe.backend
                 let caps = try await backend.discover()
                 let store = try StateStore(directory: ProfileStore.stateDirectory(),
@@ -188,7 +191,14 @@ final class AppModel {
                 guard current == generation else { await started.shutdown(); return }
                 controller = started
                 office = probe.office
-                agentName = probe.office?.lead.name ?? "h-agent"
+                officeFeed?.stop()
+                officeFeed = nil
+                if let client = probe.client, let info = probe.office {
+                    let feed = OfficeFeed(client: client, roster: info.roster)
+                    feed.start()
+                    officeFeed = feed
+                }
+                agentName = probe.agent?.name ?? "h-agent"
                 chat.snapshot = initial
                 chat.recover(started.recovery)
                 history.fetch = { limit, before in try await started.history(limit: limit, before: before) }
@@ -271,7 +281,16 @@ final class AppModel {
         }
     }
 
+    /// Opens a direct chat with another colleague of the office: the same conversation view, one colleague at a time.
+    func openChat(with name: String) {
+        guard office != nil, name != agentName else { return }
+        Preferences.lastColleague = name
+        connect()
+    }
+
     func forget() {
+        officeFeed?.stop()
+        officeFeed = nil
         ProfileStore.forget()
         profile = nil
         generation += 1

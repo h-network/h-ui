@@ -65,6 +65,9 @@ final class SnapshotDriver {
         case "host": model.showHost = on; finish(after: 0.8)
         case "connect": model.showConnect = on; finish(after: 0.8)
         case "scrollup": model.scrollAwayRequest += 1; finish(after: 0.8)
+        case "chat":
+            model.openChat(with: argument)
+            finish(after: 3)
         case "steps":
             for entry in model.chat.entries.reversed() { if case .assistant(let turn) = entry { model.chat.toggleSteps(turn.turnID); break } }
             finish(after: 0.6)

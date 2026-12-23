@@ -125,8 +125,8 @@ struct MeshAgent: Equatable {
     let portType: String
     let cli: String?
     let model: String?
-    let presence: String
-    let paused: Bool
+    var presence: String
+    var paused: Bool
 
     var isColleague: Bool { !["api", "host", "relay", "switch", "watchdog", "office"].contains(name) && ["headless", "tmux", "openshell"].contains(portType) }
 

@@ -29,7 +29,7 @@ enum Brand {
 
 /// What the right half of the pill says.
 enum PillState {
-    case idle, working, done, stalled, error
+    case idle, working, done, stalled, error, unknown
 
     var tokens: PillTokens {
         switch self {
@@ -38,6 +38,7 @@ enum PillState {
         case .done: return PillTokens(top: 0x72f5bc, mid: 0x22c55e, bottom: 0x0f7a38, bounce: 0xb3ffd9)
         case .stalled: return PillTokens(top: 0xffd073, mid: 0xff9f0a, bottom: 0xad5d00, bounce: 0xffe2a6)
         case .error: return PillTokens(top: 0xff8c85, mid: 0xff453a, bottom: 0xa61b14, bounce: 0xffb8b3)
+        case .unknown: return PillTokens(top: 0xc7c7cc, mid: 0x8e8e93, bottom: 0x48484a, bounce: 0xe5e5ea)
         }
     }
 

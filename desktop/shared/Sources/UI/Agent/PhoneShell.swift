@@ -16,7 +16,21 @@ struct PhoneMainView: View {
                         Button { model.showStatus = true } label: { Image(systemName: "sidebar.left") }
                             .accessibilityLabel("Status and controls")
                     }
-                    ToolbarItem(placement: .principal) { Title(model: model) }
+                    ToolbarItem(placement: .principal) {
+                        if let feed = model.officeFeed {
+                            Menu {
+                                ForEach(feed.colleagues, id: \.name) { agent in
+                                    Button { model.openChat(with: agent.name) } label: {
+                                        Label("\(agent.name) · \(agent.presenceWord)", systemImage: agent.name == model.agentName ? "checkmark" : "person")
+                                    }
+                                }
+                            } label: { Title(model: model) }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Choose a colleague to talk to")
+                        } else {
+                            Title(model: model)
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button { model.openConnect() } label: { Label("Pair new device / Edit connection…", systemImage: "qrcode.viewfinder") }
@@ -69,6 +83,7 @@ struct PhoneStatusSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     AgentCard(model: model)
+                    OfficeRoster(model: model)
                     if model.chat.snapshot?.activityEnabled != false { ActivityBottle(model: model) }
                     UsageSection(model: model)
                     Controls(model: model)

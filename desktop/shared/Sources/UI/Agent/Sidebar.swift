@@ -10,6 +10,7 @@ struct StatusSidebar: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 AgentCard(model: model)
+                OfficeRoster(model: model)
                 if model.showActivityBottle, model.chat.snapshot?.activityEnabled != false {
                     ActivityBottle(model: model)
                 }
@@ -104,7 +105,7 @@ private struct StateChip: View {
         case .working:
             let count = model.bottleSteps.count
             return "Working · \(count) pill\(count == 1 ? "" : "s")"
-        case .idle, .done: return "Idle"
+        case .idle, .done, .unknown: return "Idle"
         case .stalled: return "Check status"
         case .error:
             if case .failed(let state) = model.phase { return state.title }

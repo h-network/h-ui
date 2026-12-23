@@ -200,20 +200,25 @@ enum BackendProbe {
         let backend: AgentBackend
         /// Set for an h-mesh office; nil for a single h-agent.
         let office: OfficeInfo?
+        /// The office connection, for roster and live presence.
+        let client: MeshClient?
+        /// The colleague this session talks to.
+        let agent: MeshAgent?
     }
 
     /// Asks the server what it is: `GET /capabilities` answers `backend: "mesh"` for an office. Anything
     /// else is treated as a single h-agent.
-    static func make(server: URL, token: String, pin: String?) async throws -> Result {
+    static func make(server: URL, token: String, pin: String?, agent preferred: String? = nil) async throws -> Result {
         let client = try MeshClient(server: server, token: token, pin: pin)
         if let capabilities = try await MeshCapabilities.read(client) {
             let roster = MeshAgent.roster(try await client.json("GET", "/agents"))
             guard let lead = MeshAgent.lead(roster) else {
                 throw ControllerError("invalid_response", "The office has no colleague to talk to.")
             }
-            return Result(backend: HMeshBackend(client: client, agent: lead, capabilities: capabilities),
-                          office: OfficeInfo(name: capabilities.office, roster: roster, lead: lead))
+            let chosen = roster.first { $0.name == preferred && $0.isColleague } ?? lead
+            return Result(backend: HMeshBackend(client: client, agent: chosen, capabilities: capabilities),
+                          office: OfficeInfo(name: capabilities.office, roster: roster, lead: lead), client: client, agent: chosen)
         }
-        return Result(backend: try HAgentBackend(server: server, token: token, pin: pin), office: nil)
+        return Result(backend: try HAgentBackend(server: server, token: token, pin: pin), office: nil, client: nil, agent: nil)
     }
 }
