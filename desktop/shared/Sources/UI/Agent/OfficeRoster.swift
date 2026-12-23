@@ -91,7 +91,14 @@ struct OfficeRoster: View {
             HStack(spacing: 10) {
                 HUIPill(material: .matte, cli: agent.cli, state: agent.pillState, face: false).frame(width: 34)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(agent.name).font(.callout.weight(selected ? .semibold : .regular))
+                    HStack(spacing: 6) {
+                        Text(agent.name).font(.callout.weight(selected ? .semibold : .regular))
+                        if agent.isLead {
+                            Text("LEAD").font(.caption2.weight(.bold)).foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        }
+                    }
                     Text([agent.cli, agent.presenceWord].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -103,7 +110,7 @@ struct OfficeRoster: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(agent.name), \(agent.presenceWord)\(selected ? ", open" : "")")
+            .accessibilityLabel("\(agent.name)\(agent.isLead ? ", lead" : ""), \(agent.presenceWord)\(selected ? ", open" : "")")
             .accessibilityHint(selected ? "" : "Opens a direct chat")
         }
     }

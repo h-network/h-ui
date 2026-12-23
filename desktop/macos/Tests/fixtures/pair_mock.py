@@ -95,8 +95,8 @@ class Fixture(BaseHTTPRequestHandler):
             return self.reply(200, dict(office="fixture/office", participant=None, kind="device",
                                         device_id=self.server.device_id, device_name=self.server.device_name, kinds=["Message"], api=1))
         if self.path == "/agents":
-            return self.reply(200, dict(agents=["lead"], events_cursor=None, agent_details=[
-                dict(agent="lead", port_type="headless", cli="claude", model=None, presence=dict(state="idle"), paused=False)]))
+            return self.reply(200, dict(agents=["lead"], lead="lead", events_cursor=None, agent_details=[
+                dict(agent="lead", port_type="headless", lead=True, cli="claude", model=None, presence=dict(state="idle"), paused=False)]))
         return self.reply(404, "not_found")
 
 

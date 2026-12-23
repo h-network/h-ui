@@ -485,10 +485,27 @@ do {
     let roster = MeshAgent.roster(agents)
     expect(roster.count == 5, "roster keeps every participant")
     expect(roster.filter(\.isColleague).map(\.name) == ["coder", "lead", "reviewer"], "api and host are not colleagues")
-    expect(MeshAgent.lead(roster)?.name == "lead", "the lead is the colleague named lead")
+    expect(MeshAgent.lead(roster)?.name == "coder", "with no lead flag, a colleague named lead is not special: the first colleague")
     expect(MeshAgent.lead(roster.filter { $0.name != "lead" })?.name == "coder", "otherwise the first colleague")
     expect(MeshAgent.lead(roster.filter { !$0.isColleague }) == nil, "no colleague, no lead")
     expect(roster.first { $0.name == "reviewer" }?.paused == true && roster.first { $0.name == "lead" }?.presence == "working", "presence and paused are read")
+}
+
+do {
+    // The office names its lead; it need not be called "lead" and may be a tmux colleague.
+    let flagged = try JSON.parse(Data(#"""
+    {"agents":["coder","lead","pane"],"lead":"pane","agent_details":[
+     {"agent":"coder","port_type":"headless","lead":false,"presence":{"state":"idle"}},
+     {"agent":"lead","port_type":"headless","lead":false,"presence":{"state":"idle"}},
+     {"agent":"pane","port_type":"tmux","lead":true,"presence":{"state":"working"}}]}
+    """#.utf8))
+    let roster = MeshAgent.roster(flagged)
+    expect(MeshAgent.lead(roster)?.name == "pane", "the office's lead flag wins over a colleague named lead")
+    expect(roster.filter(\.isLead).map(\.name) == ["pane"], "only the flagged agent carries the lead badge")
+    let topLevelOnly = MeshAgent.roster(try JSON.parse(Data(#"{"lead":"reviewer","agent_details":[{"agent":"coder","port_type":"headless"},{"agent":"reviewer","port_type":"headless"}]}"#.utf8)))
+    expect(MeshAgent.lead(topLevelOnly)?.name == "reviewer", "the top-level lead name is enough")
+    let apiLead = MeshAgent.roster(try JSON.parse(Data(#"{"lead":"host","agent_details":[{"agent":"host","port_type":"office"},{"agent":"coder","port_type":"headless"}]}"#.utf8)))
+    expect(MeshAgent.lead(apiLead)?.name == "coder", "a flagged non-colleague is skipped; fall back to the first colleague")
 }
 
 // MARK: Board

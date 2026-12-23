@@ -158,20 +158,25 @@ struct MeshAgent: Equatable {
     let model: String?
     var presence: String
     var paused: Bool
+    /// The office's own lead flag (`lead` in `agent_details`, and the top-level `lead` name). Never inferred from the name.
+    var isLead = false
 
     var isColleague: Bool { !["api", "host", "relay", "switch", "watchdog", "office"].contains(name) && ["headless", "tmux", "openshell"].contains(portType) }
 
     static func roster(_ data: JSON) -> [MeshAgent] {
-        (data["agent_details"]?.array ?? []).compactMap { entry in
+        let named = data["lead"]?.string
+        return (data["agent_details"]?.array ?? []).compactMap { entry in
             guard let name = entry["agent"]?.string, let port = entry["port_type"]?.string else { return nil }
-            return MeshAgent(name: name, portType: port, cli: entry["cli"]?.string, model: entry["model"]?.string,
-                             presence: entry["presence"]?["state"]?.string ?? "unknown", paused: entry["paused"]?.bool == true)
+            var agent = MeshAgent(name: name, portType: port, cli: entry["cli"]?.string, model: entry["model"]?.string,
+                                  presence: entry["presence"]?["state"]?.string ?? "unknown", paused: entry["paused"]?.bool == true)
+            agent.isLead = entry["lead"]?.bool == true || (named != nil && named == name)
+            return agent
         }
     }
 
-    /// The persistent colleague the app opens on: one named `lead` if there is one, else the first.
+    /// The persistent colleague the app opens on: the one the office flags as lead, else the first colleague.
     static func lead(_ roster: [MeshAgent]) -> MeshAgent? {
         let colleagues = roster.filter(\.isColleague)
-        return colleagues.first { $0.name == "lead" } ?? colleagues.first
+        return colleagues.first(where: \.isLead) ?? colleagues.first
     }
 }
