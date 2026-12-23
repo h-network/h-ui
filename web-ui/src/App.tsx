@@ -1,0 +1,3509 @@
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
+import { createStore, produce } from "solid-js/store";
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Clock,
+  Command,
+  Copy,
+  Monitor,
+  Moon,
+  PanelLeft,
+  RotateCw,
+  Search,
+  SlidersHorizontal,
+  Square,
+  Sun,
+  X,
+} from "lucide-solid";
+import { ActivityTimeline } from "./components/ActivityTimeline";
+import {
+  AgentAvatar,
+  SplitPillMascot,
+  type AvatarMood,
+} from "./components/AgentAvatar";
+import { HNetworkPillLogo } from "./components/BrandMarks";
+import {
+  CommandPalette,
+  type PaletteCommand,
+} from "./components/CommandPalette";
+import {
+  ComposerQuickRow,
+  type ComposerMenuKind,
+} from "./components/ComposerQuickRow";
+import { IntegratedComposer } from "./components/IntegratedComposer";
+import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
+import { HistoryDrawer, PillLoader } from "./components/HistoryDrawer";
+import {
+  ExchangeStageTab,
+  HistoryTimelineTab,
+} from "./components/HistoryStageView";
+import {
+  HighlightedCode,
+  MermaidSvgView,
+  RichContent,
+  TablePreview,
+  UnifiedDiffPreview,
+} from "./components/RichContent";
+import { copyText } from "./lib/clipboard";
+import {
+  classifyStep,
+  formatStepCount,
+  summarizeSteps,
+} from "./lib/activity";
+import {
+  BUSY_EXTERNAL_TEXT,
+  BUSY_OWN_TEXT,
+  MAX_ACTIVITY_STEPS,
+  SESSION_EXPIRED_TEXT,
+  UNCERTAIN_TEXT,
+  createGatewayClient,
+  randomHex32,
+} from "./lib/gateway";
+import { parseMermaidFlowchart, parseUnifiedDiff } from "./lib/markdown";
+import {
+  historyExchangeKey,
+  type ActivityStep,
+  type AssistantTurnEntry,
+  type BannerItem,
+  type ChatSnapshot,
+  type ConnectionItem,
+  type ExpandedBlockState,
+  type HistoryExchange,
+  type MascotStyle,
+  type SnapshotResponse,
+  type StageTab,
+  type StatusCheckResult,
+  type ThemeMode,
+  type TimelineEntry,
+  type ToastItem,
+  type TurnTerminalPayload,
+  type UsagePayload,
+} from "./lib/types";
+
+const MAX_EXTRA_STAGE_TABS = 6;
+
+const RECONNECT_BASE_MS = 1000;
+const RECONNECT_MAX_MS = 30000;
+
+const SUGGESTIONS = [
+  {
+    icon: "✦",
+    tone: "sky",
+    title: "Summarize workspace",
+    desc: "Inspect active files, git status, and key structure",
+    prompt: "Summarize the current workspace and recent changes.",
+  },
+  {
+    icon: "✓",
+    tone: "ok",
+    title: "Status table & flow",
+    desc: "Generate a structured readiness table and Mermaid flowchart",
+    prompt:
+      "Create a concise markdown status table and a mermaid flowchart of the current pipeline.",
+  },
+  {
+    icon: "↗",
+    tone: "warm",
+    title: "Audit config & tests",
+    desc: "Check runtime defaults and summarize verification checks",
+    prompt: "Check the current runtime configuration and summarize test status.",
+  },
+  {
+    icon: "⚙",
+    tone: "vio",
+    title: "Inspect host posture",
+    desc: "Review startup profile, MCP injection, and history recall limits",
+    prompt: "Inspect the current host settings and explain active limits.",
+  },
+];
+
+function nowClock(): string {
+  const d = new Date();
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function nowStepClock(): string {
+  const d = new Date();
+  return d.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+export function App() {
+  const [connections, setConnections] = createSignal<ConnectionItem[]>([]);
+  const [activeConnId, setActiveConnId] = createSignal<string | null>(null);
+  const [snapshot, setSnapshot] = createSignal<ChatSnapshot | null>(null);
+  const [statusLabel, setStatusLabel] = createSignal("Connecting…");
+  const [statusTone, setStatusTone] = createSignal<
+    "ready" | "connecting" | "expired"
+  >("connecting");
+  const [streamConnected, setStreamConnected] = createSignal(false);
+  const [sessionExpired, setSessionExpired] = createSignal(false);
+  const [activeTurnId, setActiveTurnId] = createSignal<string | null>(null);
+
+  const [entries, setEntries] = createStore<TimelineEntry[]>([]);
+  const [banners, setBanners] = createStore<BannerItem[]>([]);
+  const [toasts, setToasts] = createStore<ToastItem[]>([]);
+
+  const [draft, setDraft] = createSignal("");
+  const [pinnedToBottom, setPinnedToBottom] = createSignal(true);
+  const [unreadStreamCount, setUnreadStreamCount] = createSignal(0);
+  const [themeMode, setThemeMode] = createSignal<ThemeMode>("system");
+  const [mascotStyle, setMascotStyle] = createSignal<MascotStyle>("pill");
+  const [recentSuccess, setRecentSuccess] = createSignal(false);
+  const [popoverOpen, setPopoverOpen] = createSignal(false);
+  const [composerMenu, setComposerMenu] = createSignal<ComposerMenuKind>(null);
+  const [popCliFilter, setPopCliFilter] = createSignal("");
+  const [popModelFilter, setPopModelFilter] = createSignal("");
+  const [popEffortFilter, setPopEffortFilter] = createSignal("");
+
+  const [panelCollapsed, setPanelCollapsed] = createSignal(false);
+  const [panelSize, setPanelSize] = createSignal<"sm" | "md" | "lg">("md");
+  const [mobilePanelOpen, setMobilePanelOpen] = createSignal(false);
+  const [inspectorTab, setInspectorTab] = createSignal<InspectorTab>("settings");
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [expandedBlock, setExpandedBlock] =
+    createSignal<ExpandedBlockState | null>(null);
+  const [expandedMode, setExpandedMode] = createSignal<"preview" | "code">(
+    "preview",
+  );
+
+  // Usage & History panel state
+  const [usage, setUsage] = createSignal<UsagePayload | null>(null);
+  const [usageLoading, setUsageLoading] = createSignal(false);
+  const [usageError, setUsageError] = createSignal<string | null>(null);
+
+  const [historyRows, setHistoryRows] = createSignal<HistoryExchange[]>([]);
+  const [historyNextCursor, setHistoryNextCursor] = createSignal<string | null>(
+    null,
+  );
+  const [historyHasMore, setHistoryHasMore] = createSignal(false);
+  const [historyLoading, setHistoryLoading] = createSignal(false);
+  const [historyError, setHistoryError] = createSignal<string | null>(null);
+  const [historyCanReset, setHistoryCanReset] = createSignal(false);
+  const [historyLoadedOnce, setHistoryLoadedOnce] = createSignal(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = createSignal(false);
+  const [loadingOlderInChat, setLoadingOlderInChat] = createSignal(false);
+
+  const [stageTabs, setStageTabs] = createSignal<StageTab[]>([
+    { id: "chat", kind: "chat", title: "Chat" },
+  ]);
+  const [activeStageTabId, setActiveStageTabId] = createSignal<string>("chat");
+  const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
+
+  const [copiedTurnId, setCopiedTurnId] = createSignal<string | null>(null);
+
+  let streamCursor: string | null = null;
+  let eventSource: EventSource | null = null;
+  let reconnectTimer: number | null = null;
+  let successTimer: number | null = null;
+  let reconnectAttempt = 0;
+  let pendingDraftKey: string | null = null;
+  let pendingUserEntryId: string | null = null;
+  let scrollEl: HTMLElement | undefined;
+  let promptEl: HTMLTextAreaElement | undefined;
+  let uidCounter = 0;
+
+  const stepIndexByTurn = new Map<string, Map<string, number>>();
+  const pendingDraftBuffers = new Map<string, { segmentId: string | null; text: string }>();
+  let rafScheduled = false;
+
+  function nextId(prefix: string): string {
+    uidCounter += 1;
+    return `${prefix}-${uidCounter}`;
+  }
+
+  function pushToast(
+    text: string,
+    tone: ToastItem["tone"] = "info",
+    ms = 2200,
+  ): void {
+    const id = nextId("toast");
+    setToasts(
+      produce((list) => {
+        list.push({ id, text, tone });
+        while (list.length > 2) list.shift();
+      }),
+    );
+    window.setTimeout(() => {
+      setToasts(
+        produce((list) => {
+          const idx = list.findIndex((t) => t.id === id);
+          if (idx >= 0) list.splice(idx, 1);
+        }),
+      );
+    }, ms);
+  }
+
+  function addBanner(banner: Omit<BannerItem, "id">): void {
+    setBanners(produce((list) => list.push({ ...banner, id: nextId("ban") })));
+  }
+
+  function clearBanners(): void {
+    setBanners([]);
+  }
+
+  function appendNotice(text: string, tone: "info" | "warn" | "error" = "info"): void {
+    setEntries(
+      produce((list) => {
+        list.push({
+          id: nextId("notice"),
+          kind: "notice",
+          text,
+          tone,
+          timestamp: nowClock(),
+        });
+      }),
+    );
+    noteStreamedItem();
+    maybeAutoScroll();
+  }
+
+  function noteStreamedItem(): void {
+    if (!pinnedToBottom() && activeStageTabId() === "chat") {
+      setUnreadStreamCount((n) => n + 1);
+    }
+  }
+
+  function scrollToBottom(instant = false): void {
+    if (!scrollEl) return;
+    const reduced =
+      instant ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (typeof scrollEl.scrollTo === "function") {
+      scrollEl.scrollTo({
+        top: scrollEl.scrollHeight,
+        behavior: reduced ? "auto" : "smooth",
+      });
+    } else {
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+    }
+  }
+
+  function jumpToBottomAndFollow(): void {
+    setPinnedToBottom(true);
+    setUnreadStreamCount(0);
+    queueMicrotask(() => {
+      scrollToBottom(false);
+    });
+  }
+
+  function maybeAutoScroll(): void {
+    if (!scrollEl) return;
+    if (pinnedToBottom()) {
+      queueMicrotask(() => {
+        if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+      });
+    }
+  }
+
+  function handleSessionExpired(): void {
+    if (sessionExpired()) return;
+    setSessionExpired(true);
+    gateway.clearCsrf();
+    closeEventSource();
+    setStatusLabel("Expired");
+    setStatusTone("expired");
+    clearBanners();
+    addBanner({ kind: "error", text: SESSION_EXPIRED_TEXT });
+  }
+
+  const gateway = createGatewayClient(handleSessionExpired);
+
+  function activeConnLabel(): string {
+    const id = activeConnId();
+    const match = connections().find((c) => c.id === id);
+    return match ? match.label : "h-agent";
+  }
+
+  const canSend = createMemo(() => {
+    const snap = snapshot();
+    return (
+      !sessionExpired() &&
+      streamConnected() &&
+      Boolean(snap) &&
+      !activeTurnId() &&
+      Boolean(snap?.effective_actions.includes("submit"))
+    );
+  });
+
+  const latestAssistantEntry = createMemo<AssistantTurnEntry | null>(() => {
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const e = entries[i];
+      if (e.kind === "assistant") return e;
+    }
+    return null;
+  });
+
+  const hasExternalBusy = createMemo(
+    () =>
+      latestAssistantEntry()?.phase === "busy" ||
+      banners.some((b) => b.text.includes("another client")),
+  );
+
+  const avatarMood = createMemo<AvatarMood>(() => {
+    if (
+      sessionExpired() ||
+      statusTone() === "expired" ||
+      banners.some((b) => b.kind === "error") ||
+      latestAssistantEntry()?.phase === "failed" ||
+      latestAssistantEntry()?.phase === "rejected"
+    ) {
+      return "error";
+    }
+    if (activeTurnId()) return "working";
+    if (
+      statusTone() === "connecting" ||
+      banners.some((b) => b.kind === "warn") ||
+      latestAssistantEntry()?.phase === "uncertain" ||
+      latestAssistantEntry()?.phase === "busy"
+    ) {
+      return "waiting";
+    }
+    if (recentSuccess()) return "success";
+    return "idle";
+  });
+
+  const modelEffortSummary = createMemo(() => {
+    const snap = snapshot();
+    if (!snap) return { primary: "Connecting…", effort: "" };
+    const prov = snap.providers.find((p) => p.name === snap.selected_provider);
+    const model = prov?.model_fixed || snap.tuning?.model || null;
+    const primary = model || snap.selected_provider || "h-agent";
+    const eff = snap.tuning?.effort;
+    const effort =
+      eff === "" ? "CLI default" : eff ? eff : prov?.efforts?.length ? "Default" : "";
+    return { primary, effort };
+  });
+
+  const recallRingText = createMemo(() => {
+    const snap = snapshot();
+    if (!snap) return "—";
+    const t = snap.tuning?.history_turns;
+    if (t === 0) return "0t";
+    if (typeof t === "number") return `${t}t`;
+    const def = snap.history_limits?.turns_default;
+    return typeof def === "number" ? `${def}t` : "on";
+  });
+
+  // Apply explicit theme override (in memory only, no browser storage)
+  createEffect(() => {
+    const mode = themeMode();
+    const root = document.documentElement;
+    if (mode === "system") {
+      root.removeAttribute("data-theme");
+    } else {
+      root.setAttribute("data-theme", mode);
+    }
+  });
+
+  const activeTurnEntry = createMemo(() => {
+    const tid = activeTurnId();
+    if (!tid) return null;
+    const found = entries.find(
+      (e) => e.kind === "assistant" && e.turnId === tid,
+    );
+    return found?.kind === "assistant" ? found : null;
+  });
+
+  const activeTurnSummary = createMemo(() => {
+    const entry = activeTurnEntry();
+    if (!entry) return null;
+    return summarizeSteps(entry.steps, entry.settled);
+  });
+
+  const workingChipLabel = createMemo(() => {
+    if (!activeTurnId()) return statusLabel();
+    const sum = activeTurnSummary();
+    const count = sum?.total || 0;
+    if (count > 0) {
+      return `Working · ${formatStepCount(count, mascotStyle())}`;
+    }
+    return "Working…";
+  });
+
+  // Live tab title while working: "Working · N pills — h-ui" (restores cleanly on settle)
+  createEffect(() => {
+    if (activeTurnId()) {
+      document.title = `${workingChipLabel()} — h-ui`;
+    } else {
+      document.title = "H-Network · h-ui";
+    }
+  });
+
+  // ---- Turn state helpers ----
+
+  function findAssistantIndex(turnId: string): number {
+    return entries.findIndex(
+      (e) => e.kind === "assistant" && e.turnId === turnId,
+    );
+  }
+
+  function ensureAssistantTurn(
+    turnId: string,
+    provider?: string | null,
+  ): number {
+    const existing = findAssistantIndex(turnId);
+    if (existing >= 0) return existing;
+    const provName = provider || snapshot()?.selected_provider || "agent";
+    const card: AssistantTurnEntry = {
+      id: nextId("asst"),
+      kind: "assistant",
+      turnId,
+      provider: provName,
+      phase: "thinking",
+      cancellable: true,
+      stopping: false,
+      settled: false,
+      timestamp: nowClock(),
+      segmentId: null,
+      bodyText: "",
+      steps: [],
+      activityOpen: false,
+      warningText: null,
+      errorText: null,
+      canCheckStatus: false,
+      checkInFlight: false,
+      recoveredNote: null,
+    };
+    setEntries(produce((list) => list.push(card)));
+    maybeAutoScroll();
+    return entries.length - 1;
+  }
+
+  function addActivityStep(
+    turnId: string,
+    step: ActivityStep,
+    fromLiveEvent = false,
+  ): void {
+    const idx = findAssistantIndex(turnId);
+    if (idx < 0) return;
+    let map = stepIndexByTurn.get(turnId);
+    if (!map) {
+      map = new Map<string, number>();
+      stepIndexByTurn.set(turnId, map);
+    }
+    const callId = step.call_id || null;
+    const ts = fromLiveEvent ? nowStepClock() : step.updatedAt || null;
+    setEntries(
+      idx,
+      produce((entry) => {
+        if (entry.kind !== "assistant") return;
+        if (callId && map!.has(callId)) {
+          const sIdx = map!.get(callId)!;
+          const prev = entry.steps[sIdx];
+          if (prev) {
+            entry.steps[sIdx] = {
+              call_id: callId,
+              kind: step.kind || prev.kind,
+              name: step.name || prev.name,
+              state: step.state || "completed",
+              updatedAt: ts || prev.updatedAt || null,
+            };
+            return;
+          }
+        }
+        const newIdx = entry.steps.length;
+        entry.steps.push({
+          call_id: callId,
+          kind: step.kind || "tool",
+          name: step.name || null,
+          state: step.state || "started",
+          updatedAt: ts,
+        });
+        if (callId) map!.set(callId, newIdx);
+      }),
+    );
+    if (fromLiveEvent) noteStreamedItem();
+    maybeAutoScroll();
+  }
+
+  function markReceipt(turnId: string): void {
+    const idx = entries.findIndex(
+      (e) => e.kind === "user" && e.turnId === turnId,
+    );
+    if (idx >= 0) {
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind === "user") e.accepted = true;
+        }),
+      );
+    }
+  }
+
+  function scheduleDraftFlush(): void {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    window.requestAnimationFrame(() => {
+      rafScheduled = false;
+      let changed = false;
+      pendingDraftBuffers.forEach((buf, tid) => {
+        const idx = findAssistantIndex(tid);
+        if (idx >= 0) {
+          const prevEntry = entries[idx];
+          if (
+            prevEntry &&
+            prevEntry.kind === "assistant" &&
+            !prevEntry.settled &&
+            prevEntry.bodyText !== buf.text
+          ) {
+            changed = true;
+          }
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind === "assistant" && !e.settled) {
+                e.segmentId = buf.segmentId;
+                e.bodyText = buf.text;
+              }
+            }),
+          );
+        }
+      });
+      if (changed) noteStreamedItem();
+      maybeAutoScroll();
+    });
+  }
+
+  function settleTurn(
+    turnId: string,
+    terminal: TurnTerminalPayload,
+    fromLiveEvent = false,
+  ): void {
+    const idx = ensureAssistantTurn(turnId, snapshot()?.selected_provider);
+    pendingDraftBuffers.delete(turnId);
+    if (activeTurnId() === turnId) {
+      setActiveTurnId(null);
+    }
+
+    const outcome = terminal.outcome || "uncertain";
+    setEntries(
+      idx,
+      produce((e) => {
+        if (e.kind !== "assistant") return;
+        e.settled = true;
+        e.stopping = false;
+        e.warningText = null;
+        e.errorText = null;
+        e.canCheckStatus = false;
+        e.steps.forEach((step) => {
+          if (step.state !== "completed" && step.state !== "failed") {
+            step.state =
+              outcome === "failed"
+                ? "failed"
+                : outcome === "completed"
+                  ? "completed"
+                  : step.kind === "input"
+                    ? "completed"
+                    : step.state;
+          }
+        });
+
+        if (outcome === "completed") {
+          e.phase = "completed";
+          e.bodyText =
+            terminal.final_text && terminal.final_text.trim()
+              ? terminal.final_text
+              : "Completed without text.";
+          if (successTimer !== null) window.clearTimeout(successTimer);
+          setRecentSuccess(true);
+          successTimer = window.setTimeout(() => {
+            setRecentSuccess(false);
+            successTimer = null;
+          }, 3600);
+        } else if (outcome === "cancelled") {
+          e.phase = "cancelled";
+          e.bodyText =
+            e.bodyText && e.bodyText.trim()
+              ? `${e.bodyText}\n\n⏹ Stopped.`
+              : "⏹ Stopped.";
+        } else if (outcome === "failed") {
+          e.phase = "failed";
+          if (terminal.storage_failed) {
+            e.warningText = "Could not save this exchange.";
+            if (terminal.final_text && terminal.final_text.trim()) {
+              e.bodyText = terminal.final_text;
+            } else {
+              e.bodyText = "";
+              e.errorText =
+                terminal.error_message || "Run failed · storage_failed";
+            }
+          } else {
+            e.bodyText = "";
+            e.errorText =
+              terminal.error_message ||
+              `Run failed · ${terminal.error_code || "run_failed"}`;
+          }
+        } else {
+          e.phase = "uncertain";
+          e.bodyText = "";
+          e.warningText = UNCERTAIN_TEXT;
+          e.canCheckStatus = Boolean(terminal.can_check_status);
+        }
+      }),
+    );
+    if (fromLiveEvent) noteStreamedItem();
+    maybeAutoScroll();
+    if (snapshot()?.effective_actions.includes("usage")) {
+      void loadUsage();
+    }
+  }
+
+  function applyStatusCheckToCard(turnId: string, result: StatusCheckResult): void {
+    const idx = findAssistantIndex(turnId);
+    if (idx < 0) return;
+    setEntries(
+      idx,
+      produce((e) => {
+        if (e.kind !== "assistant") return;
+        e.canCheckStatus = false;
+        e.checkInFlight = false;
+        if (result.outcome === "running") {
+          e.warningText = "Run is still in progress.";
+          return;
+        }
+        if (result.outcome === "completed") {
+          e.phase = "completed";
+          e.warningText = null;
+          e.errorText = null;
+          e.recoveredNote = "Recovered";
+          e.bodyText =
+            result.final_text && result.final_text.trim()
+              ? result.final_text
+              : "Completed without text.";
+          return;
+        }
+        if (result.outcome === "cancelled") {
+          e.phase = "cancelled";
+          e.warningText = "⏹ Stopped.";
+          return;
+        }
+        if (result.outcome === "failed") {
+          e.phase = "failed";
+          if (result.storage_failed) {
+            e.warningText = "Could not save this exchange.";
+            if (result.final_text && result.final_text.trim()) {
+              e.bodyText = result.final_text;
+            }
+          } else {
+            e.warningText = null;
+            e.errorText =
+              result.error_message ||
+              `Run failed · ${result.error_code || "run_failed"}`;
+          }
+          return;
+        }
+        e.warningText = UNCERTAIN_TEXT;
+      }),
+    );
+  }
+
+  async function runTurnCheck(turnId: string): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    const idx = findAssistantIndex(turnId);
+    if (idx >= 0) {
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind === "assistant") e.checkInFlight = true;
+        }),
+      );
+    }
+    try {
+      const res = await gateway.checkStatus(connId, turnId);
+      if (!res.ok || !res.data) {
+        const msg = res.data?.error?.message || "Status check unavailable.";
+        if (idx >= 0) {
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind === "assistant") {
+                e.canCheckStatus = false;
+                e.checkInFlight = false;
+                e.warningText = msg;
+              }
+            }),
+          );
+        }
+        return;
+      }
+      applyStatusCheckToCard(turnId, res.data);
+    } catch {
+      if (idx >= 0) {
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.canCheckStatus = false;
+              e.checkInFlight = false;
+              e.warningText = "Could not reach gateway to check status.";
+            }
+          }),
+        );
+      }
+    }
+  }
+
+  async function runBannerCheck(bannerId: string, turnId: string): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    const bIdx = banners.findIndex((b) => b.id === bannerId);
+    if (bIdx < 0) return;
+    setBanners(bIdx, "checking", true);
+    try {
+      const res = await gateway.checkStatus(connId, turnId);
+      if (!res.ok || !res.data) {
+        setBanners(
+          bIdx,
+          "resolvedText",
+          res.data?.error?.message || "Status check unavailable.",
+        );
+        return;
+      }
+      const r = res.data;
+      if (r.outcome === "completed") {
+        setBanners(bIdx, "resolvedText", "Recovered completed reply.");
+        const tid = ensureAssistantTurn(turnId, snapshot()?.selected_provider);
+        setEntries(
+          tid,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.settled = true;
+              e.phase = "completed";
+              e.recoveredNote = "Recovered";
+              e.bodyText =
+                r.final_text && r.final_text.trim()
+                  ? r.final_text
+                  : "Completed without text.";
+            }
+          }),
+        );
+      } else if (r.outcome === "running") {
+        setBanners(bIdx, "resolvedText", "Run is still in progress.");
+      } else if (r.outcome === "cancelled") {
+        setBanners(bIdx, "resolvedText", "⏹ Stopped.");
+      } else if (r.outcome === "failed") {
+        setBanners(
+          bIdx,
+          "resolvedText",
+          r.storage_failed
+            ? "Could not save this exchange."
+            : r.error_message || `Run failed · ${r.error_code || "run_failed"}`,
+        );
+      } else {
+        setBanners(bIdx, "resolvedText", UNCERTAIN_TEXT);
+      }
+    } catch {
+      setBanners(bIdx, "resolvedText", "Status check failed.");
+    }
+  }
+
+  // ---- Snapshot hydration & SSE ----
+
+  function applySnapshot(snap: ChatSnapshot): void {
+    setSnapshot(snap);
+    if (snap.active_turn_id) {
+      setActiveTurnId(snap.active_turn_id);
+    }
+  }
+
+  function hydrateFromSnapshotPayload(payload: SnapshotResponse): void {
+    if (!payload?.snapshot) return;
+    applySnapshot(payload.snapshot);
+    streamCursor = payload.cursor || null;
+
+    if (!sessionExpired()) {
+      clearBanners();
+    }
+
+    const turn = payload.turn || null;
+    if (!turn && !payload.snapshot.active_turn_id) {
+      setActiveTurnId(null);
+    }
+
+    if (turn?.turn_id) {
+      const idx = ensureAssistantTurn(turn.turn_id, turn.provider);
+      stepIndexByTurn.set(turn.turn_id, new Map());
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind !== "assistant") return;
+          e.steps = [];
+          if (turn.draft) {
+            e.segmentId = turn.segment_id || "0";
+            e.bodyText = turn.draft;
+          }
+        }),
+      );
+      if (Array.isArray(turn.activity)) {
+        turn.activity.forEach((step) => addActivityStep(turn.turn_id, step));
+      }
+
+      if (turn.terminal) {
+        settleTurn(turn.turn_id, turn.terminal);
+      } else if (turn.phase === "uncertain") {
+        settleTurn(turn.turn_id, { outcome: "uncertain", can_check_status: false });
+      } else if (turn.phase === "busy") {
+        if (activeTurnId() === turn.turn_id) setActiveTurnId(null);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind !== "assistant") return;
+            e.settled = true;
+            e.phase = "busy";
+            e.activityOpen = false;
+            e.warningText = BUSY_EXTERNAL_TEXT;
+          }),
+        );
+      } else if (turn.phase === "rejected") {
+        if (activeTurnId() === turn.turn_id) setActiveTurnId(null);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind !== "assistant") return;
+            e.settled = true;
+            e.phase = "rejected";
+            e.activityOpen = false;
+            e.errorText = "Request rejected.";
+          }),
+        );
+      } else if (
+        turn.phase === "thinking" ||
+        turn.phase === "accepted" ||
+        turn.phase === "stopping"
+      ) {
+        setActiveTurnId(turn.turn_id);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind !== "assistant") return;
+            e.phase =
+              turn.phase === "stopping"
+                ? "stopping"
+                : turn.phase === "accepted"
+                  ? "working"
+                  : "thinking";
+            e.stopping = turn.phase === "stopping";
+          }),
+        );
+      } else {
+        if (activeTurnId() === turn.turn_id) setActiveTurnId(null);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") e.settled = true;
+          }),
+        );
+      }
+    }
+
+    const checks = Array.isArray(payload.checks) ? payload.checks : [];
+    checks.forEach((tid) => {
+      if (findAssistantIndex(tid) >= 0) return;
+      addBanner({
+        kind: "warn",
+        text: "A previous run was interrupted before finishing. Check status before repeating.",
+        checkTurnId: tid,
+      });
+    });
+  }
+
+  function clearReconnectTimer(): void {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
+  function closeEventSource(): void {
+    clearReconnectTimer();
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    setStreamConnected(false);
+  }
+
+  function scheduleStreamReconnect(): void {
+    if (sessionExpired() || !activeConnId() || reconnectTimer !== null) return;
+    const exp = Math.min(
+      RECONNECT_MAX_MS,
+      RECONNECT_BASE_MS * Math.pow(2, Math.min(reconnectAttempt, 6)),
+    );
+    reconnectAttempt += 1;
+    const delayMs = Math.round(exp * (0.5 + Math.random() * 0.5));
+    setStatusLabel("Reconnecting…");
+    setStatusTone("connecting");
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      if (sessionExpired() || !activeConnId()) return;
+      void loadSnapshotAndStream();
+    }, delayMs);
+  }
+
+  function openEventSource(): void {
+    closeEventSource();
+    const connId = activeConnId();
+    if (sessionExpired() || !connId) return;
+    const es = new EventSource(gateway.eventsUrl(connId, streamCursor));
+    eventSource = es;
+
+    es.onopen = () => {
+      if (eventSource !== es) return;
+      reconnectAttempt = 0;
+      clearReconnectTimer();
+      setStreamConnected(true);
+      setStatusLabel("Connected");
+      setStatusTone("ready");
+    };
+
+    es.onerror = async () => {
+      if (eventSource !== es) return;
+      setStreamConnected(false);
+      if (sessionExpired()) return;
+      setStatusLabel("Reconnecting…");
+      setStatusTone("connecting");
+      try {
+        await gateway.probeSession();
+      } catch {
+        // Transient disconnect; reconnect below if EventSource closed.
+      }
+      if (sessionExpired() || eventSource !== es) return;
+      if (es.readyState === EventSource.CLOSED) {
+        closeEventSource();
+        scheduleStreamReconnect();
+      }
+    };
+
+    function bind<T>(name: string, handler: (data: T) => void): void {
+      es.addEventListener(name, (ev) => {
+        const mev = ev as MessageEvent;
+        if (mev.lastEventId) streamCursor = mev.lastEventId;
+        let data = {} as T;
+        if (mev.data) {
+          try {
+            data = JSON.parse(mev.data) as T;
+          } catch {
+            return;
+          }
+        }
+        handler(data);
+      });
+    }
+
+    bind<{ snapshot?: ChatSnapshot }>("StateChanged", (ev) => {
+      if (ev.snapshot) applySnapshot(ev.snapshot);
+    });
+
+    bind<{ turn_id: string; provider?: string; cancellable?: boolean }>(
+      "TurnStarted",
+      (ev) => {
+        setActiveTurnId(ev.turn_id);
+        if (pendingUserEntryId) {
+          const uIdx = entries.findIndex((e) => e.id === pendingUserEntryId);
+          if (uIdx >= 0) {
+            setEntries(
+              uIdx,
+              produce((e) => {
+                if (e.kind === "user" && !e.turnId) e.turnId = ev.turn_id;
+              }),
+            );
+          }
+          pendingUserEntryId = null;
+        }
+        const idx = ensureAssistantTurn(ev.turn_id, ev.provider);
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.cancellable = ev.cancellable !== false;
+            }
+          }),
+        );
+        noteStreamedItem();
+      },
+    );
+
+    bind<{ turn_id: string }>("TurnAccepted", (ev) => {
+      markReceipt(ev.turn_id);
+      const idx = findAssistantIndex(ev.turn_id);
+      if (idx >= 0) {
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant" && !e.settled) e.phase = "working";
+          }),
+        );
+      }
+    });
+
+    bind<{ turn_id: string; scope?: string }>("TurnBusy", (ev) => {
+      if (ev.scope === "external") {
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx >= 0) {
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind !== "assistant") return;
+              e.settled = true;
+              e.phase = "busy";
+              e.warningText = BUSY_EXTERNAL_TEXT;
+            }),
+          );
+        } else {
+          appendNotice(BUSY_EXTERNAL_TEXT, "warn");
+        }
+        if (activeTurnId() === ev.turn_id) setActiveTurnId(null);
+      } else {
+        appendNotice(BUSY_OWN_TEXT, "warn");
+      }
+    });
+
+    bind<{ turn_id: string; message?: string; reason_code?: string }>(
+      "TurnRejected",
+      (ev) => {
+        const msg =
+          ev.message || `Request rejected · ${ev.reason_code || "rejected"}`;
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx >= 0) {
+          setEntries(
+            idx,
+            produce((e) => {
+              if (e.kind !== "assistant") return;
+              e.settled = true;
+              e.phase = "rejected";
+              e.errorText = msg;
+            }),
+          );
+        } else {
+          appendNotice(msg, "error");
+        }
+        if (activeTurnId() === ev.turn_id) setActiveTurnId(null);
+      },
+    );
+
+    bind<{ turn_id: string }>("TurnStopping", (ev) => {
+      const idx = findAssistantIndex(ev.turn_id);
+      if (idx >= 0) {
+        setEntries(
+          idx,
+          produce((e) => {
+            if (e.kind === "assistant") {
+              e.stopping = true;
+              e.phase = "stopping";
+            }
+          }),
+        );
+      }
+    });
+
+    bind<ActivityStep & { turn_id: string }>("TurnProgress", (ev) => {
+      addActivityStep(ev.turn_id, ev, true);
+    });
+
+    bind<{ turn_id: string; segment_id?: string; delta?: string }>(
+      "TurnTextDelta",
+      (ev) => {
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx < 0) return;
+        const current = entries[idx];
+        if (current.kind !== "assistant" || current.settled) return;
+        const seg = ev.segment_id ?? null;
+        let buf = pendingDraftBuffers.get(ev.turn_id);
+        if (!buf) {
+          buf = { segmentId: current.segmentId, text: current.bodyText };
+          pendingDraftBuffers.set(ev.turn_id, buf);
+        }
+        if (buf.segmentId !== seg) {
+          buf.segmentId = seg;
+          buf.text = "";
+        }
+        buf.text += typeof ev.delta === "string" ? ev.delta : "";
+        scheduleDraftFlush();
+      },
+    );
+
+    bind<{ turn_id: string; segment_id?: string; text?: string }>(
+      "TurnTextReplace",
+      (ev) => {
+        const idx = findAssistantIndex(ev.turn_id);
+        if (idx < 0) return;
+        const current = entries[idx];
+        if (current.kind !== "assistant" || current.settled) return;
+        pendingDraftBuffers.set(ev.turn_id, {
+          segmentId: ev.segment_id ?? null,
+          text: typeof ev.text === "string" ? ev.text : "",
+        });
+        scheduleDraftFlush();
+      },
+    );
+
+    bind<TurnTerminalPayload & { turn_id: string }>("TurnTerminal", (ev) => {
+      settleTurn(ev.turn_id, ev, true);
+    });
+
+    bind("reset", async () => {
+      closeEventSource();
+      setStatusLabel("Resyncing…");
+      setStatusTone("connecting");
+      await loadSnapshotAndStream();
+    });
+  }
+
+  async function refreshSnapshotOnly(): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    const res = await gateway.getSnapshot(connId);
+    if (res.ok && res.data?.snapshot) {
+      applySnapshot(res.data.snapshot);
+    }
+  }
+
+  async function loadUsage(): Promise<void> {
+    const connId = activeConnId();
+    if (!connId || sessionExpired()) return;
+    setUsageLoading(true);
+    setUsageError(null);
+    try {
+      const res = await gateway.getUsage(connId);
+      if (res.ok && res.data) {
+        setUsage(res.data);
+      } else {
+        setUsageError("Usage unavailable.");
+      }
+    } catch {
+      setUsageError("Could not load usage.");
+    } finally {
+      setUsageLoading(false);
+    }
+  }
+
+  async function loadHistory(append: boolean): Promise<HistoryExchange[]> {
+    const connId = activeConnId();
+    if (!connId || sessionExpired()) return [];
+    if (historyLoading()) return [];
+    const cursor = append ? historyNextCursor() : null;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    setHistoryCanReset(false);
+    try {
+      const res = await gateway.getHistory(connId, cursor);
+      if (!res.ok || !res.data) {
+        setHistoryError(
+          res.data?.error?.message || "History unavailable.",
+        );
+        setHistoryCanReset(Boolean(cursor));
+        return [];
+      }
+      const incoming = Array.isArray(res.data.exchanges)
+        ? res.data.exchanges
+        : [];
+      setHistoryLoadedOnce(true);
+      if (append) {
+        const seen = new Set(historyRows().map((r) => historyExchangeKey(r)));
+        const fresh = incoming.filter((r) => {
+          const k = historyExchangeKey(r);
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+        setHistoryRows([...historyRows(), ...fresh]);
+        setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
+        setHistoryNextCursor(res.data.next_cursor || null);
+        return fresh;
+      }
+      const seen = new Set<string>();
+      const deduped = incoming.filter((r) => {
+        const k = historyExchangeKey(r);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      setHistoryRows(deduped);
+      setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
+      setHistoryNextCursor(res.data.next_cursor || null);
+      return deduped;
+    } catch {
+      setHistoryError("Could not load history.");
+      return [];
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  // Track which history exchanges are already rendered in the live Chat timeline
+  const loadedChatKeys = createMemo(() => {
+    const set = new Set<string>();
+    const livePairs = new Set<string>();
+    let lastUserPrompt = "";
+    for (const e of entries) {
+      if (e.kind === "user") {
+        if (e.historyKey) set.add(e.historyKey);
+        lastUserPrompt = (e.text || "").trim().slice(0, 160);
+      } else if (e.kind === "assistant") {
+        if (e.historyKey) set.add(e.historyKey);
+        if (e.settled && e.bodyText.trim()) {
+          const resp = e.bodyText.trim().slice(0, 160);
+          livePairs.add(`${lastUserPrompt}::${resp}`);
+        }
+      }
+    }
+    for (const row of historyRows()) {
+      const k = historyExchangeKey(row);
+      const pairKey = `${(row.prompt || "").trim().slice(0, 160)}::${(row.response || "").trim().slice(0, 160)}`;
+      if (set.has(k) || livePairs.has(pairKey)) {
+        set.add(k);
+      }
+    }
+    return set;
+  });
+
+  async function prependOlderIntoChat(): Promise<void> {
+    const snap = snapshot();
+    if (
+      !snap?.effective_actions.includes("history") ||
+      sessionExpired() ||
+      loadingOlderInChat() ||
+      historyLoading()
+    ) {
+      return;
+    }
+    if (historyLoadedOnce() && !historyHasMore()) return;
+
+    setLoadingOlderInChat(true);
+    const prevHeight = scrollEl ? scrollEl.scrollHeight : 0;
+    const prevTop = scrollEl ? scrollEl.scrollTop : 0;
+    try {
+      const batch = await loadHistory(historyLoadedOnce());
+      if (batch.length === 0) return;
+
+      const existingKeys = new Set(loadedChatKeys());
+      // Reverse newest-first page into chronological oldest-first order for chat prepend
+      const toPrepend: TimelineEntry[] = [];
+      for (const ex of [...batch].reverse()) {
+        const key = historyExchangeKey(ex);
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        const ts = ex.completed_at || "";
+        toPrepend.push(
+          {
+            id: nextId("huser"),
+            kind: "user",
+            turnId: null,
+            historyKey: key,
+            text: ex.prompt || "",
+            timestamp: ts,
+            accepted: true,
+          },
+          {
+            id: nextId("hasst"),
+            kind: "assistant",
+            turnId: nextId("hturn"),
+            historyKey: key,
+            provider: snap.selected_provider || "history",
+            phase: "completed",
+            cancellable: false,
+            stopping: false,
+            settled: true,
+            timestamp: ts,
+            segmentId: null,
+            bodyText: ex.response || "",
+            steps: [],
+            activityOpen: false,
+            warningText: null,
+            errorText: null,
+            canCheckStatus: false,
+            checkInFlight: false,
+            recoveredNote: null,
+          },
+        );
+      }
+      if (toPrepend.length > 0) {
+        setEntries(
+          produce((list) => {
+            list.unshift(...toPrepend);
+          }),
+        );
+        // Preserve stable viewport position after prepending older exchanges
+        window.requestAnimationFrame(() => {
+          if (!scrollEl) return;
+          const delta = scrollEl.scrollHeight - prevHeight;
+          if (delta > 0) {
+            scrollEl.scrollTop = prevTop + delta;
+          }
+        });
+      }
+    } finally {
+      setLoadingOlderInChat(false);
+    }
+  }
+
+  function openHistoryDrawer(): void {
+    setPopoverOpen(false);
+    setHistoryDrawerOpen(true);
+    if (!historyLoadedOnce() && !historyLoading()) {
+      void loadHistory(false);
+    }
+  }
+
+  function addOrFocusStageTab(newTab: StageTab): void {
+    const existing = stageTabs().find((t) => {
+      if (t.id === newTab.id) return true;
+      if (
+        t.kind === "exchange" &&
+        newTab.kind === "exchange" &&
+        t.exchangeKey === newTab.exchangeKey
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (existing) {
+      setActiveStageTabId(existing.id);
+      return;
+    }
+    const current = stageTabs();
+    const chatTab = current[0];
+    const extras = current.slice(1);
+    if (extras.length >= MAX_EXTRA_STAGE_TABS) {
+      extras.shift();
+      pushToast(`Tab limit (${MAX_EXTRA_STAGE_TABS}) reached; replaced oldest tab.`, "info", 2000);
+    }
+    setStageTabs([chatTab, ...extras, newTab]);
+    setActiveStageTabId(newTab.id);
+  }
+
+  function closeStageTab(tabId: string): void {
+    if (tabId === "chat") return;
+    const current = stageTabs();
+    const idx = current.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    const next = current.filter((t) => t.id !== tabId);
+    setStageTabs(next);
+    if (activeStageTabId() === tabId) {
+      const fallback = next[Math.max(0, idx - 1)] || next[0];
+      setActiveStageTabId(fallback.id);
+    }
+  }
+
+  function openHistoryTimelineTab(): void {
+    setHistoryDrawerOpen(false);
+    if (!historyLoadedOnce() && !historyLoading()) {
+      void loadHistory(false);
+    }
+    addOrFocusStageTab({
+      id: "history-all",
+      kind: "history-all",
+      title: "History",
+    });
+  }
+
+  function openExchangeAsTab(ex: HistoryExchange): void {
+    setHistoryDrawerOpen(false);
+    const key = historyExchangeKey(ex);
+    const rawTitle = (ex.prompt || "Saved exchange").replace(/\s+/g, " ").trim();
+    const title =
+      rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle || "Saved exchange";
+    addOrFocusStageTab({
+      id: nextId("extab"),
+      kind: "exchange",
+      title,
+      exchangeKey: key,
+      exchange: ex,
+    });
+  }
+
+  function jumpToExchangeInChat(ex: HistoryExchange): void {
+    const key = historyExchangeKey(ex);
+    setActiveStageTabId("chat");
+    setHistoryDrawerOpen(false);
+    setHighlightedKey(key);
+    queueMicrotask(() => {
+      const target = scrollEl?.querySelector(`[data-history-key="${CSS.escape(key)}"]`);
+      if (target && "scrollIntoView" in target) {
+        (target as HTMLElement).scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+    window.setTimeout(() => {
+      if (highlightedKey() === key) setHighlightedKey(null);
+    }, 2200);
+  }
+
+  function onStageTabKeyDown(ev: KeyboardEvent, idx: number): void {
+    const tabs = stageTabs();
+    if (ev.key === "ArrowRight") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[(idx + 1) % tabs.length].id);
+    } else if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[(idx - 1 + tabs.length) % tabs.length].id);
+    } else if (ev.key === "Home") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[0].id);
+    } else if (ev.key === "End") {
+      ev.preventDefault();
+      setActiveStageTabId(tabs[tabs.length - 1].id);
+    }
+  }
+
+  async function loadSnapshotAndStream(): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    let res;
+    try {
+      res = await gateway.getSnapshot(connId);
+    } catch {
+      if (!sessionExpired()) scheduleStreamReconnect();
+      return;
+    }
+    if (!res.ok || !res.data) {
+      if (!sessionExpired()) {
+        if (res.status >= 500 || res.status === 429) {
+          scheduleStreamReconnect();
+        } else {
+          setStatusLabel("Unavailable");
+          setStatusTone("expired");
+          addBanner({
+            kind: "error",
+            text: "Could not load snapshot from gateway.",
+          });
+        }
+      }
+      return;
+    }
+    hydrateFromSnapshotPayload(res.data);
+    openEventSource();
+    if (res.data.snapshot.effective_actions.includes("usage")) {
+      void loadUsage();
+    }
+  }
+
+  // ---- User actions ----
+
+  async function requestStop(turnId?: string | null): Promise<void> {
+    const tid = turnId || activeTurnId();
+    const connId = activeConnId();
+    if (!tid || !connId || sessionExpired()) return;
+    const idx = findAssistantIndex(tid);
+    if (idx >= 0) {
+      setEntries(
+        idx,
+        produce((e) => {
+          if (e.kind === "assistant") {
+            e.stopping = true;
+            e.phase = "stopping";
+          }
+        }),
+      );
+    }
+    try {
+      await gateway.stopTurn(connId, tid);
+    } catch {
+      // Authoritative state arrives over SSE or snapshot.
+    }
+  }
+
+  async function submitPrompt(): Promise<void> {
+    const snap = snapshot();
+    const connId = activeConnId();
+    if (sessionExpired() || !snap || !connId || !streamConnected() || activeTurnId()) {
+      return;
+    }
+    const text = draft();
+    if (!text.trim()) return;
+
+    if (!pendingDraftKey) {
+      pendingDraftKey = randomHex32();
+    }
+    const dedupKey = pendingDraftKey;
+    const revision = snap.revision;
+
+    const userId = nextId("user");
+    setEntries(
+      produce((list) => {
+        list.push({
+          id: userId,
+          kind: "user",
+          turnId: null,
+          text,
+          timestamp: nowClock(),
+          accepted: false,
+        });
+      }),
+    );
+    pendingUserEntryId = userId;
+    setDraft("");
+    setPinnedToBottom(true);
+    setUnreadStreamCount(0);
+    maybeAutoScroll();
+
+    const removePendingUser = () => {
+      setEntries(
+        produce((list) => {
+          const i = list.findIndex((e) => e.id === userId);
+          if (i >= 0) list.splice(i, 1);
+        }),
+      );
+    };
+
+    try {
+      const res = await gateway.sendPrompt(connId, text, dedupKey, revision);
+      if (res.ok && res.data?.turn_id) {
+        pendingDraftKey = null;
+        const tid = res.data.turn_id;
+        const uIdx = entries.findIndex((e) => e.id === userId);
+        if (uIdx >= 0) {
+          setEntries(
+            uIdx,
+            produce((e) => {
+              if (e.kind === "user" && !e.turnId) e.turnId = tid;
+            }),
+          );
+        }
+        if (pendingUserEntryId === userId) pendingUserEntryId = null;
+        return;
+      }
+
+      pendingUserEntryId = null;
+      const err = res.data?.error;
+      if (res.status === 409 && err?.code === "busy") {
+        removePendingUser();
+        setDraft(text);
+        appendNotice(
+          err.scope === "external" ? BUSY_EXTERNAL_TEXT : BUSY_OWN_TEXT,
+          "warn",
+        );
+        return;
+      }
+      if (res.status === 409 && err?.code === "stale_revision") {
+        removePendingUser();
+        setDraft(text);
+        pendingDraftKey = null;
+        appendNotice("Settings changed in another tab; refreshed state.");
+        await refreshSnapshotOnly();
+        return;
+      }
+      if (res.status >= 400 && res.status < 500) {
+        removePendingUser();
+        setDraft(text);
+        pendingDraftKey = null;
+        appendNotice(err?.message || "Request rejected.", "error");
+        return;
+      }
+      pendingDraftKey = null;
+      appendNotice(UNCERTAIN_TEXT, "warn");
+    } catch {
+      pendingUserEntryId = null;
+      pendingDraftKey = null;
+      appendNotice(UNCERTAIN_TEXT, "warn");
+    }
+  }
+
+  async function applySetting(
+    endpoint: "cli" | "model" | "effort" | "memory" | "activity",
+    value: string | number | boolean | null,
+    noticeFn?: (next: ChatSnapshot) => string,
+  ): Promise<void> {
+    const snap = snapshot();
+    const connId = activeConnId();
+    if (sessionExpired() || !snap || !connId) return;
+    try {
+      const res = await gateway.applySetting(
+        connId,
+        endpoint,
+        value,
+        snap.revision,
+      );
+      if (res.ok && res.data?.snapshot) {
+        applySnapshot(res.data.snapshot);
+        if (noticeFn) {
+          const msg = noticeFn(res.data.snapshot);
+          appendNotice(msg);
+          pushToast(msg, "ok");
+        } else {
+          pushToast(`Updated ${endpoint}`, "ok");
+        }
+        return;
+      }
+      const err = res.data?.error;
+      if (res.status === 409 && err?.code === "stale_revision") {
+        await refreshSnapshotOnly();
+        pushToast("State refreshed; repeat the change.", "warn");
+        return;
+      }
+      pushToast(err?.message || "Setting update failed.", "error");
+    } catch {
+      pushToast("Could not update setting.", "error");
+    }
+  }
+
+  function handleTabChange(tab: InspectorTab): void {
+    setInspectorTab(tab);
+  }
+
+  function openPanelTo(tab?: InspectorTab): void {
+    if (window.matchMedia("(max-width: 1024px)").matches) {
+      setMobilePanelOpen(true);
+    } else {
+      setPanelCollapsed(false);
+    }
+    if (tab) handleTabChange(tab);
+  }
+
+  function cycleTheme(): void {
+    const order: ThemeMode[] = ["system", "dark", "light"];
+    const next = order[(order.indexOf(themeMode()) + 1) % order.length];
+    setThemeMode(next);
+    pushToast(`Theme: ${next}`, "info", 1800);
+  }
+
+  function cyclePanelWidth(): void {
+    const order: ("sm" | "md" | "lg")[] = ["md", "lg", "sm"];
+    setPanelSize(order[(order.indexOf(panelSize()) + 1) % order.length]);
+  }
+
+  async function handleSignOut(): Promise<void> {
+    closeEventSource();
+    await gateway.signOut();
+    handleSessionExpired();
+  }
+
+  const paletteCommands = createMemo<PaletteCommand[]>(() => {
+    const snap = snapshot();
+    const cmds: PaletteCommand[] = [];
+    const busy = Boolean(activeTurnId());
+    const actions = new Set(snap?.effective_actions || []);
+
+    if (snap && actions.has("cli")) {
+      snap.providers
+        .filter((p) => p.installed && p.available)
+        .forEach((p) => {
+          cmds.push({
+            id: `cli-${p.name}`,
+            group: "CLI",
+            label: `Switch CLI to ${p.name}`,
+            hint: p.name === snap.selected_provider ? "Current" : undefined,
+            active: p.name === snap.selected_provider,
+            disabled: busy || sessionExpired(),
+            run: () =>
+              void applySetting(
+                "cli",
+                p.name,
+                (s) =>
+                  `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+              ),
+          });
+        });
+    }
+
+    const activeProv = snap?.providers.find(
+      (p) => p.name === snap.selected_provider,
+    );
+    if (snap && activeProv && actions.has("model") && !activeProv.model_fixed) {
+      cmds.push({
+        id: "model-default",
+        group: "Model",
+        label: "Model: Service default",
+        active: !snap.tuning?.model,
+        disabled: busy || sessionExpired(),
+        run: () => void applySetting("model", null),
+      });
+      const models = Array.isArray(activeProv.model_allowed)
+        ? activeProv.model_allowed
+        : activeProv.model_preferences || [];
+      models.forEach((m) => {
+        cmds.push({
+          id: `model-${m}`,
+          group: "Model",
+          label: `Model: ${m}`,
+          active: snap.tuning?.model === m,
+          disabled: busy || sessionExpired(),
+          run: () => void applySetting("model", m),
+        });
+      });
+    }
+
+    if (snap && activeProv && (activeProv.efforts?.length || 0) > 0 && actions.has("effort")) {
+      cmds.push({
+        id: "effort-default",
+        group: "Effort",
+        label: "Effort: Service default",
+        active: snap.tuning?.effort === null || snap.tuning?.effort === undefined,
+        disabled: busy || sessionExpired(),
+        run: () => void applySetting("effort", null),
+      });
+      activeProv.efforts!.forEach((eff) => {
+        cmds.push({
+          id: `effort-${eff || "cli"}`,
+          group: "Effort",
+          label: `Effort: ${eff === "" ? "CLI default" : eff}`,
+          active: snap.tuning?.effort === eff,
+          disabled: busy || sessionExpired(),
+          run: () => void applySetting("effort", eff),
+        });
+      });
+    }
+
+    if (snap && (snap.history_limits?.turns_max || 0) > 0 && actions.has("memory")) {
+      cmds.push({
+        id: "recall-toggle",
+        group: "Memory",
+        label:
+          snap.tuning?.history_turns === 0
+            ? "Turn Recall On (Service default)"
+            : "Turn Recall Off (0 turns)",
+        disabled: busy || sessionExpired(),
+        run: () =>
+          void applySetting(
+            "memory",
+            snap.tuning?.history_turns === 0 ? null : 0,
+          ),
+      });
+    }
+
+    if (snap && actions.has("activity")) {
+      cmds.push({
+        id: "activity-toggle",
+        group: "View",
+        label: snap.activity_enabled
+          ? "Hide Activity Timeline"
+          : "Show Activity Timeline",
+        disabled: sessionExpired(),
+        run: () => void applySetting("activity", !snap.activity_enabled),
+      });
+    }
+
+    cmds.push(
+      {
+        id: "mascot-pill",
+        group: "Mascot",
+        label: "Mascot: Two-Tone Pill (default)",
+        hint: mascotStyle() === "pill" ? "Active" : "Activity Bottle",
+        active: mascotStyle() === "pill",
+        run: () => {
+          setMascotStyle("pill");
+          pushToast("Mascot: Pill + Activity Bottle", "info", 1800);
+        },
+      },
+      {
+        id: "mascot-round",
+        group: "Mascot",
+        label: "Mascot: Round Character",
+        hint: mascotStyle() === "round" ? "Active" : "Activity Ledger",
+        active: mascotStyle() === "round",
+        run: () => {
+          setMascotStyle("round");
+          pushToast("Mascot: Round + Activity Ledger", "info", 1800);
+        },
+      },
+      {
+        id: "theme-dark",
+        group: "Theme",
+        label: "Theme: Dark",
+        active: themeMode() === "dark",
+        run: () => setThemeMode("dark"),
+      },
+      {
+        id: "theme-light",
+        group: "Theme",
+        label: "Theme: Light",
+        active: themeMode() === "light",
+        run: () => setThemeMode("light"),
+      },
+      {
+        id: "theme-system",
+        group: "Theme",
+        label: "Theme: Follow system",
+        active: themeMode() === "system",
+        run: () => setThemeMode("system"),
+      },
+      {
+        id: "open-usage",
+        group: "Inspect",
+        label: "Refresh & view Usage",
+        run: () => {
+          openPanelTo();
+          void loadUsage();
+        },
+      },
+      {
+        id: "open-settings",
+        group: "Inspect",
+        label: "Open Read-Only Settings",
+        run: () => openPanelTo("settings"),
+      },
+      {
+        id: "open-history",
+        group: "History",
+        label: "Open History (trailing inspector)",
+        hint: "Inspector",
+        disabled: !actions.has("history"),
+        run: () => openHistoryDrawer(),
+      },
+      {
+        id: "open-history-tab",
+        group: "History",
+        label: "Open History as tab (with search)",
+        hint: "Stage tab",
+        disabled: !actions.has("history"),
+        run: () => openHistoryTimelineTab(),
+      },
+      {
+        id: "sign-out",
+        group: "Session",
+        label: "Sign out",
+        disabled: sessionExpired(),
+        run: () => void handleSignOut(),
+      },
+    );
+
+    return cmds;
+  });
+
+  // ---- Lifecycle ----
+
+  onMount(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (ev.key === "Escape") {
+        if (expandedBlock()) {
+          ev.preventDefault();
+          setExpandedBlock(null);
+        } else if (paletteOpen()) {
+          ev.preventDefault();
+          setPaletteOpen(false);
+        } else if (popoverOpen()) {
+          ev.preventDefault();
+          setPopoverOpen(false);
+        } else if (composerMenu()) {
+          ev.preventDefault();
+          setComposerMenu(null);
+        } else if (historyDrawerOpen()) {
+          ev.preventDefault();
+          setHistoryDrawerOpen(false);
+        } else if (mobilePanelOpen()) {
+          ev.preventDefault();
+          setMobilePanelOpen(false);
+        } else if (activeTurnId()) {
+          ev.preventDefault();
+          void requestStop(activeTurnId());
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    onCleanup(() => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (successTimer !== null) window.clearTimeout(successTimer);
+      document.title = "H-Network · h-ui";
+      closeEventSource();
+    });
+
+    void (async () => {
+      const auth = await gateway.bootstrapAuth();
+      if (!auth.ok) {
+        if (auth.offline) {
+          setStatusLabel("Offline");
+          setStatusTone("expired");
+          addBanner({
+            kind: "error",
+            text: "Could not reach local Web UI gateway.",
+          });
+        } else {
+          handleSessionExpired();
+        }
+        return;
+      }
+
+      const connRes = await gateway.getConnections();
+      if (
+        !connRes.ok ||
+        !connRes.data?.connections ||
+        connRes.data.connections.length === 0
+      ) {
+        addBanner({
+          kind: "error",
+          text: "No authorized backend connections available.",
+        });
+        return;
+      }
+      setConnections(connRes.data.connections);
+      setActiveConnId(connRes.data.connections[0].id);
+      await loadSnapshotAndStream();
+    })();
+  });
+
+  const handleCopyReply = async (turnId: string, text: string) => {
+    const ok = await copyText(text);
+    setCopiedTurnId(turnId);
+    pushToast(ok ? "Copied reply" : "Copy failed", ok ? "ok" : "error", 1600);
+    window.setTimeout(() => {
+      if (copiedTurnId() === turnId) setCopiedTurnId(null);
+    }, 1500);
+  };
+
+  return (
+    <div
+      id="app"
+      class={`workspace-shell native-mac-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""} ${historyDrawerOpen() ? "is-history-open" : ""}`}
+      data-provider={snapshot()?.selected_provider || "default"}
+      data-mascot={mascotStyle()}
+    >
+      {/* Mobile Backdrop for Left Sidebar Sheet */}
+      <Show when={mobilePanelOpen()}>
+        <div
+          class="overlay-backdrop mobile-panel-backdrop"
+          onClick={() => setMobilePanelOpen(false)}
+        />
+      </Show>
+
+      {/* Native Left Translucent Vibrancy Sidebar (mirrors macos-main.png) */}
+      <ContextPanel
+        snapshot={snapshot()}
+        connectionLabel={activeConnLabel()}
+        statusLabel={statusLabel()}
+        statusTone={statusTone()}
+        avatarMood={avatarMood()}
+        mascotStyle={mascotStyle()}
+        onMascotChange={(s) => {
+          setMascotStyle(s);
+          pushToast(
+            s === "pill"
+              ? "Mascot: Pill + Activity Bottle"
+              : "Mascot: Round + Activity Ledger",
+            "info",
+            1800,
+          );
+        }}
+        themeMode={themeMode()}
+        onThemeChange={(m) => setThemeMode(m)}
+        busy={Boolean(activeTurnId())}
+        externalBusy={hasExternalBusy()}
+        sessionExpired={sessionExpired()}
+        activeTab={inspectorTab()}
+        onTabChange={handleTabChange}
+        mobileOpen={mobilePanelOpen()}
+        desktopCollapsed={panelCollapsed()}
+        onCloseMobile={() => setMobilePanelOpen(false)}
+        onToggleDesktopSidebar={() => setPanelCollapsed((v) => !v)}
+        onOpenPalette={() => setPaletteOpen(true)}
+        latestActivitySteps={latestAssistantEntry()?.steps || []}
+        latestActivityPhase={latestAssistantEntry()?.phase || null}
+        latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
+        usage={usage()}
+        usageLoading={usageLoading()}
+        usageError={usageError()}
+        onRefreshUsage={() => void loadUsage()}
+        onApplyCli={(val) =>
+          void applySetting(
+            "cli",
+            val,
+            (s) =>
+              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+          )
+        }
+        onApplyModel={(val) => void applySetting("model", val)}
+        onApplyEffort={(val) => void applySetting("effort", val)}
+        onApplyMemory={(val) => void applySetting("memory", val)}
+        onToggleRecall={() => {
+          const cur = snapshot()?.tuning?.history_turns;
+          void applySetting("memory", cur === 0 ? null : 0);
+        }}
+        onToggleActivity={() =>
+          void applySetting("activity", !snapshot()?.activity_enabled)
+        }
+        onSignOut={() => void handleSignOut()}
+      />
+
+      {/* Desktop Sidebar Resize Handle */}
+      <Show when={!panelCollapsed()}>
+        <button
+          type="button"
+          class="panel-resizer"
+          aria-label="Cycle sidebar width"
+          title="Click to cycle sidebar width"
+          onClick={cyclePanelWidth}
+        />
+      </Show>
+
+      {/* Main Conversation Detail Pane */}
+      <div class="stage-column">
+        <header class="stage-header mac-unified-toolbar">
+          <div class="header-left">
+            <button
+              id="mobile-controls-btn"
+              type="button"
+              class={`icon-btn toolbar-sidebar-btn ${panelCollapsed() ? "is-desktop-visible" : ""}`}
+              aria-expanded={!panelCollapsed() || mobilePanelOpen()}
+              aria-controls="context-panel"
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar"
+              onClick={() => {
+                if (window.matchMedia("(max-width: 1024px)").matches) {
+                  setMobilePanelOpen((v) => !v);
+                } else {
+                  setPanelCollapsed((v) => !v);
+                }
+              }}
+            >
+              <PanelLeft size={16} />
+            </button>
+
+            <div class="toolbar-title-stack">
+              <div class="toolbar-title-row">
+                <span class="mobile-nav-mascot" aria-hidden="true">
+                  <AgentAvatar
+                    style={mascotStyle()}
+                    size="xs"
+                    mood={avatarMood()}
+                    provider={snapshot()?.selected_provider}
+                  />
+                </span>
+                <span id="conn-badge" class="conn-badge">
+                  {activeConnLabel()}
+                </span>
+                <Show when={snapshot()?.startup_session}>
+                  <span class="session-pill">
+                    {snapshot()!.startup_session}
+                  </span>
+                </Show>
+                <Show when={connections().length > 1}>
+                  <select
+                    id="conn-select"
+                    class="ctrl-select conn-select"
+                    aria-label="Backend connection"
+                    value={activeConnId() || ""}
+                    onChange={(e) => {
+                      setActiveConnId(e.currentTarget.value);
+                      void loadSnapshotAndStream();
+                    }}
+                  >
+                    <For each={connections()}>
+                      {(c) => <option value={c.id}>{c.label}</option>}
+                    </For>
+                  </select>
+                </Show>
+              </div>
+              <div class="toolbar-subtitle-row">
+                <button
+                  id="conn-status"
+                  type="button"
+                  class={`status-pill status-${statusTone()} ${activeTurnId() ? "is-working-pill" : ""}`}
+                  aria-live="polite"
+                  title={
+                    activeTurnId()
+                      ? "Open Activity Bottle"
+                      : `Connection: ${statusLabel()}`
+                  }
+                  onClick={() => openPanelTo()}
+                >
+                  <span
+                    class={`status-dot ${activeTurnId() ? "is-pulsing" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span>{workingChipLabel()}</span>
+                </button>
+                <span class="tb-sub-meta">
+                  <span aria-hidden="true">·</span>
+                  <span>{modelEffortSummary().primary}</span>
+                  <Show when={modelEffortSummary().effort}>
+                    <span aria-hidden="true">·</span>
+                    <span>{modelEffortSummary().effort} effort</span>
+                  </Show>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="header-right">
+            <div class="popover-anchor">
+              {/* Compact Toolbar Pill (Quick Controls + Theme) — CLI, Effort & History live in ComposerQuickRow */}
+              <div class="mac-tb-pill-group">
+                <button
+                  id="quick-controls-btn"
+                  type="button"
+                  class={`mac-tb-icon-btn ${popoverOpen() ? "is-active" : ""}`}
+                  aria-expanded={popoverOpen()}
+                  aria-controls="quick-popover"
+                  aria-label="Open quick session controls"
+                  title="Quick session controls (Model, Memory, Activity, Mascot)"
+                  onClick={() => {
+                    setComposerMenu(null);
+                    setPopoverOpen((v) => !v);
+                  }}
+                >
+                  <SlidersHorizontal size={14} />
+                </button>
+
+                <button
+                  type="button"
+                  class="mac-tb-icon-btn theme-header-btn"
+                  aria-label={`Theme: ${themeMode()}`}
+                  title={`Theme: ${themeMode()}`}
+                  onClick={cycleTheme}
+                >
+                  <Show
+                    when={themeMode() === "dark"}
+                    fallback={
+                      <Show when={themeMode() === "light"} fallback={<Monitor size={14} />}>
+                        <Sun size={14} />
+                      </Show>
+                    }
+                  >
+                    <Moon size={14} />
+                  </Show>
+                </button>
+              </div>
+
+              {/* Frosted Quick Controls Popover anchored directly beneath the quick-controls pill */}
+              <Show when={popoverOpen()}>
+                <div
+                  class="popover-scrim"
+                  onClick={() => setPopoverOpen(false)}
+                />
+                <section
+                  id="quick-popover"
+                  class="frosted-popover"
+                  role="dialog"
+                  aria-label="Quick session controls"
+                >
+                  <div class="pop-head">
+                    <div>
+                      <div class="pop-title">
+                        Quick Controls · {snapshot()?.startup_session || "session"}
+                      </div>
+                      <div class="pop-sub-hint">Applies on next prompt</div>
+                    </div>
+                    <span class={`chip-status chip-${statusTone()}`}>
+                      <span class="chip-dot" aria-hidden="true" />
+                      {statusLabel()}
+                    </span>
+                  </div>
+
+                  <Show when={snapshot()}>
+                    {(snap) => {
+                      const actions = new Set(snap().effective_actions || []);
+                      const usable = snap().providers.filter(
+                        (p) => p.installed && p.available,
+                      );
+                      const prov = snap().providers.find(
+                        (p) => p.name === snap().selected_provider,
+                      );
+                      const models = prov
+                        ? Array.isArray(prov.model_allowed)
+                          ? prov.model_allowed
+                          : prov.model_preferences || []
+                        : [];
+                      const efforts = prov?.efforts || [];
+                      const recallOn = snap().tuning?.history_turns !== 0;
+
+                      const filteredUsable = () => {
+                        const q = popCliFilter().trim().toLowerCase();
+                        if (!q || usable.length < 6) return usable;
+                        return usable.filter(
+                          (p) =>
+                            p.name.toLowerCase().includes(q) ||
+                            p.name === snap().selected_provider,
+                        );
+                      };
+                      const filteredModels = () => {
+                        const q = popModelFilter().trim().toLowerCase();
+                        if (!q || models.length < 6) return models;
+                        return models.filter(
+                          (m) =>
+                            m.toLowerCase().includes(q) ||
+                            m === snap().tuning?.model,
+                        );
+                      };
+                      const filteredEfforts = () => {
+                        const q = popEffortFilter().trim().toLowerCase();
+                        if (!q || efforts.length < 6) return efforts;
+                        return efforts.filter((eff) => {
+                          const lbl =
+                            eff === "" ? "cli default" : eff.toLowerCase();
+                          return lbl.includes(q) || eff === snap().tuning?.effort;
+                        });
+                      };
+
+                      return (
+                        <div class="controls-stack">
+                          <Show when={usable.length > 0 && actions.has("cli")}>
+                            <div class="ctrl-block">
+                              <Show when={usable.length >= 6}>
+                                <div class="ctrl-filter-wrap">
+                                  <Search size={11} class="ctrl-filter-ico" />
+                                  <input
+                                    type="text"
+                                    class="ctrl-filter-input"
+                                    placeholder={`Filter CLIs (${usable.length})…`}
+                                    aria-label="Filter quick CLI list"
+                                    value={popCliFilter()}
+                                    onInput={(e) =>
+                                      setPopCliFilter(e.currentTarget.value)
+                                    }
+                                  />
+                                  <Show when={popCliFilter().length > 0}>
+                                    <button
+                                      type="button"
+                                      class="ctrl-filter-clear"
+                                      aria-label="Clear quick CLI filter"
+                                      onClick={() => setPopCliFilter("")}
+                                    >
+                                      <X size={11} />
+                                    </button>
+                                  </Show>
+                                </div>
+                              </Show>
+                              <label class="ctrl-row">
+                                <span class="ctrl-label">CLI</span>
+                                <select
+                                  class="ctrl-select"
+                                  aria-label="Quick CLI"
+                                  disabled={
+                                    sessionExpired() || Boolean(activeTurnId())
+                                  }
+                                  value={snap().selected_provider || ""}
+                                  onChange={(e) =>
+                                    void applySetting(
+                                      "cli",
+                                      e.currentTarget.value,
+                                      (s) =>
+                                        `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                                    )
+                                  }
+                                >
+                                  <For each={filteredUsable()}>
+                                    {(p) => (
+                                      <option
+                                        value={p.name}
+                                        selected={
+                                          p.name === snap().selected_provider
+                                        }
+                                      >
+                                        {p.name}
+                                      </option>
+                                    )}
+                                  </For>
+                                </select>
+                              </label>
+                            </div>
+                          </Show>
+
+                          <Show
+                            when={prov && actions.has("model") && !prov.model_fixed}
+                          >
+                            <div class="ctrl-block">
+                              <Show when={models.length >= 6}>
+                                <div class="ctrl-filter-wrap">
+                                  <Search size={11} class="ctrl-filter-ico" />
+                                  <input
+                                    id="quick-model-filter"
+                                    type="text"
+                                    class="ctrl-filter-input"
+                                    placeholder={`Filter models (${models.length})…`}
+                                    aria-label="Filter quick model list"
+                                    value={popModelFilter()}
+                                    onInput={(e) =>
+                                      setPopModelFilter(e.currentTarget.value)
+                                    }
+                                  />
+                                  <Show when={popModelFilter().length > 0}>
+                                    <button
+                                      type="button"
+                                      class="ctrl-filter-clear"
+                                      aria-label="Clear quick model filter"
+                                      onClick={() => setPopModelFilter("")}
+                                    >
+                                      <X size={11} />
+                                    </button>
+                                  </Show>
+                                </div>
+                              </Show>
+                              <label class="ctrl-row">
+                                <span class="ctrl-label">Model</span>
+                                <select
+                                  class="ctrl-select"
+                                  aria-label="Quick model"
+                                  disabled={
+                                    sessionExpired() || Boolean(activeTurnId())
+                                  }
+                                  value={snap().tuning?.model || ""}
+                                  onChange={(e) =>
+                                    void applySetting(
+                                      "model",
+                                      e.currentTarget.value || null,
+                                    )
+                                  }
+                                >
+                                  <option
+                                    value=""
+                                    selected={!snap().tuning?.model}
+                                  >
+                                    Service default
+                                  </option>
+                                  <For each={filteredModels()}>
+                                    {(m) => (
+                                      <option
+                                        value={m}
+                                        selected={snap().tuning?.model === m}
+                                      >
+                                        {m}
+                                      </option>
+                                    )}
+                                  </For>
+                                </select>
+                              </label>
+                            </div>
+                          </Show>
+
+                          <Show when={efforts.length > 0 && actions.has("effort")}>
+                            <Show
+                              when={efforts.length >= 6}
+                              fallback={
+                                <div class="ctrl-row">
+                                  <span class="ctrl-label">Effort</span>
+                                  <div class="seg-pills-3" role="group">
+                                    <For each={efforts.slice(0, 3)}>
+                                      {(eff) => (
+                                        <button
+                                          type="button"
+                                          class={`seg-pill-btn ${snap().tuning?.effort === eff ? "is-active" : ""}`}
+                                          disabled={
+                                            sessionExpired() ||
+                                            Boolean(activeTurnId())
+                                          }
+                                          onClick={() =>
+                                            void applySetting("effort", eff)
+                                          }
+                                        >
+                                          {eff || "CLI"}
+                                        </button>
+                                      )}
+                                    </For>
+                                  </div>
+                                </div>
+                              }
+                            >
+                              <div class="ctrl-block">
+                                <div class="ctrl-filter-wrap">
+                                  <Search size={11} class="ctrl-filter-ico" />
+                                  <input
+                                    type="text"
+                                    class="ctrl-filter-input"
+                                    placeholder={`Filter effort (${efforts.length})…`}
+                                    aria-label="Filter quick effort list"
+                                    value={popEffortFilter()}
+                                    onInput={(e) =>
+                                      setPopEffortFilter(e.currentTarget.value)
+                                    }
+                                  />
+                                  <Show when={popEffortFilter().length > 0}>
+                                    <button
+                                      type="button"
+                                      class="ctrl-filter-clear"
+                                      aria-label="Clear quick effort filter"
+                                      onClick={() => setPopEffortFilter("")}
+                                    >
+                                      <X size={11} />
+                                    </button>
+                                  </Show>
+                                </div>
+                                <label class="ctrl-row">
+                                  <span class="ctrl-label">Effort</span>
+                                  <select
+                                    class="ctrl-select"
+                                    aria-label="Quick effort"
+                                    disabled={
+                                      sessionExpired() || Boolean(activeTurnId())
+                                    }
+                                    value={
+                                      snap().tuning?.effort === null ||
+                                      snap().tuning?.effort === undefined
+                                        ? "__service_default__"
+                                        : snap().tuning?.effort || ""
+                                    }
+                                    onChange={(e) => {
+                                      const raw = e.currentTarget.value;
+                                      void applySetting(
+                                        "effort",
+                                        raw === "__service_default__"
+                                          ? null
+                                          : raw,
+                                      );
+                                    }}
+                                  >
+                                    <option
+                                      value="__service_default__"
+                                      selected={
+                                        snap().tuning?.effort === null ||
+                                        snap().tuning?.effort === undefined
+                                      }
+                                    >
+                                      Service default
+                                    </option>
+                                    <For each={filteredEfforts()}>
+                                      {(eff) => (
+                                        <option
+                                          value={eff}
+                                          selected={snap().tuning?.effort === eff}
+                                        >
+                                          {eff === "" ? "CLI default" : eff}
+                                        </option>
+                                      )}
+                                    </For>
+                                  </select>
+                                </label>
+                              </div>
+                            </Show>
+                          </Show>
+
+                          <div class="toggle-grid">
+                            <Show
+                              when={
+                                (snap().history_limits?.turns_max || 0) > 0 &&
+                                actions.has("memory")
+                              }
+                            >
+                              <button
+                                type="button"
+                                class={`toggle-pill ${recallOn ? "is-on" : ""}`}
+                                disabled={
+                                  sessionExpired() || Boolean(activeTurnId())
+                                }
+                                onClick={() =>
+                                  void applySetting("memory", recallOn ? 0 : null)
+                                }
+                              >
+                                <span class="toggle-dot" aria-hidden="true" />
+                                <span>
+                                  {recallOn ? "Recall: On" : "Recall: Off"}
+                                </span>
+                              </button>
+                            </Show>
+                            <Show when={actions.has("activity")}>
+                              <button
+                                type="button"
+                                class={`toggle-pill ${snap().activity_enabled ? "is-on" : ""}`}
+                                disabled={sessionExpired()}
+                                onClick={() =>
+                                  void applySetting(
+                                    "activity",
+                                    !snap().activity_enabled,
+                                  )
+                                }
+                              >
+                                <Activity size={13} />
+                                <span>
+                                  {snap().activity_enabled
+                                    ? mascotStyle() === "pill"
+                                      ? "Bottle: On"
+                                      : "Activity: On"
+                                    : mascotStyle() === "pill"
+                                      ? "Bottle: Off"
+                                      : "Activity: Off"}
+                                </span>
+                              </button>
+                            </Show>
+                          </div>
+
+                          <div class="ctrl-row">
+                            <span class="ctrl-label">Mascot</span>
+                            <div class="seg-pills-2" role="group">
+                              <button
+                                type="button"
+                                class={`seg-pill-btn ${mascotStyle() === "pill" ? "is-active" : ""}`}
+                                onClick={() => setMascotStyle("pill")}
+                              >
+                                Pill
+                              </button>
+                              <button
+                                type="button"
+                                class={`seg-pill-btn ${mascotStyle() === "round" ? "is-active" : ""}`}
+                                onClick={() => setMascotStyle("round")}
+                              >
+                                Round
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </Show>
+
+                  <div class="pop-foot">
+                    <span>Applies on next prompt</span>
+                    <button
+                      type="button"
+                      class="pop-kbd-btn"
+                      onClick={() => {
+                        setPopoverOpen(false);
+                        setPaletteOpen(true);
+                      }}
+                    >
+                      ⌘K all actions
+                    </button>
+                  </div>
+                </section>
+              </Show>
+            </div>
+
+            <Show when={activeTurnId() && activeTurnEntry()?.cancellable !== false}>
+              <button
+                type="button"
+                class="mac-tb-stop-btn"
+                disabled={Boolean(activeTurnEntry()?.stopping)}
+                onClick={() => void requestStop(activeTurnId())}
+              >
+                <Square size={10} />
+                <span>{activeTurnEntry()?.stopping ? "Stopping…" : "Stop"}</span>
+              </button>
+            </Show>
+          </div>
+        </header>
+
+        {/* Main-Stage Tabs (Chat | History / saved exchange tabs, up to 6 closable) */}
+        <Show when={stageTabs().length > 1}>
+          <div
+            id="stage-tab-bar"
+            class="stage-tab-bar"
+            role="tablist"
+            aria-label="Workspace stage tabs"
+          >
+            <For each={stageTabs()}>
+              {(tab, idx) => {
+                const isActive = () => activeStageTabId() === tab.id;
+                return (
+                  <div class={`stage-tab-wrap ${isActive() ? "is-active" : ""}`}>
+                    <button
+                      type="button"
+                      role="tab"
+                      class="stage-tab-btn"
+                      aria-selected={isActive()}
+                      tabIndex={isActive() ? 0 : -1}
+                      onKeyDown={(ev) => onStageTabKeyDown(ev, idx())}
+                      onClick={() => setActiveStageTabId(tab.id)}
+                    >
+                      <Show when={tab.kind === "chat" && activeTurnId()}>
+                        <span class="st-live-dot" aria-hidden="true" />
+                      </Show>
+                      <Show when={tab.kind === "history-all"}>
+                        <Clock size={12} />
+                      </Show>
+                      <span class="st-label">{tab.title}</span>
+                    </button>
+                    <Show when={tab.kind !== "chat"}>
+                      <button
+                        type="button"
+                        class="stage-tab-close"
+                        aria-label={`Close ${tab.title} tab`}
+                        onClick={() => closeStageTab(tab.id)}
+                      >
+                        <X size={11} />
+                      </button>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+
+        {/* Top Banner Region */}
+        <div id="banner-region" class="banner-region" aria-live="polite">
+          <For each={banners}>
+            {(b) => (
+              <div class={`banner banner-${b.kind}`}>
+                <span class="banner-text">
+                  {b.resolvedText || b.text}
+                </span>
+                <Show when={b.checkTurnId && !b.resolvedText}>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    disabled={b.checking}
+                    onClick={() => void runBannerCheck(b.id, b.checkTurnId!)}
+                  >
+                    {b.checking ? "Checking…" : "Check status"}
+                  </button>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
+
+        {/* Main Stage Body: Chat OR Open History Timeline Tab OR Saved Exchange Tab */}
+        <Show
+          when={activeStageTabId() === "chat"}
+          fallback={
+            <Show
+              when={stageTabs().find((t) => t.id === activeStageTabId())}
+              keyed
+            >
+              {(current) =>
+                current.kind === "history-all" ? (
+                  <HistoryTimelineTab
+                    sessionName={snapshot()?.startup_session || "session"}
+                    rows={historyRows()}
+                    hasMore={historyHasMore()}
+                    loading={historyLoading()}
+                    error={historyError()}
+                    canReset={historyCanReset()}
+                    onLoadOlder={() => void loadHistory(true)}
+                    onReloadPage1={() => void loadHistory(false)}
+                    onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+                    onBackToChat={() => setActiveStageTabId("chat")}
+                    onExpandBlock={(b) => {
+                      setExpandedMode(b.kind === "code" ? "code" : "preview");
+                      setExpandedBlock(b);
+                    }}
+                    onCopied={(ok) =>
+                      pushToast(
+                        ok ? "Copied to clipboard" : "Copy failed",
+                        ok ? "ok" : "error",
+                        1600,
+                      )
+                    }
+                  />
+                ) : current.kind === "exchange" ? (
+                  <ExchangeStageTab
+                    sessionName={snapshot()?.startup_session || "session"}
+                    exchange={current.exchange}
+                    inChat={loadedChatKeys().has(current.exchangeKey)}
+                    onJumpToChat={() => jumpToExchangeInChat(current.exchange)}
+                    onBackToChat={() => setActiveStageTabId("chat")}
+                    onExpandBlock={(b) => {
+                      setExpandedMode(b.kind === "code" ? "code" : "preview");
+                      setExpandedBlock(b);
+                    }}
+                    onCopied={(ok) =>
+                      pushToast(
+                        ok ? "Copied to clipboard" : "Copy failed",
+                        ok ? "ok" : "error",
+                        1600,
+                      )
+                    }
+                  />
+                ) : null
+              }
+            </Show>
+          }
+        >
+        {/* Conversation Timeline + Floating Jump-to-Bottom Pill */}
+        <div class="chat-stage-wrap">
+        <main
+          id="chat"
+          class="chat-stage"
+          aria-label="Conversation"
+          ref={scrollEl}
+          onScroll={() => {
+            if (!scrollEl) return;
+            const near =
+              scrollEl.scrollHeight -
+                scrollEl.scrollTop -
+                scrollEl.clientHeight <
+              52;
+            setPinnedToBottom(near);
+            if (near && unreadStreamCount() > 0) {
+              setUnreadStreamCount(0);
+            }
+            // Infinite scroll at top of chat: load older exchanges above while keeping stable scroll position
+            if (
+              scrollEl.scrollTop <= 18 &&
+              scrollEl.scrollHeight > scrollEl.clientHeight + 24 &&
+              snapshot()?.effective_actions.includes("history") &&
+              !loadingOlderInChat() &&
+              !historyLoading() &&
+              (!historyLoadedOnce() || historyHasMore())
+            ) {
+              void prependOlderIntoChat();
+            }
+          }}
+        >
+          <div class="chat-measure">
+            <Show
+              when={
+                entries.length > 0 &&
+                snapshot()?.effective_actions.includes("history") &&
+                (loadingOlderInChat() || historyHasMore() || !historyLoadedOnce())
+              }
+            >
+              <div id="chat-top-history" class="chat-top-history">
+                <Show
+                  when={!loadingOlderInChat()}
+                  fallback={<PillLoader label="Loading older exchanges…" />}
+                >
+                  <button
+                    id="chat-load-older-btn"
+                    type="button"
+                    class="chat-older-pill-btn"
+                    onClick={() => void prependOlderIntoChat()}
+                  >
+                    <Clock size={12} />
+                    <span>Load older exchanges above</span>
+                  </button>
+                </Show>
+              </div>
+            </Show>
+            <Show
+              when={entries.length > 0}
+              fallback={
+                <section id="empty-state" class="empty-state">
+                  <div class="empty-brand-lockup" aria-label="H-Network h-ui">
+                    <HNetworkPillLogo class="hnet-pill-logo logo-hero" />
+                    <span class="empty-brand-dot" aria-hidden="true">·</span>
+                    <span class="empty-brand-prod">h-ui</span>
+                  </div>
+
+                  <div class="empty-hero-halo">
+                    <AgentAvatar
+                      style={mascotStyle()}
+                      size="xl"
+                      mood={avatarMood()}
+                      provider={snapshot()?.selected_provider}
+                      heroTilt={true}
+                    />
+                  </div>
+                  <h1 id="empty-title" class="empty-title">
+                    <Show
+                      when={snapshot()}
+                      fallback="Connecting to h-agent…"
+                    >
+                      {(snap) => (
+                        <>
+                          Ready in session{" "}
+                          <span>{snap().startup_session}</span>
+                        </>
+                      )}
+                    </Show>
+                  </h1>
+                  <p class="empty-sub">
+                    {snapshot()
+                      ? `Connected to ${snapshot()!.selected_provider || "h-agent"} · Single served workspace · Manage sessions, accounts, and host settings on the CLI.`
+                      : "Establishing authenticated loopback session…"}
+                  </p>
+
+                  <Show when={snapshot()}>
+                    {(snap) => (
+                      <div class="empty-meta-pills">
+                        <span class="meta-pill is-sky">
+                          ✦ {modelEffortSummary().primary}
+                        </span>
+                        <Show when={modelEffortSummary().effort}>
+                          <span class="meta-pill">
+                            Effort: {modelEffortSummary().effort}
+                          </span>
+                        </Show>
+                        <span class="meta-pill">
+                          Recall: {recallRingText()}
+                        </span>
+                        <Show when={snap().activity_enabled}>
+                          <span class="meta-pill is-ok">
+                            {mascotStyle() === "pill"
+                              ? "Activity Bottle: On"
+                              : "Activity: On"}
+                          </span>
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
+
+                  <Show when={snapshot() && !sessionExpired()}>
+                    <div class="suggestion-grid">
+                      <For each={SUGGESTIONS}>
+                        {(item) => (
+                          <button
+                            type="button"
+                            class="suggestion-card"
+                            onClick={() => {
+                              setDraft(item.prompt);
+                              promptEl?.focus();
+                            }}
+                          >
+                            <span
+                              class={`sug-ico ico-${item.tone}`}
+                              aria-hidden="true"
+                            >
+                              {item.icon}
+                            </span>
+                            <span class="sug-title">{item.title}</span>
+                            <span class="sug-desc">{item.desc}</span>
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </section>
+              }
+            >
+              <div id="timeline" class="timeline">
+                <For each={entries}>
+                  {(entry) => {
+                    if (entry.kind === "notice") {
+                      return (
+                        <div
+                          class={`msg-notice notice-${entry.tone}`}
+                          role="status"
+                        >
+                          {entry.text}
+                        </div>
+                      );
+                    }
+
+                    if (entry.kind === "user") {
+                      const isHl = () =>
+                        Boolean(
+                          entry.historyKey &&
+                            highlightedKey() === entry.historyKey,
+                        );
+                      return (
+                        <article
+                          data-history-key={entry.historyKey}
+                          class={`turn-user-wrap ${entry.accepted ? "has-receipt" : ""} ${isHl() ? "is-jump-highlight" : ""}`}
+                        >
+                          <div class="turn-user-bubble-box">
+                            <div class="turn-user-pill">
+                              <span class="sr-only">You: </span>
+                              <RichContent text={entry.text} />
+                            </div>
+                            <Show when={entry.accepted}>
+                              <span
+                                class="receipt-float"
+                                title="Accepted by agent"
+                                aria-label="Accepted"
+                              >
+                                👀
+                              </span>
+                            </Show>
+                          </div>
+                          <span class="turn-ts">{entry.timestamp}</span>
+                        </article>
+                      );
+                    }
+
+                    const isRunning = () => !entry.settled;
+                    const phaseText = () => {
+                      switch (entry.phase) {
+                        case "thinking":
+                          return "thinking…";
+                        case "working":
+                          return "working…";
+                        case "stopping":
+                          return "stopping…";
+                        case "cancelled":
+                          return "stopped";
+                        case "failed":
+                          return "failed";
+                        case "uncertain":
+                          return "outcome unknown";
+                        case "busy":
+                          return "busy";
+                        case "rejected":
+                          return "rejected";
+                        default:
+                          return entry.recoveredNote || "";
+                      }
+                    };
+
+                    if (entry.phase === "uncertain" && !entry.bodyText.trim()) {
+                      return (
+                        <article class="recovery-card">
+                          <div class="recovery-top">
+                            <Show
+                              when={mascotStyle() === "pill"}
+                              fallback={
+                                <AgentAvatar
+                                  style="round"
+                                  size="md"
+                                  mood="waiting"
+                                  provider={entry.provider}
+                                />
+                              }
+                            >
+                              <SplitPillMascot provider={entry.provider} />
+                            </Show>
+                            <div class="recovery-copy">
+                              <div class="recovery-meta">
+                                {entry.provider} · {entry.timestamp} · Submission
+                                uncertain
+                              </div>
+                              <h2 class="recovery-title">
+                                We couldn&apos;t confirm whether this prompt
+                                started
+                              </h2>
+                              <p class="recovery-body">
+                                {entry.warningText || UNCERTAIN_TEXT}
+                              </p>
+                              <div class="recovery-actions">
+                                <Show when={entry.canCheckStatus}>
+                                  <button
+                                    type="button"
+                                    class={
+                                      mascotStyle() === "pill"
+                                        ? "btn-matching-half"
+                                        : "btn-ivory"
+                                    }
+                                    disabled={entry.checkInFlight}
+                                    onClick={() =>
+                                      void runTurnCheck(entry.turnId)
+                                    }
+                                  >
+                                    <Show when={mascotStyle() === "pill"}>
+                                      <RotateCw
+                                        size={13}
+                                        class={`half-cap-icon ${entry.checkInFlight ? "step-icon-spin" : ""}`}
+                                      />
+                                    </Show>
+                                    <span>
+                                      {entry.checkInFlight
+                                        ? "Checking…"
+                                        : "Check status"}
+                                    </span>
+                                  </button>
+                                </Show>
+                              </div>
+                            </div>
+                          </div>
+                          <div class="recovery-foot">
+                            POST /check · No automatic retry · Read-only host
+                            probe
+                          </div>
+                        </article>
+                      );
+                    }
+
+                    return (
+                      <article
+                        data-history-key={entry.historyKey}
+                        class={`turn-assistant-card ${entry.phase === "failed" && !entry.bodyText.trim() ? "is-error-card" : ""} ${entry.historyKey && highlightedKey() === entry.historyKey ? "is-jump-highlight" : ""}`}
+                      >
+                        <div class="assistant-head">
+                          <div class="assistant-who">
+                            <Show
+                              when={mascotStyle() === "pill"}
+                              fallback={
+                                <span
+                                  class={`prov-dot ${isRunning() ? "is-pulsing" : ""}`}
+                                  aria-hidden="true"
+                                />
+                              }
+                            >
+                              <span class="mini-pill-dot" aria-hidden="true">
+                                <span class="mp-l" />
+                                <span
+                                  class={`mp-r ${entry.phase === "completed" ? "is-ok" : entry.phase === "failed" ? "is-err" : ""}`}
+                                />
+                              </span>
+                            </Show>
+                            <span class="assistant-prov">{entry.provider}</span>
+                            <Show when={phaseText()}>
+                              <span class="assistant-sep">·</span>
+                              <span
+                                class={`assistant-phase ${entry.phase === "cancelled" ? "is-warn" : entry.phase === "failed" ? "is-err" : ""}`}
+                              >
+                                {phaseText()}
+                              </span>
+                            </Show>
+                            <span class="turn-ts">{entry.timestamp}</span>
+                          </div>
+
+                          <div class="assistant-head-actions">
+                            <Show when={entry.settled && entry.bodyText.trim()}>
+                              <button
+                                type="button"
+                                class="ghost-mini-btn"
+                                aria-label="Copy reply"
+                                onClick={() =>
+                                  void handleCopyReply(
+                                    entry.turnId,
+                                    entry.bodyText,
+                                  )
+                                }
+                              >
+                                <Show
+                                  when={copiedTurnId() === entry.turnId}
+                                  fallback={<Copy size={13} />}
+                                >
+                                  <Check size={13} />
+                                </Show>
+                                <span>
+                                  {copiedTurnId() === entry.turnId
+                                    ? "Copied"
+                                    : "Copy"}
+                                </span>
+                              </button>
+                            </Show>
+
+                            <Show when={isRunning() && entry.cancellable}>
+                              <button
+                                type="button"
+                                class="stop-mini-btn"
+                                disabled={entry.stopping}
+                                onClick={() => void requestStop(entry.turnId)}
+                              >
+                                <Square size={10} />
+                                <span>
+                                  {entry.stopping ? "Stopping…" : "Stop"}
+                                </span>
+                              </button>
+                            </Show>
+                          </div>
+                        </div>
+
+                        <Show
+                          when={
+                            snapshot()?.activity_enabled &&
+                            entry.steps.length > 0
+                          }
+                        >
+                          <ActivityTimeline
+                            turnId={entry.turnId}
+                            provider={entry.provider}
+                            mascotStyle={mascotStyle()}
+                            steps={entry.steps}
+                            open={entry.activityOpen}
+                            settled={entry.settled}
+                            outcomeLabel={
+                              entry.settled ? entry.phase : null
+                            }
+                            onToggle={() => {
+                              const i = findAssistantIndex(entry.turnId);
+                              if (i >= 0) {
+                                setEntries(
+                                  i,
+                                  produce((e) => {
+                                    if (e.kind === "assistant") {
+                                      e.activityOpen = !e.activityOpen;
+                                    }
+                                  }),
+                                );
+                              }
+                            }}
+                          />
+                        </Show>
+
+                        <div class="assistant-body">
+                          <Show
+                            when={entry.bodyText.trim()}
+                            fallback={
+                              <Show when={isRunning()}>
+                                <div
+                                  class="streaming-dots"
+                                  aria-label="Waiting for reply"
+                                >
+                                  <span />
+                                  <span />
+                                  <span />
+                                </div>
+                              </Show>
+                            }
+                          >
+                            <RichContent
+                              text={entry.bodyText}
+                              onExpand={(b) => {
+                                setExpandedMode(
+                                  b.kind === "code" && b.lang !== "diff"
+                                    ? "code"
+                                    : "preview",
+                                );
+                                setExpandedBlock(b);
+                              }}
+                              onCopied={(ok) =>
+                                pushToast(
+                                  ok ? "Copied to clipboard" : "Copy failed",
+                                  ok ? "ok" : "error",
+                                  1600,
+                                )
+                              }
+                            />
+                          </Show>
+                        </div>
+
+                        <Show
+                          when={
+                            entry.warningText ||
+                            entry.errorText ||
+                            entry.canCheckStatus
+                          }
+                        >
+                          <div class="turn-footer">
+                            <Show when={entry.warningText}>
+                              <div class="turn-callout callout-warn">
+                                <span>{entry.warningText}</span>
+                                <Show when={entry.canCheckStatus}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-sm"
+                                    disabled={entry.checkInFlight}
+                                    onClick={() =>
+                                      void runTurnCheck(entry.turnId)
+                                    }
+                                  >
+                                    {entry.checkInFlight
+                                      ? "Checking…"
+                                      : "Check status"}
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
+                            <Show when={entry.errorText}>
+                              <div class="turn-callout callout-err">
+                                <AgentAvatar
+                                  style={mascotStyle()}
+                                  size="xs"
+                                  mood="error"
+                                  provider={entry.provider}
+                                />
+                                <span>{entry.errorText}</span>
+                              </div>
+                            </Show>
+                          </div>
+                        </Show>
+                      </article>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </main>
+
+        {/* Floating Jump-to-Bottom Pill (only when scrolled up while new content streams) */}
+        <div class="jump-latest-anchor" role="status" aria-live="polite">
+          <Show
+            when={
+              !pinnedToBottom() &&
+              unreadStreamCount() > 0 &&
+              entries.length > 0
+            }
+          >
+            <button
+              id="jump-latest"
+              type="button"
+              class="jump-latest-btn"
+              aria-label={`${unreadStreamCount()} new streamed ${unreadStreamCount() === 1 ? "item" : "items"}. Jump to bottom and resume following`}
+              onClick={() => jumpToBottomAndFollow()}
+            >
+              <ArrowDown size={14} aria-hidden="true" />
+              <span class="jump-unread-badge" aria-hidden="true">
+                {unreadStreamCount()}
+              </span>
+              <span>new · Jump to bottom</span>
+            </button>
+          </Show>
+        </div>
+        </div>
+        </Show>
+
+        {/* Shared Compact Integrated Composer (Single Container, Attached Gel Strip & Internal Toolbar) */}
+        <IntegratedComposer
+          shellId="composer-shell"
+          formId="composer-form"
+          inputId="prompt-input"
+          textareaRef={(el) => {
+            promptEl = el;
+          }}
+          value={draft()}
+          onInput={(v) => setDraft(v)}
+          onSubmit={() => void submitPrompt()}
+          placeholder={
+            snapshot()?.selected_provider
+              ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
+              : "Send a message…"
+          }
+          disabled={sessionExpired() || !snapshot()}
+          working={Boolean(activeTurnId())}
+          stopping={Boolean(activeTurnEntry()?.stopping)}
+          canSend={canSend()}
+          canStop={true}
+          onStop={() => void requestStop(activeTurnId())}
+          hasProgressStrip={Boolean(
+            activeTurnId() && snapshot()?.activity_enabled !== false,
+          )}
+          progressStrip={
+            (() => {
+              const entry = () => activeTurnEntry();
+              const steps = () => entry()?.steps || [];
+              const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
+              const sum = () => activeTurnSummary();
+              return (
+                <div
+                  id="composer-pill-strip"
+                  class="composer-pill-strip"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <button
+                    type="button"
+                    class="cps-main-btn"
+                    aria-label="Open Activity Bottle"
+                    onClick={() => openPanelTo()}
+                  >
+                    <span class="cps-pills" aria-hidden="true">
+                      <Show
+                        when={windowSteps().length > 0}
+                        fallback={<span class="cps-dot is-running" />}
+                      >
+                        <For each={windowSteps()}>
+                          {(st) => {
+                            const b = () => classifyStep(st, false);
+                            return (
+                              <span
+                                class={`cps-dot is-${b()}`}
+                                title={`${st.name || st.kind}: ${b()}`}
+                              />
+                            );
+                          }}
+                        </For>
+                      </Show>
+                    </span>
+                    <span class="cps-step-name">
+                      {sum()?.currentStepName || "Thinking…"}
+                    </span>
+                    <span class="cps-count">
+                      {formatStepCount(sum()?.total || 0, mascotStyle())}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()
+          }
+          leadingControls={
+            <Show when={snapshot()}>
+              <ComposerQuickRow
+                snapshot={snapshot()}
+                busy={Boolean(activeTurnId())}
+                sessionExpired={sessionExpired()}
+                openMenu={composerMenu()}
+                onOpenMenuChange={(m) => {
+                  if (m) setPopoverOpen(false);
+                  setComposerMenu(m);
+                }}
+                onApplyCli={(val) =>
+                  void applySetting(
+                    "cli",
+                    val,
+                    (s) =>
+                      `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+                  )
+                }
+                onApplyEffort={(val) => void applySetting("effort", val)}
+              />
+            </Show>
+          }
+          trailingControls={
+            <Show
+              when={snapshot()?.effective_actions.includes("history")}
+            >
+              <div class="cq-slot">
+                <button
+                  id="composer-history-btn"
+                  type="button"
+                  class={`cq-chip is-icon-only ${
+                    historyDrawerOpen() || activeStageTabId() === "history-all"
+                      ? "is-active-panel"
+                      : ""
+                  }`}
+                  aria-expanded={
+                    historyDrawerOpen() || activeStageTabId() === "history-all"
+                  }
+                  aria-controls="history-drawer"
+                  aria-label="Toggle conversation history"
+                  title="History (Ctrl/Cmd+H)"
+                  onClick={() => {
+                    setComposerMenu(null);
+                    if (historyDrawerOpen()) {
+                      setHistoryDrawerOpen(false);
+                    } else {
+                      openHistoryDrawer();
+                    }
+                  }}
+                >
+                  <Clock size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </Show>
+          }
+        />
+      </div>
+
+      {/* Trailing Native macOS History Inspector (inline right column on desktop; full-height sheet on mobile) */}
+      <HistoryDrawer
+        open={historyDrawerOpen()}
+        sessionName={snapshot()?.startup_session || "session"}
+        rows={historyRows()}
+        hasMore={historyHasMore()}
+        loading={historyLoading()}
+        error={historyError()}
+        canReset={historyCanReset()}
+        loadedChatKeys={loadedChatKeys()}
+        onClose={() => setHistoryDrawerOpen(false)}
+        onLoadOlder={() => void loadHistory(true)}
+        onReloadPage1={() => void loadHistory(false)}
+        onJumpToChat={(ex) => jumpToExchangeInChat(ex)}
+        onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+        onOpenTimelineTab={() => openHistoryTimelineTab()}
+        onExpandBlock={(b) => {
+          setExpandedMode(b.kind === "code" ? "code" : "preview");
+          setExpandedBlock(b);
+        }}
+        onCopied={(ok) =>
+          pushToast(
+            ok ? "Copied to clipboard" : "Copy failed",
+            ok ? "ok" : "error",
+            1600,
+          )
+        }
+      />
+
+      {/* Command Palette (Ctrl/Cmd-K) */}
+      <CommandPalette
+        open={paletteOpen()}
+        commands={paletteCommands()}
+        onClose={() => setPaletteOpen(false)}
+      />
+
+      {/* Expanded Rich Block Lightbox */}
+      <Show when={expandedBlock()}>
+        {(blk) => {
+          const graph = () =>
+            blk().kind === "mermaid" ? parseMermaidFlowchart(blk().raw) : null;
+          const diffObj = () =>
+            blk().lang === "diff" || blk().lang === "patch"
+              ? parseUnifiedDiff(blk().raw)
+              : null;
+          return (
+            <>
+              <div
+                class="overlay-backdrop"
+                onClick={() => setExpandedBlock(null)}
+              />
+              <div
+                class="expand-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${blk().title} expanded view`}
+              >
+                <div class="expand-dialog-head">
+                  <div class="expand-dialog-title-group">
+                    <span class="rich-badge">{blk().title}</span>
+                    <div class="seg-toggle" role="group">
+                      <button
+                        type="button"
+                        class={`seg-btn ${expandedMode() === "preview" ? "is-active" : ""}`}
+                        onClick={() => setExpandedMode("preview")}
+                      >
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        class={`seg-btn ${expandedMode() === "code" ? "is-active" : ""}`}
+                        onClick={() => setExpandedMode("code")}
+                      >
+                        Code
+                      </button>
+                    </div>
+                  </div>
+                  <div class="expand-dialog-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onClick={async () => {
+                        const ok = await copyText(blk().raw);
+                        pushToast(
+                          ok ? "Copied to clipboard" : "Copy failed",
+                          ok ? "ok" : "error",
+                          1600,
+                        );
+                      }}
+                    >
+                      <Copy size={13} />
+                      <span>Copy</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      aria-label="Close expanded view"
+                      onClick={() => setExpandedBlock(null)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+                <div class="expand-dialog-body">
+                  <Show
+                    when={expandedMode() === "preview"}
+                    fallback={
+                      <HighlightedCode
+                        code={blk().raw}
+                        lang={blk().lang}
+                        wrapped={true}
+                      />
+                    }
+                  >
+                    <Show
+                      when={blk().kind === "table" && blk().tableHeaders}
+                      fallback={
+                        <Show
+                          when={graph()}
+                          fallback={
+                            <Show
+                              when={diffObj()}
+                              fallback={
+                                <HighlightedCode
+                                  code={blk().raw}
+                                  lang={blk().lang}
+                                  wrapped={true}
+                                />
+                              }
+                            >
+                              {(d) => <UnifiedDiffPreview diff={d()} />}
+                            </Show>
+                          }
+                        >
+                          {(g) => <MermaidSvgView graph={g()} />}
+                        </Show>
+                      }
+                    >
+                      <TablePreview
+                        headers={blk().tableHeaders!}
+                        rows={blk().tableRows || []}
+                      />
+                    </Show>
+                  </Show>
+                </div>
+              </div>
+            </>
+          );
+        }}
+      </Show>
+
+      {/* Animated Toast Stack */}
+      <div class="toast-stack" aria-live="polite">
+        <For each={toasts}>
+          {(t) => <div class={`toast-item toast-${t.tone}`}>{t.text}</div>}
+        </For>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Native SwiftUI Compact Integrated Composer Spec</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body class="platform-mac" data-theme="dark">
+<div class="app-frame">
+  <!-- Native Translucent Sidebar (macOS / iPadOS) -->
+  <aside class="native-sidebar">
+    <div class="traffic-row">
+      <div class="traffic-lights">
+        <span class="tl r"></span>
+        <span class="tl y"></span>
+        <span class="tl g"></span>
+      </div>
+      <span class="sb-brand">H-NETWORK</span>
+    </div>
+    <div class="sb-scroll">
+      <div class="sb-card">
+        <div class="sb-agent-head">
+          <div class="pill-mascot" id="sb-mascot"></div>
+          <div>
+            <div class="sb-title">h-agent</div>
+            <div class="sb-sub">research · connected</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sb-card">
+        <div class="sb-sec-h"><span>Activity Bottle</span><span id="sb-bottle-count">1 / 12</span></div>
+        <div class="sb-bottle-row" id="sb-bottle-row-active" style="display:none;">
+          <span>03 · Verify composer geometry</span>
+          <span style="color:var(--accent);font-weight:600;">falling</span>
+        </div>
+        <div class="sb-bottle-row">
+          <span>02 · Inspect token parity</span>
+          <span style="color:var(--ok);">settled</span>
+        </div>
+        <div class="sb-bottle-row">
+          <span>01 · Read layout spec</span>
+          <span style="color:var(--ok);">settled</span>
+        </div>
+      </div>
+
+      <div class="sb-card">
+        <div class="sb-sec-h"><span>Session Controls</span><span>Next prompt</span></div>
+        <div class="sb-kv"><span>CLI</span><strong>Claude</strong></div>
+        <div class="sb-kv"><span>Model</span><strong>Service default</strong></div>
+        <div class="sb-kv"><span>Effort</span><strong>Auto</strong></div>
+        <div class="sb-kv"><span>Memory</span><strong>3 turns</strong></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Center Stage -->
+  <section class="stage-col">
+    <div class="ios-status">
+      <span>9:41</span>
+      <span>5G · 100%</span>
+    </div>
+
+    <header class="unified-toolbar">
+      <div class="tb-title-wrap">
+        <div class="tb-title">
+          <span>h-agent</span>
+          <span class="tb-session">research</span>
+        </div>
+        <div class="tb-sub" id="tb-sub-idle">
+          <span class="dot-ok"></span>
+          <span>Connected · claude · Default effort</span>
+        </div>
+        <div class="tb-sub" id="tb-sub-working" style="display:none;">
+          <span class="gel-badge"><span class="dot-run"></span><span>Working · 3 pills</span></span>
+          <span>claude · Default effort</span>
+        </div>
+      </div>
+      <div class="tb-actions">
+        <span class="tb-pill-btn">Controls</span>
+      </div>
+    </header>
+
+    <main class="transcript">
+      <div class="measure">
+        <div class="user-row">
+          <div class="user-bubble">Summarize the integrated composer dimensions and verify alignment across macOS, iPad, and iPhone.</div>
+          <div class="meta-ts">09:40 AM</div>
+        </div>
+
+        <div class="agent-block">
+          <div class="agent-head">
+            <span class="mini-pill"></span>
+            <span>claude</span>
+            <span class="meta-ts">09:40 AM</span>
+          </div>
+          <div class="tool-chip"><span class="dot-ok"></span><span>2 pills &rsaquo;</span></div>
+          <div class="agent-text">
+            Single rounded container aligned 0&nbsp;pt left and right with the 840&nbsp;pt transcript measure. On macOS and iPadOS the idle container measures ~92&nbsp;pt (12&nbsp;pt padding, 8&nbsp;pt gap, 28&nbsp;pt Matte chips, 36&nbsp;pt round Send/Stop). On iPhone it compacts to ~78&nbsp;pt while retaining 44&nbsp;pt touch hit-areas via transparent tap insets.
+          </div>
+        </div>
+
+        <div class="agent-block" id="working-turn" style="display:none;">
+          <div class="agent-head">
+            <span class="mini-pill is-working"></span>
+            <span>claude</span>
+            <span class="meta-ts">working…</span>
+          </div>
+          <div class="tool-chip"><span class="dot-run"></span><span>3 pills &rsaquo;</span></div>
+          <div class="agent-text" style="color:var(--text-secondary);">
+            Checking Liquid Gel progress strip flush attachment and single Stop action placement…
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Shared Compact Integrated Composer (Native SwiftUI Idiom) -->
+    <footer class="composer-dock">
+      <div class="composer-shell" id="composer-shell">
+        <div class="composer-gel-strip" id="gel-strip" style="display:none;">
+          <div class="strip-left">
+            <div class="strip-dots">
+              <span class="sdot ok"></span>
+              <span class="sdot ok"></span>
+              <span class="sdot run"></span>
+            </div>
+            <span>Verify composer geometry</span>
+          </div>
+          <span class="strip-count">3 pills</span>
+        </div>
+
+        <div class="composer-inner">
+          <div class="composer-placeholder">Ask h-agent in research…</div>
+          <div class="composer-bar">
+            <span class="mchip icon-only dashed" title="Attachments coming soon">+</span>
+            <span class="mchip"><span class="cli-dot"></span><span>Claude</span><span style="opacity:.6">▾</span></span>
+            <span class="mchip"><span>Auto</span><span style="opacity:.6">▾</span></span>
+            <span class="spacer"></span>
+            <div class="trailing">
+              <span class="mchip icon-only" title="History">◷</span>
+              <span class="round-send" id="btn-send">&uarr;</span>
+              <span class="round-stop" id="btn-stop" style="display:none;"><span class="stop-sq"></span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="home-indicator"></div>
+    </footer>
+  </section>
+</div>
+</body>
+</html>

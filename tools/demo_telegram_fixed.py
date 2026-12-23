@@ -50,6 +50,9 @@ class LoopbackBotApiServer:
         self.fail_method: dict[str, tuple[int, str]] = dict(fail_method or {})
         self.updates: queue.Queue[dict[str, Any]] = queue.Queue()
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.files: dict[str, tuple[str, bytes]] = {}
+        self.file_sizes: dict[str, int] = {}
+        self.download_lengths: dict[str, str] = {}
         self._cond = threading.Condition()
         self._msg_seq = 100
         outer = self
@@ -68,21 +71,75 @@ class LoopbackBotApiServer:
                 self.end_headers()
                 self.wfile.write(raw)
 
+            def do_GET(self):
+                file_prefix = f"/file/bot{outer.bot_token}/"
+                if not self.path.startswith(file_prefix):
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                rel = self.path[len(file_prefix) :]
+                for _fid, (fpath, data) in outer.files.items():
+                    if fpath == rel:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/octet-stream")
+                        self.send_header("Content-Length", outer.download_lengths.get(_fid, str(len(data))))
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length) if length else b"{}"
-                body = json.loads(raw.decode("utf-8"))
                 prefix = f"/bot{outer.bot_token}/"
                 if not self.path.startswith(prefix):
                     self._reply(401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
                     return
                 method = self.path[len(prefix) :]
+                if method == "sendDocument":
+                    rec: dict[str, Any] = {
+                        "raw": raw,
+                        "content_type": self.headers.get("Content-Type", ""),
+                    }
+                    if method in outer.fail_method:
+                        err_code, desc = outer.fail_method[method]
+                        rec["_error_code"] = err_code
+                        with outer._cond:
+                            outer.calls.append((method, rec))
+                            outer._cond.notify_all()
+                        self._reply(err_code, {"ok": False, "error_code": err_code, "description": desc})
+                        return
+                    with outer._cond:
+                        outer._msg_seq += 1
+                        mid = outer._msg_seq
+                        rec["message_id"] = mid
+                        outer.calls.append((method, rec))
+                        outer._cond.notify_all()
+                    self._reply(200, {"ok": True, "result": {"message_id": mid}})
+                    return
+                body = json.loads(raw.decode("utf-8"))
                 if method in outer.fail_method:
                     err_code, desc = outer.fail_method[method]
                     with outer._cond:
                         outer.calls.append((method, dict(body, _error_code=err_code)))
                         outer._cond.notify_all()
                     self._reply(err_code, {"ok": False, "error_code": err_code, "description": desc})
+                    return
+                if method == "getFile":
+                    fid = body.get("file_id")
+                    with outer._cond:
+                        outer.calls.append((method, dict(body)))
+                        outer._cond.notify_all()
+                    if fid in outer.files:
+                        fpath, data = outer.files[fid]
+                        fsize = outer.file_sizes.get(fid, len(data))
+                        self._reply(200, {"ok": True, "result": {"file_id": fid, "file_path": fpath, "file_size": fsize}})
+                    else:
+                        self._reply(400, {"ok": False, "error_code": 400, "description": "file not found"})
                     return
                 if method == "getUpdates":
                     timeout = min(float(body.get("timeout", 0.05)), 0.1)

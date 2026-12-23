@@ -2,18 +2,65 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import queue
 import selectors
 import signal
+import stat
 import subprocess
 import sys
 import threading
 import time
-from contextlib import suppress
+from contextlib import ExitStack, contextmanager, suppress
 
 from .api import TelegramError
 
 MAX_VOICE_BYTES = 50 * 1024 * 1024
+
+
+def _open_voice_path(stack, raw, name, *, directory):
+    if not isinstance(raw, str) or not raw or not raw.isprintable():
+        raise ValueError(f"Invalid {name}.")
+    path = Path(raw)
+    if not path.is_absolute() or ".." in path.parts or (not directory and raw.endswith("/")):
+        raise ValueError(f"Invalid {name} path.")
+    # Resolve each component relative to the already-open parent. A renamed
+    # parent or a replaced final component cannot redirect an existing handle.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        walk = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", walk)
+        stack.callback(os.close, fd)
+        for part in path.parent.parts[1:]:
+            fd = os.open(part, walk, dir_fd=fd)
+            stack.callback(os.close, fd)
+        if directory:
+            fd = os.open(path.name or ".", flags | os.O_DIRECTORY, dir_fd=fd)
+            stack.callback(os.close, fd)
+            if not os.access(".", os.X_OK, dir_fd=fd):
+                raise ValueError(f"{name} must be searchable.")
+        else:
+            fd = os.open(path.name, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError(f"{name} must be a readable regular file.")
+    except OSError:
+        raise ValueError(f"{name} must be readable and symlink-free.") from None
+    return fd
+
+
+@contextmanager
+def _voice_handles(helper, directory):
+    with ExitStack() as stack:
+        script = _open_voice_path(stack, helper, "TELEGRAM_VOICE_HELPER", directory=False)
+        work = _open_voice_path(stack, directory, "TELEGRAM_VOICE_DIR", directory=True)
+        yield script, work
+
+
+def validate_voice_paths(helper_raw: str, dir_raw: str) -> tuple[Path, Path]:
+    """Check both paths at startup. Rendering obtains fresh handles at use."""
+    with _voice_handles(helper_raw, dir_raw):
+        return Path(helper_raw), Path(dir_raw)
 
 
 class VoiceReplies:
@@ -69,10 +116,11 @@ class VoiceReplies:
                 self._pending.task_done()
 
     def _render(self, text: str, mute: threading.Event) -> bytes | None:
-        with subprocess.Popen(
-            [sys.executable, "-I", "-B", "-S", self._helper],
+        with _voice_handles(self._helper, self._directory) as (script, work), subprocess.Popen(
+            [sys.executable, "-I", "-B", "-S", f"/dev/fd/{script}"],
+            pass_fds=(script, work),
             env={"TELEGRAM_VOICE_DIR": self._directory, "LANG": "C.UTF-8"},
-            cwd=self._directory, start_new_session=True,
+            cwd=f"/dev/fd/{work}", start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ) as proc, selectors.DefaultSelector() as pipes:
             deadline = time.monotonic() + 40

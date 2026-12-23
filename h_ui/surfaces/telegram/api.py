@@ -26,9 +26,11 @@ from urllib.parse import urlsplit
 
 ALLOWED_UPDATE_TYPES = ("message", "edited_message", "callback_query")
 TELEGRAM_MAX_UTF16 = 4000
-_BOT_PATH_TOKEN_RE = re.compile(r"/bot[^/\s?#]+(?=/|$)")
+_BOT_PATH_TOKEN_RE = re.compile(r"/(?:file/)?bot[^/\s?#]+(?=/|$)")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _RETRYABLE_429_METHODS = frozenset({"sendMessage", "editMessageText"})
+_SAFE_FILE_PATH_RE = re.compile(r"^[A-Za-z0-9_./-]{1,512}$")
+_SAFE_MIME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}$")
 
 
 def scrub_bot_token(text: str, token: str | None = None) -> str:
@@ -272,12 +274,17 @@ class TelegramApi:
         timeout: float | None = None,
         interruptible: bool = False,
         voice: bytes | None = None,
+        document: tuple[str, bytes, str] | None = None,
     ) -> Any:
         code: int | None = None
         retry_after: int | None = None
         if interruptible and (self._stop.is_set() or self._poll_aborted.is_set()):
             return []
-        req_timeout = (35.0 if method == "getUpdates" else 10.0) if timeout is None else float(timeout)
+        req_timeout = (
+            (35.0 if method == "getUpdates" else (30.0 if document is not None else 10.0))
+            if timeout is None
+            else float(timeout)
+        )
         conn = self._open_conn(req_timeout)
         if interruptible:
             with self._poll_lock:
@@ -286,10 +293,10 @@ class TelegramApi:
                     return []
                 self._active_poll_conn = conn
         try:
-            if voice is None:
+            if voice is None and document is None:
                 payload = json.dumps(sanitize_utf8(body), ensure_ascii=False).encode("utf-8")
                 content_type = "application/json"
-            else:
+            elif voice is not None:
                 boundary = secrets.token_hex(16)
                 content_type = f"multipart/form-data; boundary={boundary}"
                 payload = (
@@ -298,6 +305,35 @@ class TelegramApi:
                     'Content-Disposition: form-data; name="voice"; filename="reply.ogg"\r\n'
                     'Content-Type: audio/ogg\r\n\r\n'
                 ).encode("ascii") + voice + f"\r\n--{boundary}--\r\n".encode("ascii")
+            else:
+                filename, doc_bytes, mime_type = document
+                safe_name = filename.replace("\\", "_").replace('"', "_").replace("\r", "").replace("\n", "")
+                if not safe_name or "/" in safe_name:
+                    safe_name = "attachment.bin"
+                safe_mime = mime_type if _SAFE_MIME_RE.fullmatch(mime_type) else "application/octet-stream"
+                boundary = secrets.token_hex(16)
+                content_type = f"multipart/form-data; boundary={boundary}"
+                parts: list[bytes] = [
+                    (
+                        f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n'
+                        f'{int(body["chat_id"])}\r\n'
+                    ).encode("ascii")
+                ]
+                caption = body.get("caption")
+                if isinstance(caption, str) and caption:
+                    parts.append(
+                        f'--{boundary}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n'.encode("ascii")
+                        + sanitize_utf8(caption).encode("utf-8")
+                        + b"\r\n"
+                    )
+                parts.append(
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="'.encode("ascii")
+                    + safe_name.encode("utf-8")
+                    + f'"\r\nContent-Type: {safe_mime}\r\n\r\n'.encode("ascii")
+                    + doc_bytes
+                    + f"\r\n--{boundary}--\r\n".encode("ascii")
+                )
+                payload = b"".join(parts)
             headers = {"Content-Type": content_type, "Accept": "application/json"}
             conn.connect()
             if interruptible:
@@ -426,6 +462,96 @@ class TelegramApi:
     def send_voice(self, chat_id: int, audio: bytes) -> None:
         """Send an in-memory Ogg Opus note once, with no retry on ambiguous delivery."""
         self._request("sendVoice", {"chat_id": chat_id}, voice=audio)
+
+    def get_file(self, file_id: str) -> dict[str, Any]:
+        """Resolve a Telegram `file_id` to `{file_path, file_size?}` without retrying."""
+        if not isinstance(file_id, str) or not file_id.strip() or len(file_id) > 256:
+            raise ValueError("Invalid Telegram file_id.")
+        result = self.request("getFile", {"file_id": file_id.strip()}, retry=False)
+        if not isinstance(result, dict):
+            raise TelegramError()
+        file_path = result.get("file_path")
+        if (
+            not isinstance(file_path, str)
+            or not _SAFE_FILE_PATH_RE.fullmatch(file_path)
+            or file_path.startswith("/")
+            or ".." in file_path.split("/")
+        ):
+            raise TelegramError()
+        return result
+
+    def download_file(self, file_path: str, *, max_bytes: int, timeout: float = 30.0) -> bytes:
+        """Download a Telegram file once up to `max_bytes`; raises ValueError if oversize."""
+        if (
+            not isinstance(file_path, str)
+            or not _SAFE_FILE_PATH_RE.fullmatch(file_path)
+            or file_path.startswith("/")
+            or ".." in file_path.split("/")
+        ):
+            raise ValueError("Invalid Telegram file path.")
+        if type(max_bytes) is not int or max_bytes <= 0:
+            raise ValueError("Invalid max_bytes limit.")
+        conn = self._open_conn(float(timeout))
+        code: int | None = None
+        buf = bytearray()
+        oversize = False
+        ok = False
+        try:
+            conn.connect()
+            conn.request("GET", f"{self._base_path}/file/bot{self._token}/{file_path}")
+            response = conn.getresponse()
+            code = response.status
+            if code == 200:
+                cl = response.getheader("Content-Length")
+                if cl is not None:
+                    if not cl.isascii() or not cl.isdecimal() or response.chunked:
+                        raise ValueError
+                    oversize = int(cl) > max_bytes
+                if not oversize:
+                    while True:
+                        remaining = max_bytes + 1 - len(buf)
+                        chunk = response.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            oversize = True
+                            break
+                    if not oversize:
+                        ok = cl is None or len(buf) == int(cl)
+        except (http.client.HTTPException, OSError, ValueError):
+            ok = False
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        if oversize:
+            raise ValueError("Telegram file exceeds size limit.")
+        if not ok:
+            raise TelegramError(code)
+        return bytes(buf)
+
+    def send_document(
+        self,
+        chat_id: int,
+        filename: str,
+        data: bytes,
+        *,
+        mime_type: str = "application/octet-stream",
+        caption: str = "",
+    ) -> dict[str, Any]:
+        """Upload one in-memory document with no retry on ambiguous delivery."""
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError("Document payload must be bytes.")
+        body: dict[str, Any] = {"chat_id": int(chat_id)}
+        if caption:
+            body["caption"] = caption
+        return self._request(
+            "sendDocument",
+            body,
+            document=(filename, bytes(data), mime_type),
+        )
 
     def send_message(
         self,

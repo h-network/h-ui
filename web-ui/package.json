@@ -1,0 +1,20 @@
+{
+  "name": "h-ui-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "check:build": "node scripts/check-build.mjs"
+  },
+  "dependencies": {
+    "lucide-solid": "0.511.0",
+    "solid-js": "1.9.5"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3",
+    "vite": "6.3.5",
+    "vite-plugin-solid": "2.11.6"
+  }
+}

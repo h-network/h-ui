@@ -10,3 +10,6 @@ dependencies = []
 
 [tool.setuptools.packages.find]
 include = ["h_ui", "h_ui.*"]
+
+[tool.setuptools.package-data]
+"h_ui.surfaces.web" = ["static/index.html", "static/app.css", "static/app.js"]
