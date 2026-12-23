@@ -32,6 +32,7 @@ export interface OfficePresence {
 export interface OfficeAgent {
   name: string;
   port_type: PortType;
+  lead?: boolean;
   paused: boolean;
   presence: OfficePresence;
   delivery_unverified: boolean;
@@ -50,6 +51,7 @@ export interface OfficeTurn {
 
 export interface OfficeSnapshot {
   office: string;
+  lead?: string | null;
   revision: number;
   actions: OfficeAction[];
   agents: OfficeAgent[];

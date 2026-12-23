@@ -71,9 +71,14 @@ function nowTime(): string {
 
 function detectLead(snap: OfficeSnapshot | null): string | null {
   if (!snap || snap.agents.length === 0) return null;
-  const namedLead = snap.agents.find((a) => a.name === "lead");
-  if (namedLead) return namedLead.name;
-  // When hire is granted and retirement is enabled, the single non-retirable colleague is the lead.
+  // 1. Authoritative top-level lead from gateway snapshot (never match by colleague name "lead").
+  if (snap.lead && snap.agents.some((a) => a.name === snap.lead)) {
+    return snap.lead;
+  }
+  // 2. Authoritative per-agent lead flag from agent_details[].lead if projected.
+  const flagged = snap.agents.find((a) => a.lead === true);
+  if (flagged) return flagged.name;
+  // 3. Authoritative retire-protection signal derived by gateway from GET /agents lead + host config.
   if (snap.actions.includes("hire")) {
     const retirable = snap.agents.filter((a) => a.actions.includes("retire"));
     const protectedAgents = snap.agents.filter((a) => !a.actions.includes("retire"));
@@ -81,7 +86,9 @@ function detectLead(snap: OfficeSnapshot | null): string | null {
       return protectedAgents[0].name;
     }
   }
-  return snap.agents[0].name;
+  // No lead reported: return null so no colleague falsely wears a Lead badge;
+  // caller falls back to the first colleague for initial landing selection.
+  return null;
 }
 
 export function OfficeApp(props: OfficeAppProps) {
