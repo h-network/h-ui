@@ -16,8 +16,6 @@ import time
 
 from h_ui.office import Adapter, Controller, OfficeError
 from h_ui.surfaces.telegram.api import TelegramApi, TelegramError
-from h_ui.surfaces.telegram.config import load_voice_config
-from h_ui.surfaces.telegram_fixed.config import FixedConfigError
 
 from .config import OfficeConfigError, load_office_config
 from .lease import PollerLease, PollerLeaseError
@@ -77,8 +75,7 @@ def main(*, startup_budget_s: float = STARTUP_RETRY_BUDGET_S) -> int:
 
     try:
         config = load_office_config()
-        voice_config = load_voice_config()
-    except (OfficeConfigError, FixedConfigError) as exc:
+    except OfficeConfigError as exc:
         print(f"h-ui telegram_office: {exc}", file=sys.stderr, flush=True)
         return 2
 
@@ -116,6 +113,7 @@ def main(*, startup_budget_s: float = STARTUP_RETRY_BUDGET_S) -> int:
                 config.backend_token,
                 ca_file=config.backend_ca_file,
                 participant=config.participant,
+                expected_office=config.scope,
             )
             controller = _connect_with_retry(
                 adapter,
@@ -134,12 +132,19 @@ def main(*, startup_budget_s: float = STARTUP_RETRY_BUDGET_S) -> int:
             return 1 if exc.code == "startup_timeout" else 2
 
         voice = None
-        if voice_config is not None:
+        if config.voice_helper is not None and config.voice_dir is not None:
             from h_ui.surfaces.telegram.voice import VoiceReplies
 
-            voice = VoiceReplies(*voice_config, api, config.allowed_chat_id, stop)
+            voice = VoiceReplies(str(config.voice_helper), str(config.voice_dir), api, config.allowed_chat_id, stop)
         surface = OfficeTelegramSurface(
-            api, controller, config.allowed_chat_id, events, stop, start_gate=gate, voice=voice
+            api,
+            controller,
+            config.allowed_chat_id,
+            events,
+            stop,
+            alert_push=config.alert_push,
+            start_gate=gate,
+            voice=voice,
         )
         print("h-ui telegram_office · ready · Ctrl+C to stop", flush=True)
         try:

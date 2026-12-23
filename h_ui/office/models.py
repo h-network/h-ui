@@ -15,6 +15,20 @@ class OfficeError(Exception):
         self.retryable = code == "transport" or status in (408, 429, 500, 502, 503, 504)
 
 
+ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+ATTACHMENT_MAX_CAPTION_BYTES = 65536
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """Validated attachment payload; raw bytes are excluded from repr() to prevent leakage."""
+
+    filename: str
+    mime_type: str
+    data: bytes = field(repr=False)
+    caption: str = ""
+
+
 @dataclass(frozen=True)
 class Agent:
     name: str
@@ -33,6 +47,7 @@ class Agent:
     can_cancel: bool = False
     can_history: bool = False
     lead: bool = False
+    can_attach: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +68,7 @@ class Snapshot:
     can_pause: bool = False
     lead: str | None = None
     role: str = "operator"
+    attachment_limit: int = ATTACHMENT_MAX_BYTES
 
 
 @dataclass(frozen=True)
@@ -155,3 +171,4 @@ class Event:
     snapshot: Snapshot | None = None
     alert: Alert | None = None
     stream_id: str | None = None
+    attachment: Attachment | None = None

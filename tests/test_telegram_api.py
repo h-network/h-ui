@@ -251,6 +251,41 @@ class TelegramApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(chunks("hi", limit=1))
 
+    def test_file_download_and_send_document_no_retry_and_redaction(self):
+        from tools.demo_telegram_fixed import LoopbackBotApiServer
+
+        bot = LoopbackBotApiServer(FAKE_TOKEN)
+        self.addCleanup(bot.close)
+        bot.files["f-ok"] = ("docs/hello.txt", b"hello-bytes")
+        bot.files["f-big"] = ("docs/big.bin", b"X" * 2048)
+        api = TelegramApi(FAKE_TOKEN, threading.Event(), api_base=bot.url)
+
+        meta = api.get_file("f-ok")
+        self.assertEqual(meta["file_path"], "docs/hello.txt")
+        self.assertEqual(api.download_file(meta["file_path"], max_bytes=1024), b"hello-bytes")
+
+        # Oversize file aborts cleanly without returning bytes.
+        with self.assertRaises(ValueError):
+            api.download_file("docs/big.bin", max_bytes=512)
+
+        # Path traversal rejected locally.
+        with self.assertRaises(ValueError):
+            api.download_file("../secret", max_bytes=512)
+
+        # Missing file raises redacted TelegramError without token.
+        with self.assertRaises(TelegramError) as err:
+            api.download_file("docs/missing.txt", max_bytes=512)
+        self.assertNotIn(FAKE_TOKEN, str(err.exception))
+
+        # send_document uploads once and never retries on 429 or 500.
+        res = api.send_document(42, "hello.txt", b"hello-bytes", mime_type="text/plain", caption="from alice")
+        self.assertIn("message_id", res)
+        bot.fail_method["sendDocument"] = (429, "rate limited")
+        before = sum(1 for c in bot.calls if c[0] == "sendDocument")
+        with self.assertRaises(TelegramError):
+            api.send_document(42, "hello.txt", b"hello-bytes")
+        self.assertEqual(sum(1 for c in bot.calls if c[0] == "sendDocument"), before + 1)
+
 
 if __name__ == "__main__":
     unittest.main()

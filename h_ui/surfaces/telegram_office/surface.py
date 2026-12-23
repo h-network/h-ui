@@ -7,14 +7,20 @@ from __future__ import annotations
 from contextlib import suppress
 from dataclasses import dataclass, field
 import queue
+import re
 import sys
 import threading
 import time
 from typing import Any
 
-from h_ui.office import Alert, Event, OfficeError, Snapshot
+from h_ui.office import Alert, Attachment, Event, OfficeError, Snapshot
+from h_ui.office.contract import (
+    valid_attachment_filename,
+    valid_attachment_mime_type,
+)
+from h_ui.office.models import ATTACHMENT_MAX_BYTES, ATTACHMENT_MAX_CAPTION_BYTES
 from h_ui.surfaces.telegram.access import AccessGate, AuthorizedUpdate
-from h_ui.surfaces.telegram.api import TelegramApi, TelegramError, chunks, poll
+from h_ui.surfaces.telegram.api import TelegramApi, TelegramError, chunks, poll, utf16_len
 from h_ui.surfaces.telegram.bubble import EMPTY_MARKUP, LiveBubble
 
 from .keyboard import (
@@ -48,7 +54,9 @@ from .keyboard import (
 )
 
 _STOP_SENTINEL = object()
-NON_TEXT_STUB = "Attachments and non-text messages are not supported yet in Telegram office. Send plain text."
+TELEGRAM_GETFILE_MAX_BYTES = 20 * 1024 * 1024
+TELEGRAM_CAPTION_MAX_UTF16 = 1024
+NON_TEXT_STUB = "Voice, audio, video, and sticker messages are not supported. Send plain text, a photo, or a document."
 BROADCAST_WARNING = (
     "Broadcast to every registered participant, including host? "
     "Only the sender is excluded. The server cannot limit delivery to the roster you reviewed. "
@@ -168,6 +176,7 @@ class OfficeTelegramSurface:
         events_queue: queue.Queue[Any],
         stop_event: threading.Event | None = None,
         *,
+        alert_push: bool = True,
         start_gate: OfficeStartGate | None = None,
         voice=None,
         edit_interval: float = 1.0,
@@ -176,9 +185,13 @@ class OfficeTelegramSurface:
     ) -> None:
         if type(allowed_chat_id) is not int or allowed_chat_id <= 0:
             raise ValueError("allowed_chat_id must be a single positive integer.")
+        self._allowed_chat_ids: tuple[int, ...] = (allowed_chat_id,)
+        self._chat_id = allowed_chat_id
+        self._alert_push = bool(alert_push)
+        self._alert_chat_ids: tuple[int, ...] = (allowed_chat_id,) if self._alert_push else ()
+
         self._api = api
         self._controller = controller
-        self._chat_id = allowed_chat_id
         self._access = AccessGate(frozenset({allowed_chat_id}))
         self._events_queue = events_queue
         self._stop = stop_event if stop_event is not None else threading.Event()
@@ -190,11 +203,14 @@ class OfficeTelegramSurface:
         self._confirm_timeout_s = max(0.01, float(confirm_timeout_s))
 
         self._lock = threading.RLock()
+        self._local = threading.local()
         self._snapshot: Snapshot | None = None
         self._bubbles: dict[str, LiveBubble] = {}
-        self._pending_menu: _PendingMenu | None = None
-        self._pending_wizard: _PendingWizard | None = None
-        self._retry_buttons: dict[str, tuple[str, int | None]] = {}  # cb_data -> (turn_id, msg_id)
+        self._pending_menus: dict[int, _PendingMenu] = {}
+        self._pending_wizards: dict[int, _PendingWizard] = {}
+        self._retry_buttons: dict[str, tuple[str, int | None, int]] = {}  # cb_data -> (turn_id, msg_id, chat_id)
+        self._turn_chats: dict[str, int] = {}
+        self._active_send_chat: int | None = None
         self._fatal_error: str | None = None
         self._aux_threads: set[threading.Thread] = set()
 
@@ -202,6 +218,30 @@ class OfficeTelegramSurface:
         self._event_worker = _FifoWorker("tg-off-ev", self._handle_event)
         self._event_pump = threading.Thread(target=self._pump_events, name="tg-off-pump", daemon=True)
         self._event_pump.start()
+
+    def _active_chat_id(self) -> int:
+        cid = getattr(self._local, "chat_id", None)
+        return cid if type(cid) is int else self._chat_id
+
+    def _remember_turn_chat(self, turn_id: str | None, chat_id: int) -> None:
+        if not turn_id:
+            return
+        with self._lock:
+            self._turn_chats[turn_id] = chat_id
+            while len(self._turn_chats) > 256:
+                self._turn_chats.pop(next(iter(self._turn_chats)))
+
+    def _chat_for_turn(self, turn_id: str | None) -> int:
+        with self._lock:
+            if turn_id and turn_id in self._turn_chats:
+                return self._turn_chats[turn_id]
+            return self._chat_id
+
+    def _has_turn_chat(self, turn_id: str | None) -> bool:
+        if not turn_id:
+            return False
+        with self._lock:
+            return turn_id in self._turn_chats
 
     @property
     def fatal_error(self) -> str | None:
@@ -245,22 +285,25 @@ class OfficeTelegramSurface:
         self,
         text: str,
         *,
+        chat_id: int | None = None,
         reply_markup: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
+        target_chat = self._active_chat_id() if chat_id is None else chat_id
         last: dict[str, Any] | None = None
         parts = list(chunks(text))
         for idx, part in enumerate(parts):
             markup = reply_markup if idx == len(parts) - 1 else None
             with suppress(TelegramError):
-                last = self._api.send_message(self._chat_id, part, reply_markup=markup, retry=True)
+                last = self._api.send_message(target_chat, part, reply_markup=markup, retry=True)
         return last
 
-    def _react_received(self, prompt_mid: int | None) -> None:
+    def _react_received(self, prompt_mid: int | None, *, chat_id: int | None = None) -> None:
         """Best-effort 👀 on the user's prompt message after 202 admission (off polling thread)."""
         if type(prompt_mid) is not int or prompt_mid <= 0:
             return
+        target_chat = self._chat_id if chat_id is None else chat_id
         with suppress(TelegramError):
-            self._api.set_message_reaction(self._chat_id, prompt_mid, "👀")
+            self._api.set_message_reaction(target_chat, prompt_mid, "👀")
 
     def _sync_commands(self, snap: Snapshot) -> None:
         with suppress(TelegramError):
@@ -282,11 +325,12 @@ class OfficeTelegramSurface:
     def _menu_deadline(self) -> float:
         return time.monotonic() + self._confirm_timeout_s
 
-    def _clear_interactive(self) -> bool:
+    def _clear_interactive(self, chat_id: int | None = None) -> bool:
+        cid = self._active_chat_id() if chat_id is None else chat_id
         with self._lock:
-            had = self._pending_menu is not None or self._pending_wizard is not None
-            self._pending_menu = None
-            self._pending_wizard = None
+            had = (cid in self._pending_menus) or (cid in self._pending_wizards)
+            self._pending_menus.pop(cid, None)
+            self._pending_wizards.pop(cid, None)
             return had
 
     def _pump_events(self) -> None:
@@ -323,14 +367,15 @@ class OfficeTelegramSurface:
             return
         with self._lock:
             bubble = self._bubbles.get(turn_id)
-        if bubble is None or not bubble.owns_message(mid):
+            owner_chat = self._turn_chats.get(turn_id, self._chat_id)
+        if bubble is None or owner_chat != auth.chat_id or not bubble.owns_message(mid):
             self._answer_cb_async(qid, "Expired.")
             return
         try:
             ok = bool(self._controller.cancel(turn_id, str(auth.update_id)))
         except OfficeError as exc:
             self._answer_cb_async(qid, "Failed.")
-            self._send_text(exc.message)
+            self._send_text(exc.message, chat_id=auth.chat_id)
             return
         if ok:
             if bubble is not None:
@@ -343,38 +388,47 @@ class OfficeTelegramSurface:
     # ---- Command worker ----
 
     def _process_update(self, auth: AuthorizedUpdate) -> None:
-        if auth.kind == "callback_query":
-            self._handle_callback(auth)
-        elif auth.kind == "message":
-            self._handle_message(auth)
+        prev = getattr(self._local, "chat_id", None)
+        self._local.chat_id = auth.chat_id
+        try:
+            if auth.kind == "callback_query":
+                self._handle_callback(auth)
+            elif auth.kind == "message":
+                self._handle_message(auth)
+        finally:
+            self._local.chat_id = prev
 
     def _handle_message(self, auth: AuthorizedUpdate) -> None:
         payload = auth.payload
-        if any(k in payload for k in ("photo", "document", "voice", "audio", "video", "sticker")):
+        if "photo" in payload or "document" in payload:
+            self._handle_inbound_attachment(auth)
+            return
+        if any(k in payload for k in ("voice", "audio", "video", "sticker", "animation", "video_note")):
             self._send_text(NON_TEXT_STUB)
             return
         text = payload.get("text")
         if not isinstance(text, str) or not text.strip():
-            self._send_text("Send a text message.")
+            self._send_text("Send a text message, photo, or document.")
             return
 
+        cid = auth.chat_id
         dedup_key = str(auth.update_id)
         mid = payload.get("message_id")
         prompt_mid = mid if type(mid) is int and mid > 0 else 0
 
         cmd, arg = parse_office_input(text)
 
-        # If a text wizard is active, plain text advances it; /cancel aborts it; other commands replace it.
+        # If a text wizard is active in this chat, plain text advances it; /cancel aborts it; other commands replace it.
         with self._lock:
-            wizard = self._pending_wizard
+            wizard = self._pending_wizards.get(cid)
         if wizard is not None:
             if wizard.expires_at and time.monotonic() >= wizard.expires_at:
-                self._clear_interactive()
+                self._clear_interactive(cid)
                 if cmd is None and parse_mention(text) is None:
                     self._send_text("Menu expired. Open it again.")
                     return
             elif cmd == "cancel":
-                self._clear_interactive()
+                self._clear_interactive(cid)
                 self._send_text("Cancelled.")
                 return
             elif cmd is None and parse_mention(text) is None:
@@ -382,7 +436,7 @@ class OfficeTelegramSurface:
                 return
             else:
                 with self._lock:
-                    self._pending_wizard = None
+                    self._pending_wizards.pop(cid, None)
 
         # Leading @agent <text> one-off override.
         mention = parse_mention(text)
@@ -645,18 +699,180 @@ class OfficeTelegramSurface:
     ) -> None:
         if self._is_dup(dedup_key):
             return
+        cid = self._active_chat_id()
         snap = self._cached_snapshot()
         if target_override is None and not snap.selected_agent:
             self._open_agents_picker()
             return
+        with self._lock:
+            self._active_send_chat = cid
         try:
-            self._controller.send(text, dedup_key, prompt_mid, agent=target_override)
+            turn_id = self._controller.send(text, dedup_key, prompt_mid, agent=target_override)
         except OfficeError as exc:
-            self._send_text(exc.message)
+            self._send_text(exc.message, chat_id=cid)
+            return
+        finally:
+            with self._lock:
+                if self._active_send_chat == cid:
+                    self._active_send_chat = None
+        if isinstance(turn_id, str) and turn_id:
+            self._remember_turn_chat(turn_id, cid)
+
+    def _handle_inbound_attachment(self, auth: AuthorizedUpdate) -> None:
+        cid = auth.chat_id
+        dedup_key = str(auth.update_id)
+        if self._is_dup(dedup_key):
+            return
+        payload = auth.payload
+        mid = payload.get("message_id")
+        prompt_mid = mid if type(mid) is int and mid > 0 else 0
+
+        with self._lock:
+            wizard = self._pending_wizards.get(cid)
+        if wizard is not None:
+            if wizard.expires_at and time.monotonic() >= wizard.expires_at:
+                self._clear_interactive(cid)
+            else:
+                self._send_text("Send plain text for the open prompt, or /cancel before sending a file.", chat_id=cid)
+                return
+
+        raw_caption = payload.get("caption")
+        if raw_caption is None:
+            raw_caption = ""
+        elif not isinstance(raw_caption, str):
+            self._send_text("Attachment caption is invalid.", chat_id=cid)
+            return
+
+        target_override: str | None = None
+        caption = raw_caption
+        mention = parse_mention(raw_caption)
+        if mention is not None:
+            target_override, caption = mention
+
+        if len(caption.encode("utf-8")) > ATTACHMENT_MAX_CAPTION_BYTES:
+            self._send_text("Attachment caption is too long.", chat_id=cid)
+            return
+
+        snap = self._cached_snapshot()
+        if target_override is None and not snap.selected_agent:
+            self._open_agents_picker()
+            return
+        target_name = target_override or snap.selected_agent
+        ag = next((a for a in snap.agents if a.name == target_name), None)
+        if ag is None:
+            snap = self._fresh_snapshot(refresh=True)
+            ag = next((a for a in snap.agents if a.name == target_name), None)
+        if ag is None:
+            self._send_text(f"Unknown colleague agent: {target_name}.", chat_id=cid)
+            return
+        if not getattr(ag, "can_attach", False):
+            self._send_text(f"Attachments are not permitted or supported for {ag.name}.", chat_id=cid)
+            return
+        if ag.paused and ag.port_type != "tmux":
+            self._send_text(f"{ag.name} is paused and cannot accept attachments right now.", chat_id=cid)
+            return
+
+        file_id: str | None = None
+        file_size: int | None = None
+        filename = "attachment.bin"
+        mime_type = "application/octet-stream"
+
+        doc = payload.get("document")
+        photos = payload.get("photo")
+        if isinstance(doc, dict):
+            file_id = doc.get("file_id") if isinstance(doc.get("file_id"), str) else None
+            file_size = doc.get("file_size") if type(doc.get("file_size")) is int else None
+            raw_name = doc.get("file_name")
+            if isinstance(raw_name, str) and raw_name:
+                filename = raw_name
+            raw_mime = doc.get("mime_type")
+            if isinstance(raw_mime, str) and raw_mime:
+                mime_type = raw_mime
+        elif isinstance(photos, list) and photos:
+            candidates = [p for p in photos if isinstance(p, dict) and isinstance(p.get("file_id"), str)]
+            if candidates:
+                best = max(
+                    candidates,
+                    key=lambda p: (
+                        (p.get("width") if type(p.get("width")) is int else 0)
+                        * (p.get("height") if type(p.get("height")) is int else 0),
+                        p.get("file_size") if type(p.get("file_size")) is int else 0,
+                    ),
+                )
+                file_id = best.get("file_id")
+                file_size = best.get("file_size") if type(best.get("file_size")) is int else None
+                uid_part = best.get("file_unique_id")
+                safe_uid = re.sub(r"[^A-Za-z0-9_-]", "", uid_part)[:32] if isinstance(uid_part, str) else ""
+                filename = f"photo-{safe_uid}.jpg" if safe_uid else "photo.jpg"
+                mime_type = "image/jpeg"
+
+        if not file_id:
+            self._send_text("Attachment could not be read from Telegram.", chat_id=cid)
+            return
+        if not valid_attachment_filename(filename):
+            self._send_text("Attachment filename is invalid.", chat_id=cid)
+            return
+        if not valid_attachment_mime_type(mime_type):
+            self._send_text("Attachment MIME type is invalid.", chat_id=cid)
+            return
+
+        limit = min(int(getattr(snap, "attachment_limit", ATTACHMENT_MAX_BYTES)), ATTACHMENT_MAX_BYTES)
+        limit_mb = max(1, limit // (1024 * 1024))
+        if file_size is not None:
+            if file_size > TELEGRAM_GETFILE_MAX_BYTES:
+                self._send_text("Attachment exceeds Telegram's 20 MiB download limit.", chat_id=cid)
+                return
+            if file_size > limit:
+                self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
+                return
+
+        try:
+            meta = self._api.get_file(file_id)
+            meta_size = meta.get("file_size") if type(meta.get("file_size")) is int else None
+            if meta_size is not None and meta_size > TELEGRAM_GETFILE_MAX_BYTES:
+                self._send_text("Attachment exceeds Telegram's 20 MiB download limit.", chat_id=cid)
+                return
+            if meta_size is not None and meta_size > limit:
+                self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
+                return
+            data = self._api.download_file(str(meta["file_path"]), max_bytes=limit)
+        except ValueError:
+            self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
+            return
+        except TelegramError:
+            self._send_text("Could not download attachment from Telegram.", chat_id=cid)
+            return
+
+        if not data:
+            self._send_text("Attachment is empty.", chat_id=cid)
+            return
+
+        with self._lock:
+            self._active_send_chat = cid
+        try:
+            turn_id = self._controller.send_attachment(
+                filename,
+                mime_type,
+                data,
+                dedup_key,
+                prompt_mid,
+                caption=caption,
+                agent=target_override,
+            )
+        except OfficeError as exc:
+            self._send_text(exc.message, chat_id=cid)
+            return
+        finally:
+            with self._lock:
+                if self._active_send_chat == cid:
+                    self._active_send_chat = None
+        if isinstance(turn_id, str) and turn_id:
+            self._remember_turn_chat(turn_id, cid)
 
     def _select_agent(self, agent_name: str, dedup_key: str, *, revision: int | None = None) -> None:
         if self._is_dup(dedup_key):
             return
+        cid = self._active_chat_id()
         try:
             snap = self._controller.select(agent_name, dedup_key, revision=revision)
         except OfficeError as exc:
@@ -664,8 +880,8 @@ class OfficeTelegramSurface:
             return
         with self._lock:
             self._snapshot = snap
-            self._pending_menu = None
-            self._pending_wizard = None
+            self._pending_menus.pop(cid, None)
+            self._pending_wizards.pop(cid, None)
         self._sync_commands(snap)
         self._send_text(
             f"Selected agent: {snap.selected_agent}.",
@@ -707,6 +923,7 @@ class OfficeTelegramSurface:
         items: list[tuple[str, dict[str, Any]]],
         revision: int,
     ) -> None:
+        cid = self._active_chat_id()
         text, markup, actions, tok, _pages = build_picker(title, items, page=0)
         menu = _PendingMenu(
             kind=kind,
@@ -720,12 +937,12 @@ class OfficeTelegramSurface:
             expires_at=self._menu_deadline(),
         )
         with self._lock:
-            self._pending_menu = menu
-        sent = self._send_text(text, reply_markup=markup)
+            self._pending_menus[cid] = menu
+        sent = self._send_text(text, chat_id=cid, reply_markup=markup)
         mid = sent.get("message_id") if isinstance(sent, dict) else None
         if mid is not None:
             with self._lock:
-                if self._pending_menu is menu:
+                if self._pending_menus.get(cid) is menu:
                     menu.message_id = mid
 
     def _open_confirm_menu(
@@ -736,6 +953,7 @@ class OfficeTelegramSurface:
         confirm_action: dict[str, Any],
         revision: int,
     ) -> None:
+        cid = self._active_chat_id()
         tok = nonce()
         cb_yes = f"{tok}:y"
         cb_no = f"{tok}:n"
@@ -760,13 +978,13 @@ class OfficeTelegramSurface:
             expires_at=self._menu_deadline(),
         )
         with self._lock:
-            self._pending_menu = menu
-            self._pending_wizard = None
-        sent = self._send_text(prompt_text, reply_markup=markup)
+            self._pending_menus[cid] = menu
+            self._pending_wizards.pop(cid, None)
+        sent = self._send_text(prompt_text, chat_id=cid, reply_markup=markup)
         mid = sent.get("message_id") if isinstance(sent, dict) else None
         if mid is not None:
             with self._lock:
-                if self._pending_menu is menu:
+                if self._pending_menus.get(cid) is menu:
                     menu.message_id = mid
 
     def _open_agents_picker(self) -> None:
@@ -829,17 +1047,19 @@ class OfficeTelegramSurface:
             actions=actions,
             expires_at=self._menu_deadline(),
         )
+        cid = self._active_chat_id()
         with self._lock:
-            self._pending_menu = menu
+            self._pending_menus[cid] = menu
         note = "" if agent_name in retirable else "\n(Cannot retire the office lead, the selected agent or an active target.)"
         sent = self._send_text(
             f"Choose lifecycle action for {agent_name}:{note}",
+            chat_id=cid,
             reply_markup={"inline_keyboard": rows_kb},
         )
         mid = sent.get("message_id") if isinstance(sent, dict) else None
         if mid is not None:
             with self._lock:
-                if self._pending_menu is menu:
+                if self._pending_menus.get(cid) is menu:
                     menu.message_id = mid
 
     def _open_pause_confirm(self, agent_name: str, paused: bool, revision: int) -> None:
@@ -865,9 +1085,10 @@ class OfficeTelegramSurface:
             if not any(ag.name == norm for ag in snap.agents):
                 self._send_text(f"Unknown colleague agent: {norm}.")
                 return
+            cid = self._active_chat_id()
             with self._lock:
-                self._pending_menu = None
-                self._pending_wizard = _PendingWizard("ticket_title", snap.revision, {"agent": norm}, expires_at=self._menu_deadline())
+                self._pending_menus.pop(cid, None)
+                self._pending_wizards[cid] = _PendingWizard("ticket_title", snap.revision, {"agent": norm}, expires_at=self._menu_deadline())
             self._send_text(f"Add ticket for {norm} — send the ticket title (or /cancel):")
             return
         items = [(agent_badge(ag), {"kind": "tk_agent", "agent": ag.name}) for ag in snap.agents]
@@ -899,9 +1120,10 @@ class OfficeTelegramSurface:
             actions=actions,
             expires_at=self._menu_deadline(),
         )
+        cid = self._active_chat_id()
         with self._lock:
-            self._pending_menu = menu
-            self._pending_wizard = _PendingWizard(
+            self._pending_menus[cid] = menu
+            self._pending_wizards[cid] = _PendingWizard(
                 "ticket_prio",
                 revision,
                 {"agent": agent, "title": title, "description": description},
@@ -909,12 +1131,13 @@ class OfficeTelegramSurface:
             )
         sent = self._send_text(
             "Choose a priority, tap Skip, or type any single-line custom priority (or /cancel):",
+            chat_id=cid,
             reply_markup={"inline_keyboard": [row1, [{"text": "Cancel", "callback_data": cb_c}]]},
         )
         mid = sent.get("message_id") if isinstance(sent, dict) else None
         if mid is not None:
             with self._lock:
-                if self._pending_menu is menu:
+                if self._pending_menus.get(cid) is menu:
                     menu.message_id = mid
 
     def _open_ticket_confirm(self, agent: str, title: str, description: str, priority: str | None, revision: int) -> None:
@@ -952,9 +1175,10 @@ class OfficeTelegramSurface:
         if not providers:
             self._send_text("No providers are configured on this office.")
             return
+        cid = self._active_chat_id()
         with self._lock:
-            self._pending_menu = None
-            self._pending_wizard = _PendingWizard("hire_name", snap.revision, {"providers": providers}, expires_at=self._menu_deadline())
+            self._pending_menus.pop(cid, None)
+            self._pending_wizards[cid] = _PendingWizard("hire_name", snap.revision, {"providers": providers}, expires_at=self._menu_deadline())
         self._send_text("Hire agent — send the new agent name (lowercase letters, digits, hyphens; or /cancel):")
 
     def _open_hire_cli_picker(self, state: dict[str, Any], revision: int) -> None:
@@ -1026,9 +1250,10 @@ class OfficeTelegramSurface:
         if body:
             self._open_broadcast_confirm(body, snap.revision)
             return
+        cid = self._active_chat_id()
         with self._lock:
-            self._pending_menu = None
-            self._pending_wizard = _PendingWizard("broadcast_text", snap.revision, {}, expires_at=self._menu_deadline())
+            self._pending_menus.pop(cid, None)
+            self._pending_wizards[cid] = _PendingWizard("broadcast_text", snap.revision, {}, expires_at=self._menu_deadline())
         self._send_text("Broadcast — send the message to broadcast to the whole office (or /cancel):")
 
     def _open_broadcast_confirm(self, body: str, revision: int) -> None:
@@ -1067,6 +1292,7 @@ class OfficeTelegramSurface:
     # ---- Text wizard progression ----
 
     def _handle_wizard_text(self, wizard: _PendingWizard, raw_text: str) -> None:
+        cid = self._active_chat_id()
         val = raw_text.strip()
         if not val:
             self._send_text("Input cannot be blank (or send /cancel).")
@@ -1074,7 +1300,7 @@ class OfficeTelegramSurface:
 
         if wizard.kind == "ticket_title":
             with self._lock:
-                self._pending_wizard = _PendingWizard(
+                self._pending_wizards[cid] = _PendingWizard(
                     "ticket_desc",
                     wizard.revision,
                     {"agent": wizard.data["agent"], "title": val},
@@ -1093,7 +1319,7 @@ class OfficeTelegramSurface:
                 self._send_text("Priority must be a single line (or tap Skip, or /cancel).")
                 return
             with self._lock:
-                self._pending_wizard = None
+                self._pending_wizards.pop(cid, None)
             snap = self._fresh_snapshot(refresh=True)
             self._open_ticket_confirm(
                 wizard.data["agent"],
@@ -1114,7 +1340,7 @@ class OfficeTelegramSurface:
                 self._send_text(f"Agent {name} already exists. Enter a different name (or /cancel):")
                 return
             with self._lock:
-                self._pending_wizard = None
+                self._pending_wizards.pop(cid, None)
             state = {"name": name, "providers": wizard.data["providers"]}
             self._open_hire_cli_picker(state, snap.revision)
             return
@@ -1131,7 +1357,7 @@ class OfficeTelegramSurface:
             snap = self._fresh_snapshot(refresh=True)
             if expected not in set(getattr(snap, "retirable", ()) or ()):
                 with self._lock:
-                    self._pending_wizard = None
+                    self._pending_wizards.pop(cid, None)
                 self._send_text(f"Agent {expected} is no longer eligible for retirement.")
                 return
             self._open_confirm_menu(
@@ -1145,7 +1371,7 @@ class OfficeTelegramSurface:
 
         if wizard.kind == "broadcast_text":
             with self._lock:
-                self._pending_wizard = None
+                self._pending_wizards.pop(cid, None)
             snap = self._fresh_snapshot(refresh=True)
             self._open_broadcast_confirm(val, snap.revision)
             return
@@ -1153,6 +1379,7 @@ class OfficeTelegramSurface:
     # ---- Callback worker ----
 
     def _handle_callback(self, auth: AuthorizedUpdate) -> None:
+        cid = auth.chat_id
         qid = auth.payload.get("id") or ""
         data = auth.payload.get("data")
         msg = auth.payload.get("message")
@@ -1166,37 +1393,49 @@ class OfficeTelegramSurface:
         # 1. Single-use "Retry safely (same key)" button after lost 202 on chat send.
         if data.startswith("retry:"):
             with self._lock:
-                entry = self._retry_buttons.pop(data, None)
-            if entry is None or (entry[1] is not None and entry[1] != mid):
+                existing = self._retry_buttons.get(data)
+                if existing is not None and existing[2] == cid and (existing[1] is None or existing[1] == mid):
+                    entry = self._retry_buttons.pop(data, None)
+                else:
+                    entry = None
+            if entry is None:
                 self._answer_cb_async(qid, "Expired.")
                 return
-            turn_id, retry_mid = entry
+            turn_id, retry_mid, _owner_cid = entry
             clear_mid = retry_mid if retry_mid is not None else mid
             if clear_mid is not None:
                 with suppress(TelegramError):
-                    self._api.edit_message_reply_markup(self._chat_id, clear_mid, reply_markup=EMPTY_MARKUP)
+                    self._api.edit_message_reply_markup(cid, clear_mid, reply_markup=EMPTY_MARKUP)
             if self._is_dup(dedup_key):
                 self._answer_cb_async(qid)
                 return
             self._answer_cb_async(qid, "Retrying safely…")
+            with self._lock:
+                self._active_send_chat = cid
             try:
                 ok = bool(self._controller.retry(turn_id, dedup_key))
             except OfficeError as exc:
-                self._send_text(exc.message)
+                self._send_text(exc.message, chat_id=cid)
                 return
+            finally:
+                with self._lock:
+                    if self._active_send_chat == cid:
+                        self._active_send_chat = None
             if not ok:
-                self._send_text("Safe retry is no longer available for this request.")
+                self._send_text("Safe retry is no longer available for this request.", chat_id=cid)
+            else:
+                self._remember_turn_chat(turn_id, cid)
             return
 
-        # 2. Pending inline picker / wizard / confirmation callback.
+        # 2. Pending inline picker / wizard / confirmation callback (strictly per chat).
         now = time.monotonic()
         with self._lock:
-            menu = self._pending_menu
+            menu = self._pending_menus.get(cid)
             cur_snap = self._snapshot
             expired_by_time = bool(menu is not None and menu.expires_at and now >= menu.expires_at)
             if expired_by_time:
-                self._pending_menu = None
-                self._pending_wizard = None
+                self._pending_menus.pop(cid, None)
+                self._pending_wizards.pop(cid, None)
         if (
             menu is None
             or expired_by_time
@@ -1206,7 +1445,7 @@ class OfficeTelegramSurface:
         ):
             if expired_by_time and mid is not None and (menu.message_id is None or mid == menu.message_id):
                 with suppress(TelegramError):
-                    self._api.edit_message_reply_markup(self._chat_id, mid, reply_markup=EMPTY_MARKUP)
+                    self._api.edit_message_reply_markup(cid, mid, reply_markup=EMPTY_MARKUP)
             self._answer_cb_async(qid, "Expired.")
             return
 
@@ -1219,27 +1458,27 @@ class OfficeTelegramSurface:
                 menu.title, menu.items, page=new_page, menu_nonce=menu.menu_nonce
             )
             with self._lock:
-                if self._pending_menu is menu:
+                if self._pending_menus.get(cid) is menu:
                     menu.page = new_page
                     menu.actions = actions
             if mid is not None:
                 with suppress(TelegramError):
-                    self._api.edit_message_text(self._chat_id, mid, text, reply_markup=markup, retry=True)
+                    self._api.edit_message_text(cid, mid, text, reply_markup=markup, retry=True)
             self._answer_cb_async(qid)
             return
 
         # Burn menu atomically before any I/O or wizard transition.
         with self._lock:
-            if self._pending_menu is not menu:
+            if self._pending_menus.get(cid) is not menu:
                 self._answer_cb_async(qid, "Expired.")
                 return
-            self._pending_menu = None
+            self._pending_menus.pop(cid, None)
             if akind in ("cancel", "close", "tk_prio"):
-                self._pending_wizard = None
+                self._pending_wizards.pop(cid, None)
 
         if mid is not None:
             with suppress(TelegramError):
-                self._api.edit_message_reply_markup(self._chat_id, mid, reply_markup=EMPTY_MARKUP)
+                self._api.edit_message_reply_markup(cid, mid, reply_markup=EMPTY_MARKUP)
 
         if akind in ("cancel", "close"):
             self._answer_cb_async(qid, "Closed.")
@@ -1281,7 +1520,7 @@ class OfficeTelegramSurface:
                 self._send_text(f"Agent {agent_name} is not eligible for retirement.")
                 return
             with self._lock:
-                self._pending_wizard = _PendingWizard("retire_type", snap.revision, {"agent": agent_name}, expires_at=self._menu_deadline())
+                self._pending_wizards[cid] = _PendingWizard("retire_type", snap.revision, {"agent": agent_name}, expires_at=self._menu_deadline())
             self._send_text(
                 f'Retire {agent_name} — type "{agent_name}" exactly (case-sensitive) to continue, or /cancel.'
             )
@@ -1332,12 +1571,12 @@ class OfficeTelegramSurface:
                 expires_at=self._menu_deadline(),
             )
             with self._lock:
-                self._pending_menu = undo_menu
-            sent = self._send_text(f"{verb} queued for {agent_name}.", reply_markup=markup)
+                self._pending_menus[cid] = undo_menu
+            sent = self._send_text(f"{verb} queued for {agent_name}.", chat_id=cid, reply_markup=markup)
             umid = sent.get("message_id") if isinstance(sent, dict) else None
             if umid is not None:
                 with self._lock:
-                    if self._pending_menu is undo_menu:
+                    if self._pending_menus.get(cid) is undo_menu:
                         undo_menu.message_id = umid
             return
 
@@ -1380,7 +1619,7 @@ class OfficeTelegramSurface:
             agent_name = str(action["agent"])
             self._answer_cb_async(qid)
             with self._lock:
-                self._pending_wizard = _PendingWizard("ticket_title", menu.revision, {"agent": agent_name}, expires_at=self._menu_deadline())
+                self._pending_wizards[cid] = _PendingWizard("ticket_title", menu.revision, {"agent": agent_name}, expires_at=self._menu_deadline())
             self._send_text(f"Add ticket for {agent_name} — send the ticket title (or /cancel):")
             return
 
@@ -1584,13 +1823,16 @@ class OfficeTelegramSurface:
             tid = event.turn_id
             if not tid:
                 return
+            with self._lock:
+                cid = self._turn_chats.get(tid) or self._active_send_chat or self._chat_id
+                self._turn_chats[tid] = cid
             snap = self._cached_snapshot()
             label = event.agent or "agent"
             ag_obj = next((a for a in snap.agents if a.name == event.agent), None)
             stop_data = f"stop:{tid}" if (ag_obj is not None and getattr(ag_obj, "can_cancel", False)) else None
             bubble = LiveBubble(
                 self._api,
-                self._chat_id,
+                cid,
                 label,
                 stop_data=stop_data,
                 show_activity=snap.activity_enabled,
@@ -1607,8 +1849,12 @@ class OfficeTelegramSurface:
             return
 
         if kind == "accepted":
+            cid = self._chat_for_turn(event.turn_id)
             # Superseded attempts can still be admitted later and still receive 👀 on original prompt.
-            self._react_received(event.prompt_ref)
+            self._react_received(event.prompt_ref, chat_id=cid)
+            if event.code == "paused":
+                label = event.agent or "Agent"
+                self._send_text(f"⏸ {label} is paused — queued until resume.", chat_id=cid)
             return
 
         if kind == "activity":
@@ -1628,6 +1874,7 @@ class OfficeTelegramSurface:
                 speech = self._voice is not None and self._voice.enabled
                 revision = self._voice_revision
             tid = event.turn_id
+            cid = self._chat_for_turn(tid)
             bubble = self._pop_bubble(tid)
             raw_text = event.text if isinstance(event.text, str) else ""
             has_output = bool(raw_text.strip())
@@ -1640,7 +1887,7 @@ class OfficeTelegramSurface:
                     bubble.finish(body, outcome="completed", has_output=has_output)
                     delivered = True
             else:
-                delivered = self._send_text(body) is not None
+                delivered = self._send_text(body, chat_id=cid) is not None
             if delivered and speech and has_output:
                 with self._lock:
                     if revision == self._voice_revision:
@@ -1649,6 +1896,7 @@ class OfficeTelegramSurface:
 
         if kind == "ended":
             tid = event.turn_id
+            cid = self._chat_for_turn(tid)
             bubble = self._pop_bubble(tid)
             code = event.code or ""
             msg = event.text or ("Stopped." if code == "cancelled" else ("Run failed." if code == "failed" else "Wait ended."))
@@ -1657,43 +1905,46 @@ class OfficeTelegramSurface:
                 with suppress(TelegramError):
                     bubble.finish(msg, outcome=outcome, has_output=False)
             else:
-                self._send_text(msg)
+                self._send_text(msg, chat_id=cid)
             return
 
         if kind == "rejected":
             tid = event.turn_id
+            cid = self._chat_for_turn(tid)
             bubble = self._pop_bubble(tid)
             msg = event.text or f"Request rejected ({event.code or 'rejected'})."
             if bubble is not None:
                 with suppress(TelegramError):
                     bubble.finish(msg, outcome="failed", has_output=False)
             else:
-                self._send_text(msg)
+                self._send_text(msg, chat_id=cid)
             return
 
         if kind == "uncertain":
             tid = event.turn_id
+            cid = self._chat_for_turn(tid)
             bubble = self._pop_bubble(tid)
             msg = event.text or "Delivery outcome unknown. Check office status before sending again."
             if bubble is not None:
                 with suppress(TelegramError):
                     bubble.finish(msg, outcome="uncertain", has_output=False)
             else:
-                self._send_text(msg)
+                self._send_text(msg, chat_id=cid)
             if event.can_retry and tid:
                 cb = f"retry:{nonce()}"
                 markup = {"inline_keyboard": [[{"text": "🔁 Retry safely (same key)", "callback_data": cb}]]}
                 with self._lock:
-                    self._retry_buttons[cb] = (tid, None)
+                    self._retry_buttons[cb] = (tid, None, cid)
                 sent = self._send_text(
                     "Admission was interrupted. Tap to retry once using the same Idempotency-Key (or ignore to avoid sending if it never arrived).",
+                    chat_id=cid,
                     reply_markup=markup,
                 )
                 rmid = sent.get("message_id") if isinstance(sent, dict) else None
                 if rmid is not None:
                     with self._lock:
                         if cb in self._retry_buttons:
-                            self._retry_buttons[cb] = (tid, rmid)
+                            self._retry_buttons[cb] = (tid, rmid, cid)
             return
 
         if kind == "message":
@@ -1702,14 +1953,75 @@ class OfficeTelegramSurface:
             if event.agent:
                 body = f"{event.agent}: {body}"
             if body.strip():
-                self._send_text(body)
+                if event.turn_id and self._has_turn_chat(event.turn_id):
+                    self._send_text(body, chat_id=self._chat_for_turn(event.turn_id))
+                else:
+                    for cid in self._allowed_chat_ids:
+                        self._send_text(body, chat_id=cid)
+            return
+
+        if kind == "attachment":
+            att = event.attachment
+            if not isinstance(att, Attachment):
+                return
+            agent = event.agent or "agent"
+            if att.caption.strip():
+                full_cap = f"from {agent}: {att.caption}"
+                if utf16_len(full_cap) <= TELEGRAM_CAPTION_MAX_UTF16:
+                    doc_cap = full_cap
+                    extra_text = None
+                else:
+                    doc_cap = f"from {agent}"
+                    extra_text = f"{agent}: {att.caption}"
+            else:
+                doc_cap = f"from {agent}"
+                extra_text = None
+            targets = (
+                (self._chat_for_turn(event.turn_id),)
+                if event.turn_id and self._has_turn_chat(event.turn_id)
+                else self._allowed_chat_ids
+            )
+            for cid in targets:
+                try:
+                    self._api.send_document(
+                        cid,
+                        att.filename,
+                        att.data,
+                        mime_type=att.mime_type,
+                        caption=doc_cap,
+                    )
+                except TelegramError:
+                    self._send_text(
+                        f"Could not deliver attachment {att.filename} from {agent} to Telegram.",
+                        chat_id=cid,
+                    )
+                else:
+                    if extra_text:
+                        self._send_text(extra_text, chat_id=cid)
+            return
+
+        if kind == "attachment_rejected":
+            msg = event.text or f"{event.agent or 'Agent'} sent an attachment that was refused."
+            targets = (
+                (self._chat_for_turn(event.turn_id),)
+                if event.turn_id and self._has_turn_chat(event.turn_id)
+                else self._allowed_chat_ids
+            )
+            for cid in targets:
+                self._send_text(msg, chat_id=cid)
             return
 
         if kind == "alert":
+            if not self._alert_chat_ids:
+                return
             if event.alert is not None:
-                self._send_text(format_alert(event.alert))
+                text = format_alert(event.alert)
             elif event.text:
-                self._send_text(f"🔔 Alert\n{event.text}")
+                text = f"🔔 Alert\n{event.text}"
+            else:
+                return
+            for cid in self._alert_chat_ids:
+                self._send_text(text, chat_id=cid)
             return
 
         if kind == "fatal":

@@ -59,17 +59,48 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
             cfg = load_office_config(env)
             self.assertEqual(cfg.backend_url, "https://172.16.1.34:8080")
             self.assertEqual(cfg.allowed_chat_id, 42)
+            self.assertTrue(cfg.alert_push)
             self.assertEqual(cfg.backend_ca_file, ca)
             self.assertEqual(cfg.participant, DEFAULT_OFFICE_PARTICIPANT)
+            self.assertIsNone(cfg.scope)
+            self.assertIsNone(cfg.voice_helper)
+            self.assertIsNone(cfg.voice_dir)
             self.assertEqual(cfg.state_dir, Path(tmp) / "h-ui" / "telegram-office")
             self.assertNotIn(FAKE_BACKEND_TOKEN, repr(cfg))
             self.assertNotIn(FAKE_BOT_TOKEN, repr(cfg))
 
-            # Isolated participant override.
-            cfg2 = load_office_config({**env, "H_UI_OFFICE_PARTICIPANT": "tg-bot-1"})
+            # Full launcher env: BACKEND_KIND=mesh, H_UI_SCOPE, H_UI_OFFICE_ALERT_PUSH=0, participant, voice, loopback http.
+            helper = Path(tmp) / "voice_helper.py"
+            helper.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            helper.chmod(0o700)
+            vdir = Path(tmp) / "vdir"
+            vdir.mkdir()
+            cfg2 = load_office_config({
+                **env,
+                "BACKEND_KIND": "mesh",
+                "H_UI_SCOPE": "demo/private",
+                "H_UI_OFFICE_ALERT_PUSH": "0",
+                "H_UI_OFFICE_PARTICIPANT": "tg-bot-1",
+                "TELEGRAM_API_BASE": "http://127.0.0.1:8081/",
+                "TELEGRAM_VOICE_HELPER": str(helper),
+                "TELEGRAM_VOICE_DIR": str(vdir),
+            })
             self.assertEqual(cfg2.participant, "tg-bot-1")
+            self.assertFalse(cfg2.alert_push)
+            self.assertEqual(cfg2.scope, "demo/private")
+            self.assertEqual(cfg2.telegram_api_base, "http://127.0.0.1:8081")
+            self.assertEqual(cfg2.voice_helper, helper)
+            self.assertEqual(cfg2.voice_dir, vdir)
 
-    def test_rejects_bad_urls_multiple_or_group_chat_ids_and_missing_ca(self) -> None:
+            # TELEGRAM_CHAT_ID fallback when TELEGRAM_ALLOWED_CHAT_IDS is omitted.
+            env_fb = {k: v for k, v in env.items() if k != "TELEGRAM_ALLOWED_CHAT_IDS"}
+            env_fb["TELEGRAM_CHAT_ID"] = "77"
+            env_fb["H_UI_OFFICE_ALERT_PUSH"] = "1"
+            cfg_fb = load_office_config(env_fb)
+            self.assertEqual(cfg_fb.allowed_chat_id, 77)
+            self.assertTrue(cfg_fb.alert_push)
+
+    def test_rejects_bad_urls_csv_group_chat_ids_voice_symlinks_scope_and_missing_ca(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = {
                 "BACKEND_URL": "http://127.0.0.1:8080",
@@ -78,15 +109,46 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
                 "TELEGRAM_ALLOWED_CHAT_IDS": "42",
                 "XDG_STATE_HOME": tmp,
             }
+            helper_noexec = Path(tmp) / "noexec.py"
+            helper_noexec.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            helper_noexec.chmod(0o600)
+            helper_exec = Path(tmp) / "exec.py"
+            helper_exec.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            helper_exec.chmod(0o700)
+            vdir = Path(tmp) / "vdir"
+            vdir.mkdir()
+            sym_helper = Path(tmp) / "sym_helper.py"
+            sym_helper.symlink_to(helper_exec)
+            sym_dir = Path(tmp) / "sym_dir"
+            sym_dir.symlink_to(vdir)
+
             bad_cases = [
                 {"BACKEND_URL": "http://172.16.1.34:8080"},  # non-loopback plaintext
                 {"BACKEND_URL": "https://user:pass@172.16.1.34:8080"},
                 {"BACKEND_CA_FILE": str(Path(tmp) / "missing.pem")},
-                {"TELEGRAM_ALLOWED_CHAT_IDS": "42,43"},  # multiple IDs rejected
+                {"BACKEND_KIND": "agent"},
+                {"BACKEND_KIND": ""},
+                {"H_UI_SCOPE": ""},
+                {"H_UI_SCOPE": "missing-slash"},
+                {"H_UI_SCOPE": "a/b/c"},
+                {"TELEGRAM_BOT_TOKEN": "12345:short"},  # secret < 8 chars
+                {"TELEGRAM_ALLOWED_CHAT_IDS": "42,43"},  # CSV rejected
                 {"TELEGRAM_ALLOWED_CHAT_IDS": "-100123456"},  # group ID rejected
                 {"TELEGRAM_ALLOWED_CHAT_IDS": "0"},
-                {"TELEGRAM_API_BASE": "https://api.telegram.org"},  # non-loopback override rejected
+                {"TELEGRAM_ALLOWED_CHAT_IDS": ""},
+                {"H_UI_OFFICE_ALERT_PUSH": ""},
+                {"H_UI_OFFICE_ALERT_PUSH": "true"},
+                {"H_UI_OFFICE_ALERT_PUSH": "2"},
+                {"TELEGRAM_API_BASE": "https://127.0.0.1:8443"},  # https refused
+                {"TELEGRAM_API_BASE": "https://api.telegram.org"},  # non-loopback refused
+                {"TELEGRAM_API_BASE": "http://172.16.1.10:8080"},  # non-loopback http refused
                 {"H_UI_OFFICE_PARTICIPANT": "bad/name"},
+                {"H_UI_OFFICE_PARTICIPANT": "host"},
+                {"TELEGRAM_VOICE_HELPER": str(helper_exec)},  # partial
+                {"TELEGRAM_VOICE_DIR": str(vdir)},  # partial
+                {"TELEGRAM_VOICE_HELPER": str(helper_noexec), "TELEGRAM_VOICE_DIR": str(vdir)},  # not executable
+                {"TELEGRAM_VOICE_HELPER": str(sym_helper), "TELEGRAM_VOICE_DIR": str(vdir)},  # symlink helper
+                {"TELEGRAM_VOICE_HELPER": str(helper_exec), "TELEGRAM_VOICE_DIR": str(sym_dir)},  # symlink dir
             ]
             for patch in bad_cases:
                 with self.subTest(patch=patch):
@@ -293,7 +355,8 @@ class OfficeKeyboardAndFormatterTests(unittest.TestCase):
         al = Alert("a1", "stalled", "tm-claude", "2026-12-21T22:00:00Z")
         self.assertIn("stalled", format_alert(al))
         self.assertIn("tm-claude", format_alerts([al]))
-        self.assertIn("Use h-mesh CLI for attachments", format_help(full_tmux))
+        self.assertIn("Send a message, photo, or document", format_help(full_tmux))
+        self.assertIn("Use h-mesh CLI for ticket edits/deletes", format_help(full_tmux))
 
 
 if __name__ == "__main__":

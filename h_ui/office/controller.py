@@ -1,6 +1,7 @@
 """Office controller. A 202 is admission. Only a verified mailbox reply completes a wait."""
 from __future__ import annotations
 
+import base64
 from collections import deque
 from dataclasses import replace
 import hashlib
@@ -12,7 +13,7 @@ import threading
 import time
 
 from . import contract
-from .models import Event, OfficeError, Snapshot
+from .models import ATTACHMENT_MAX_CAPTION_BYTES, Event, OfficeError, Snapshot
 from .state import State
 from .controls import OfficeControls, denied
 
@@ -169,7 +170,7 @@ class Controller(OfficeControls):
                             self.info.grants, d["activity"], self.active and self.active["turn"],
                             d["sends"][-1]["turn"] if d["sends"] else None,
                             dict(self.info.accounts), self.info.can_broadcast, active, cancel, self._retirable(),
-                            self.info.can_pause, self.info.lead, self.info.role)
+                            self.info.can_pause, self.info.lead, self.info.role, self.info.attachment_limit)
 
     def is_duplicate(self, dedup_key):
         with self.lock:
@@ -334,9 +335,11 @@ class Controller(OfficeControls):
                     return
             self.stopped.wait(.25)
 
-    def _authorize(self, name):
+    def _authorize(self, name, *, attachment=False):
         a = self._find(name)
-        if not a or not a.can_send or a.paused or self.stopped.is_set() or name == self.retiring:
+        allowed = a.can_attach if attachment else a.can_send if a else False
+        if (not a or not allowed or (a.paused and a.port_type != "tmux")
+                or self.stopped.is_set() or name == self.retiring):
             raise denied()
         return a
 
@@ -377,6 +380,41 @@ class Controller(OfficeControls):
             self._enqueue(row, raw, dedup_key, False)
             return row["turn"]
 
+    def send_attachment(self, filename, mime_type, data, dedup_key, prompt_ref, *, caption="", agent=None):
+        with self.lock:
+            if self.is_duplicate(dedup_key):
+                return None
+            target = self._authorize(self.data["selected"] if agent is None else agent, attachment=True)
+            if type(prompt_ref) is not int:
+                raise denied()
+            if not contract.valid_attachment_filename(filename):
+                raise OfficeError("invalid", "Attachment filename is invalid.")
+            if not contract.valid_attachment_mime_type(mime_type):
+                raise OfficeError("invalid", "Attachment MIME type is invalid.")
+            if not isinstance(data, (bytes, bytearray)) or not data:
+                raise OfficeError("invalid", "Attachment is empty.")
+            if len(data) > self.info.attachment_limit:
+                raise OfficeError("too_large", "Attachment exceeds the office size limit.", 413)
+            if caption is None:
+                caption = ""
+            if not isinstance(caption, str) or len(caption.encode("utf-8")) > ATTACHMENT_MAX_CAPTION_BYTES:
+                raise OfficeError("invalid", "Attachment caption is too long.")
+            payload = {
+                "filename": filename,
+                "mime_type": mime_type,
+                "content_base64": base64.b64encode(bytes(data)).decode("ascii"),
+            }
+            if caption:
+                payload["caption"] = caption
+            body = {"kind": "Attachment", "payload": payload}
+            wire_limit = (self.info.attachment_limit * 4 // 3) + 131072
+            raw = self.api.envelope(body, wire_limit)
+            row = dict(turn=secrets.token_hex(16), agent=target.name, prompt=prompt_ref,
+                       port=target.port_type, context=None, attachment=True, no_retry=True,
+                       created=time.time(), key=secrets.token_hex(16), digest=hashlib.sha256(raw).hexdigest())
+            self._enqueue(row, raw, dedup_key, False)
+            return row["turn"]
+
     def retry(self, turn_id, dedup_key):
         with self.lock:
             if self.is_duplicate(dedup_key) or turn_id not in self.retries:
@@ -411,11 +449,11 @@ class Controller(OfficeControls):
         try:
             self._refresh()
             with self.lock:
-                target = self._authorize(row["agent"])
+                target = self._authorize(row["agent"], attachment=bool(row.get("attachment")))
                 if target.port_type != row["port"] or (row["context"] and (
                         not target.can_new or self.data["contexts"].get(target.name) != row["context"])):
                     raise denied()
-                watch = target.port_type == "tmux" and target.can_activity and self.data["activity"]
+                watch = target.port_type == "tmux" and not target.paused and target.can_activity and self.data["activity"]
             tail = None
             if watch:
                 try:
@@ -442,17 +480,19 @@ class Controller(OfficeControls):
                 # A 409 may be a pending or indeterminate reservation. The
                 # operator must not be offered a fresh key or another retry.
                 lost = e.status is None or e.status == 408 or e.status >= 500 or e.status < 400
+                can_recover = lost and not retry and not row.get("no_retry")
                 with self.lock:
-                    self._failure(row, e, raw, uncertain=lost or e.status == 409, recover=lost and not retry)
+                    self._failure(row, e, raw, uncertain=lost or e.status == 409, recover=can_recover)
                 return
             with self.lock:
                 row.update(stream=sid, correlation=cid, phase="admitted")
                 self._save()
-                self._event("accepted", row)
+                self._event("accepted", row, code="paused" if target.paused else None)
                 if row is self.active:
                     self.deadline = time.monotonic() + self.timeout
                     self.next_check = time.monotonic() + 2
-                    self._watch(row, tail)
+                    if not target.paused:
+                        self._watch(row, tail)
                     if row.get("stop"):
                         self._spawn(self._cancel_live, row)
             self.wake.set()
@@ -468,23 +508,37 @@ class Controller(OfficeControls):
         self._save()
         text = error.message
         if uncertain and error.status != 409:
-            text = "Admission uncertain. Do not send again with a new key."
+            text = ("Attachment admission uncertain. Check the office before sending again."
+                    if row.get("attachment")
+                    else "Admission uncertain. Do not send again with a new key.")
         self._event(row["phase"], row, code=error.code, can_retry=recover, text=text)
 
     def _mail(self, item):
         # The multiplexed event is never authoritative. Read only the paired mailbox.
+        kind = item.get("kind")
         route, payload = item.get("l2"), item.get("payload")
         sid = item.get("stream_id")
-        if (item.get("kind") != "Message" or not isinstance(route, dict) or not isinstance(payload, dict)
+        if (kind not in ("Message", "Attachment") or not isinstance(route, dict) or not isinstance(payload, dict)
                 or route.get("destination") != self.api.participant or not self._find(route.get("source"))
                 or not isinstance(sid, str) or not contract.ID.fullmatch(sid)
-                or sid in self.data["incoming"] or not isinstance(payload.get("text"), str)
-                or not payload["text"].strip()):
+                or sid in self.data["incoming"]):
             return None
-        remember(self.data["incoming"], sid)
         agent, ref = route["source"], item.get("in_reply_to")
         row = next((r for r in reversed(self.data["sends"])
                     if ref and r.get("stream") == ref and r["agent"] == agent), None)
+        if kind == "Attachment":
+            remember(self.data["incoming"], sid)
+            att, reason = contract.parse_attachment_payload(payload, max_bytes=self.info.attachment_limit)
+            if att is None:
+                return Event("attachment_rejected", row and row["turn"], agent, row and row["prompt"],
+                             code="invalid_attachment",
+                             text=f"{agent} sent an attachment that was refused ({reason}).",
+                             stream_id=sid)
+            return Event("attachment", row and row["turn"], agent, row and row["prompt"],
+                         stream_id=sid, attachment=att)
+        if not isinstance(payload.get("text"), str) or not payload["text"].strip():
+            return None
+        remember(self.data["incoming"], sid)
         first = row is not None and row is self.active
         if row:
             row["phase"] = "answered"
@@ -626,7 +680,7 @@ class Controller(OfficeControls):
                                     # transitions against the roster in the reader.
                                     self.presence_refresh.set()
                                     self.wake.set()
-                        elif kind == "alert" or kind == "message" and row.get("destination") == self.api.participant:
+                        elif kind == "alert" or kind in ("message", "attachment") and row.get("destination") == self.api.participant:
                             self.wake.set()
                         self.data["events"] = row["cursor"]
                         self._save()

@@ -50,7 +50,7 @@ def _admission(data, name):
 
 
 class Adapter:
-    def __init__(self, url, token, ca_file=None, *, participant="api"):
+    def __init__(self, url, token, ca_file=None, *, participant="api", expected_office=None):
         try:
             target = urlsplit(url)
             self.host, self.port = target.hostname, target.port
@@ -63,13 +63,15 @@ class Adapter:
                     or not self.tls and (target.scheme != "http" or self.host not in ("127.0.0.1", "::1"))
                     or not token or not token.isascii() or not token.isprintable() or " " in token
                     or not isinstance(participant, str) or not contract.NAME.fullmatch(participant)
-                    or participant.isdigit() or participant in contract.INFRA - {"api"} or (ca_file and not self.tls)):
+                    or participant.isdigit() or participant in contract.INFRA - {"api"} or (ca_file and not self.tls)
+                    or expected_office is not None and (not isinstance(expected_office, str) or not expected_office)):
                 raise ValueError
             self.context = ssl.create_default_context(cafile=ca_file) if self.tls else None
         except (ValueError, TypeError, AttributeError, OSError):
             raise OfficeError("configuration", "Invalid office connection configuration.") from None
         # Explicit participants must be enrolled API mailboxes in this office.
         self.participant = participant
+        self.expected_office = expected_office
         self.mailbox = f"/agents/{participant}/messages"
         self._token = token
         self._lock = threading.Lock()
@@ -87,7 +89,7 @@ class Adapter:
 
     @contextmanager
     def _open(self, path, *, raw=None, key=None, stream=False, method=None):
-        timeout = 16 if stream else 4
+        timeout = 16 if stream or (raw is not None and len(raw) > 262144) else 4
         if self.tls:
             conn = http.client.HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
         else:
@@ -128,8 +130,9 @@ class Adapter:
 
     def _json(self, path, **options):
         with self._open(path, **options) as response:
-            raw = response.read(8 * 1024 * 1024 + 1)
-            if len(raw) > 8 * 1024 * 1024 or response.length:
+            max_read = 24 * 1024 * 1024
+            raw = response.read(max_read + 1)
+            if len(raw) > max_read or response.length:
                 raise invalid()
             data = json.loads(raw)
             if not isinstance(data, dict):
@@ -143,6 +146,8 @@ class Adapter:
         caps = self._json("/capabilities")
         if identity.get("office") != caps.get("office"):
             raise invalid()
+        if self.expected_office is not None and identity.get("office") != self.expected_office:
+            raise OfficeError("scope_mismatch", "Office identity does not match H_UI_SCOPE.")
         caller = caps.get("caller")
         if not isinstance(caller, dict):
             raise invalid()

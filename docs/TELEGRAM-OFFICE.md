@@ -32,12 +32,15 @@ absolute root into `sys.path` before calling `runpy.run_module`. Isolated mode
 | `BACKEND_URL` | Yes | Loopback `http://` (`127.0.0.1`, `localhost`, `::1`) or strict `https://` off loopback (no credentials, query, fragment, redirects, or `--insecure`). |
 | `BACKEND_TOKEN` | Yes | Operator or paired device bearer, never logged. Cooperation tokens are rejected. |
 | `BACKEND_CA_FILE` | No | Optional readable pinned CA file for private HTTPS offices. |
-| `TELEGRAM_BOT_TOKEN` | Yes | `<bot_id>:<secret>` (never logged). Enforces a local exclusive single-poller file lease keyed by non-secret bot ID. |
-| `TELEGRAM_ALLOWED_CHAT_IDS` | Yes | Exactly one positive private chat ID (`[1-9][0-9]{0,19}`). Pairing stays in `h-mesh`; group chats, lists, bots, and edited messages are rejected/ignored silently. |
+| `BACKEND_KIND` | No | Optional; when set must be `mesh` (any other value exits `2`). |
+| `H_UI_SCOPE` | No | Optional `<pod>/<tenant>` office scope. When set, validated against `GET /whoami` `office` at startup and on refresh (fails closed with exit `2` on mismatch). |
+| `TELEGRAM_BOT_TOKEN` | Yes | `<bot_id>:<secret>` where `<secret>` matches `[A-Za-z0-9_-]{8,128}` (never logged). Enforces a local exclusive single-poller file lease keyed by non-secret bot ID. |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | Yes | Exactly one positive private chat ID (`[1-9][0-9]{0,19}`; falls back to `TELEGRAM_CHAT_ID` if `TELEGRAM_ALLOWED_CHAT_IDS` is absent). CSV lists, group/negative IDs, zero, bots, and edited messages are rejected/ignored silently. |
+| `H_UI_OFFICE_ALERT_PUSH` | No | `'1'` or `'0'` (default `'1'` when unset; any other value exits `2`). `'0'` suppresses proactive live alert pushes while keeping `/alerts` on demand. |
 | `XDG_STATE_HOME` / `HOME` | No | Private `0700` state directory root (`$XDG_STATE_HOME/h-ui/telegram-office/`). Files are written atomically with `0600` permissions; symlinks and corrupt checkpoints fail closed. |
-| `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub for offline tests/demos (defaults to `https://api.telegram.org`). |
-| `TELEGRAM_VOICE_HELPER` | No | Absolute path to a trusted local Python renderer. Must be set together with `TELEGRAM_VOICE_DIR` (partial or invalid paths exit `2`). |
-| `TELEGRAM_VOICE_DIR` | No | Absolute path to the renderer's existing working directory. Set together with `TELEGRAM_VOICE_HELPER`. |
+| `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub (`127.0.0.1`, `localhost`, `::1`; refuses `https://` and non-loopback hosts; defaults to `https://api.telegram.org`). |
+| `TELEGRAM_VOICE_HELPER` | No | Absolute, symlink-free path to a regular executable local Python renderer. Must be set together with `TELEGRAM_VOICE_DIR` (partial, non-executable, symlinked, or invalid paths exit `2`). |
+| `TELEGRAM_VOICE_DIR` | No | Absolute, symlink-free path to the renderer's existing working directory. Set together with `TELEGRAM_VOICE_HELPER`. |
 | `H_UI_OFFICE_PARTICIPANT` | No | Default `api`. An operator can name a pre-enrolled API mailbox on a private door. Devices require the default identity. Published doors requiring a signature cannot use the override. |
 
 The first launch selects the sendable office lead from the roster. A saved
@@ -108,6 +111,10 @@ omitted automatically.
 - **👀 Receipt invariant:** Best-effort `👀` reaction on the prompt message **only after validated `202` admission** (off the polling thread, even with Activity off; never on commands, buttons, errors, duplicates, or unauthorized chats).
 - **`headless` / `openshell` (live) turns:** Sent over the resumable envelope path (`Message.payload.{text,context}`). Only one open wait is allowed whenever either the open wait or the new target is a live (`headless`/`openshell`) agent (concurrent overlap is rejected without receipt or a second submission). Shows an inline `⏹ Stop` button (`POST /agents/{agent}/runs/{stream_id}/cancel`) and streams tool-name Activity from `GET /agents/{agent}/runs/stream?stream_id=...`. Final answers come **only** from the verified paired mailbox (`GET /agents/{participant}/messages`).
 - **`tmux` turns:** Ordered follow-ups are accepted immediately; each supersedes the prior thinking bubble (`"Superseded. Later replies will appear separately."`) and moves the Activity watcher (`GET /agents/{agent}/activity/stream`, opened only while a wait is open) to the newest wait. No remote Stop button; the first verified `in_reply_to == stream_id` mailbox reply finishes the bubble (or a 120 s timeout shows `GET /deliveries/{stream_id}` status). Later and unsolicited messages arrive as standalone messages (`<agent>: ...`).
+- **Paused `tmux` queueing:** Sending a prompt or attachment to a `paused` `tmux` agent queues it into ingress instead of refusing locally, shows a visible `⏸ <agent> is paused — queued until resume.` notice alongside the `👀` receipt, and preserves all FIFO/supersession and live-overlap ordering rules. Paused `headless`/`openshell` agents are still refused locally.
+- **Bidirectional `Attachment` support (REST v2):**
+  - **Inbound (Telegram → office):** Accepts Telegram `photo` (largest `PhotoSize`) and `document` messages (supporting leading `@agent [caption]` override in the caption) when the target advertises `attachments` grant and `supports_attachments`. Enforces Telegram's 20 MiB `getFile` ceiling, the 10 MiB decoded office cap (`min(10 MiB, limits.attachment_bytes)`), 64 KiB UTF-8 caption cap, strict basename-only filename validation (no path separators, `..`, or control chars), strict `type/subtype` MIME validation, and closed `Attachment` payload schema (`filename`, `mime_type`, `content_base64`, optional `caption`). Never auto-retries and never caches binary payloads for retry on lost `202` (emits an explicit uncertain notice with no retry button). Voice, audio, video, and sticker messages return a clear refusal without backend calls.
+  - **Outbound (office → Telegram):** Validates incoming `kind == "Attachment"` envelopes in the paired mailbox against the same closed schema, strict base64, 10 MiB decoded cap, basename, and MIME rules. Valid files are uploaded once via `sendDocument` (no retry) with `from <agent>[: <caption>]`; invalid payloads or failed Telegram uploads post a clear refusal notice instead of dropping silently. Raw file bytes and base64 are excluded from `repr()`, state files, and logs.
 - **Write & recovery safeguards:**
   - Every confirmation is single-use, bound to owner, message ID, revision, target, and exact payload, and burned before I/O.
   - Every write carries a fresh 32-hex `Idempotency-Key` (envelopes honor it for 24 hours; hire, retire, and board writes lack server idempotency).
@@ -118,7 +125,7 @@ omitted automatically.
 
 ## Explicitly Deferred or Dropped
 
-- **Deferred (CLI only for now):** Message attachments (inbound/outbound), board `PATCH`/`DELETE` (ticket edit/delete/reopen/hold), per-agent `/agents/{agent}/usage` drill-down, `/documents` upload/download, and `DELETE /agents/{agent}/contexts/{context}`.
+- **Deferred (CLI only for now):** Board `PATCH`/`DELETE` (ticket edit/delete/reopen/hold), per-agent `/agents/{agent}/usage` drill-down, `/documents` upload/download, and `DELETE /agents/{agent}/contexts/{context}`.
 - **Dropped / CLI only:** `/watch` / `/unwatch` (legacy WS `:8081` pane tail), `/run` (`Command` envelope), `POST`/`DELETE /providers`, `/coops`, `/offices`, `/audit`, AG-UI second admission path, and `--insecure`.
 
 ## Offline Verification & Demo

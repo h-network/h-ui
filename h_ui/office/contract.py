@@ -1,18 +1,79 @@
 """Parse h-mesh office snapshots, feed records and grants."""
 from __future__ import annotations
 
+import base64
+import binascii
 from dataclasses import dataclass
 import re
 
-from .models import Agent, Alert, OfficeError
+from .models import (
+    ATTACHMENT_MAX_BYTES,
+    ATTACHMENT_MAX_CAPTION_BYTES,
+    Agent,
+    Alert,
+    Attachment,
+    OfficeError,
+)
 
 
 ID = re.compile(r"[0-9a-f]{32}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+MIME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}$")
+ATTACHMENT_REQUIRED_KEYS = frozenset({"filename", "mime_type", "content_base64"})
+ATTACHMENT_ALLOWED_KEYS = frozenset({"filename", "mime_type", "content_base64", "caption"})
 CLIS = ("claude", "codex", "agy", "grok")
 LIVE = ("headless", "openshell")
 MAX_PART = 2**64 - 1
 INFRA = {"api", "host", "relay", "office", "watchdog", "switch", "all", "pod", "tenant", "agent"}
+
+
+def valid_attachment_filename(value) -> bool:
+    if not isinstance(value, str) or not value or value != value.strip():
+        return False
+    if value in (".", "..") or "/" in value or "\\" in value or "\x00" in value:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return False
+    return 1 <= len(value.encode("utf-8")) <= 255
+
+
+def valid_attachment_mime_type(value) -> bool:
+    return isinstance(value, str) and bool(MIME_RE.fullmatch(value))
+
+
+def parse_attachment_payload(payload, *, max_bytes: int = ATTACHMENT_MAX_BYTES) -> tuple[Attachment | None, str | None]:
+    """Validate a closed REST v2 `Attachment` payload without leaking bytes or base64."""
+    if not isinstance(payload, dict):
+        return None, "invalid payload"
+    keys = set(payload)
+    if not ATTACHMENT_REQUIRED_KEYS.issubset(keys) or not keys.issubset(ATTACHMENT_ALLOWED_KEYS):
+        return None, "unsupported fields"
+    filename = payload.get("filename")
+    if not valid_attachment_filename(filename):
+        return None, "invalid filename"
+    mime_type = payload.get("mime_type")
+    if not valid_attachment_mime_type(mime_type):
+        return None, "invalid MIME type"
+    caption = payload.get("caption", "")
+    if caption is None:
+        caption = ""
+    if not isinstance(caption, str) or len(caption.encode("utf-8")) > ATTACHMENT_MAX_CAPTION_BYTES:
+        return None, "invalid caption"
+    raw_b64 = payload.get("content_base64")
+    if not isinstance(raw_b64, str) or not raw_b64 or not raw_b64.isascii():
+        return None, "invalid encoding"
+    max_b64_len = ((max_bytes + 2) // 3) * 4 + 4
+    if len(raw_b64) > max_b64_len:
+        return None, "exceeds size limit"
+    try:
+        data = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError):
+        return None, "invalid base64"
+    if not data:
+        return None, "empty file"
+    if len(data) > max_bytes:
+        return None, "exceeds size limit"
+    return Attachment(filename=filename, mime_type=mime_type, data=data, caption=caption), None
 
 
 def invalid():
@@ -46,6 +107,7 @@ class Discovery:
     kinds: frozenset[str]
     role: str
     lead: str | None
+    attachment_limit: int = ATTACHMENT_MAX_BYTES
 
     @property
     def can_pause(self):
@@ -56,7 +118,8 @@ class Discovery:
         return "broadcast" in self.grants and bool(self.kinds & {"*", "Message"})
 
     def permissions(self):
-        return self.grants, self.registry, self.accounts, self.kinds, self.limit, self.agents, self.role, self.lead
+        return (self.grants, self.registry, self.accounts, self.kinds, self.limit,
+                self.attachment_limit, self.agents, self.role, self.lead)
 
 
 def safe_label(value):
@@ -126,6 +189,10 @@ def parse(data, *, kind, caps=None):
         limit = caps["limits"]["envelope_bytes"]
         if type(limit) is not int or limit <= 0:
             raise invalid()
+        raw_att_limit = caps["limits"].get("attachment_bytes", ATTACHMENT_MAX_BYTES)
+        if type(raw_att_limit) is not int or raw_att_limit <= 0:
+            raise invalid()
+        attachment_limit = min(raw_att_limit, ATTACHMENT_MAX_BYTES)
         mark = watermark(data)
         lead = data.get("lead")
         flags = [r["agent"] for r in data["agent_details"] if r.get("lead") is True]
@@ -152,6 +219,10 @@ def parse(data, *, kind, caps=None):
                         and (not live or envelope.get("supports_streaming") is True
                              and envelope.get("supports_feed_resume") is True))
             activity = send and (live or "activity_stream" in actions) and envelope.get("supports_activity") is True
+            can_attach = bool("attachments" in actions and kinds & {"*", "Attachment"}
+                              and {"messages_feed", "deliveries"} <= grants
+                              and envelope.get("status_lookup") == "delivery"
+                              and target.get("supports_attachments") is True)
             context = live and "contexts" in actions
             tuning = target.get("tuning") or {}
             agents[name] = Agent(
@@ -161,10 +232,11 @@ def parse(data, *, kind, caps=None):
                 safe_label(row.get("effort")), () if device else account_names(tuning.get("accounts")),
                 can_new=send and context and target.get("supports_new_session") is True,
                 can_cancel=live and send and "cancel" in actions and envelope.get("supports_cancel") is True,
-                can_history=context and target.get("supports_history") is True, lead=name == lead)
+                can_history=context and target.get("supports_history") is True, lead=name == lead,
+                can_attach=can_attach)
         if lead is not None and lead not in agents:
             raise invalid()
         return Discovery(office, grants, tuple(agents.values()), min(limit, 1048576), mark,
-                         registry, accounts, kinds, caller["role"], lead)
+                         registry, accounts, kinds, caller["role"], lead, attachment_limit)
     except (KeyError, TypeError, AttributeError):
         raise invalid() from None

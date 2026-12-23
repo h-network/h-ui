@@ -734,14 +734,14 @@ def format_help(snapshot: Any, *, voice_enabled: bool = False) -> str:
     lines = [
         f"Connected to h-mesh office · {office}.",
         target_line,
-        "Send a message to talk to the selected agent, or start with @agent <text> for a one-off send.",
+        "Send a message, photo, or document to talk to the selected agent, or start with @agent <text> for a one-off send.",
         "",
         "Commands:",
     ]
     for item in build_office_commands(snapshot, voice_enabled=voice_enabled):
         lines.append(f"/{item['command']} — {item['description']}")
     lines.append("")
-    lines.append("Use h-mesh CLI for attachments, ticket edits/deletes, provider writes, documents, coops and offices.")
+    lines.append("Use h-mesh CLI for ticket edits/deletes, provider writes, documents, coops and offices.")
     return "\n".join(lines)
 
 

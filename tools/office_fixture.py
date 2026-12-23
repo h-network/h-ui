@@ -1,6 +1,8 @@
 """Loopback-only, scripted h-mesh contract fixture. No office or vendor access."""
 from __future__ import annotations
 
+import base64
+import binascii
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from collections import defaultdict
 import json
@@ -127,6 +129,55 @@ class FakeOffice:
                          **({"in_reply_to": in_reply_to} if verified else {}))
         feed = dict(ts=TS, stream_id=sid, correlation_id=_id(), source=agent, destination="api",
                     context=None, text=text[:16384], in_reply_to=in_reply_to)
+        self.publish("/messages", **feed)
+        self.publish("/events", event="message", **feed)
+        return sid
+
+    def send_attachment_reply(
+        self,
+        agent,
+        filename,
+        mime_type,
+        data,
+        *,
+        caption=None,
+        in_reply_to=None,
+        stream_id=None,
+        raw_payload=None,
+    ):
+        sid = stream_id or _id()
+        verified = in_reply_to and any(
+            target in (agent, "all") and ids["stream_id"] == in_reply_to
+            for target, _, ids in list(self.admissions.values())
+        )
+        if raw_payload is None:
+            payload = {
+                "filename": filename,
+                "mime_type": mime_type,
+                "content_base64": base64.b64encode(bytes(data)).decode("ascii"),
+            }
+            if caption is not None:
+                payload["caption"] = caption
+        else:
+            payload = raw_payload
+        self.publish(
+            "/agents/api/messages",
+            kind="Attachment",
+            stream_id=sid,
+            l2={"source": agent, "destination": "api"},
+            payload=payload,
+            **({"in_reply_to": in_reply_to} if verified else {}),
+        )
+        feed = dict(
+            ts=TS,
+            stream_id=sid,
+            correlation_id=_id(),
+            source=agent,
+            destination="api",
+            context=None,
+            text="",
+            in_reply_to=in_reply_to,
+        )
         self.publish("/messages", **feed)
         self.publish("/events", event="message", **feed)
         return sid
@@ -348,7 +399,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self.respond(400, {})
         key = keys[0] if keys else None
         o.posts.append((name, key, body))
-        if len(json.dumps(body).encode()) > 1048576 or "as" in body and (
+        if "as" in body and (
                 body["as"] != "telegram" or o.role != "operator" or "telegram" not in o.agents):
             return self.respond(422, {})
         if set(body) - {"as"} == {"text"}:
@@ -356,6 +407,17 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             kind, payload = body.get("kind"), body.get("payload")
         if not isinstance(payload, dict) or not kind:
+            return self.respond(422, {})
+        if kind == "Attachment":
+            if not isinstance(payload.get("content_base64"), str):
+                return self.respond(422, {})
+            try:
+                decoded = base64.b64decode(payload["content_base64"], validate=True)
+            except (binascii.Error, ValueError):
+                return self.respond(422, {})
+            if len(decoded) > 10 * 1024 * 1024:
+                return self.respond(413, {})
+        elif len(json.dumps(body).encode()) > 1048576:
             return self.respond(422, {})
         if name == "host":
             if "agents_admin" not in o.grants:
@@ -390,7 +452,9 @@ class _Handler(BaseHTTPRequestHandler):
             if key:
                 o.admissions[key] = (name, body, result)
                 o.condition.notify_all()
-            o.deliveries[result["stream_id"]] = "delivered"
+            o.deliveries[result["stream_id"]] = (
+                "queued" if o.agents.get(name, {}).get("paused") else "delivered"
+            )
             if name == "host":
                 o.agents[payload["agent"]]["paused"] = kind == "PauseAgent"
             elif name == "all":

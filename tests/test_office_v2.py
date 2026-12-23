@@ -405,3 +405,70 @@ class OfficeV2(unittest.TestCase):
             with self.assertRaises(OfficeError):
                 operation()
         self.assertFalse(self.o.writes)
+
+    def test_attachments_closed_schema_no_retry_and_paused_tmux_queueing(self):
+        import base64
+        from h_ui.office.models import Attachment
+
+        c = self.make()
+        self.assertTrue(all(a.can_attach for a in c.snapshot().agents))
+
+        # 1. Valid inbound attachment -> 202 admission, closed schema, no raw data in repr.
+        payload_bytes = b"SECRET_ATTACHMENT_BYTES_12345"
+        tid = c.send_attachment("notes.txt", "text/plain", payload_bytes, "att-1", 201, caption="Check this", agent="alice")
+        acc = self.event("accepted", tid)
+        self.assertEqual(acc.agent, "alice")
+        name, key, body = self.o.posts[-1]
+        self.assertEqual(name, "alice")
+        self.assertEqual(body["kind"], "Attachment")
+        self.assertEqual(set(body["payload"]), {"filename", "mime_type", "content_base64", "caption"})
+        self.assertEqual(base64.b64decode(body["payload"]["content_base64"]), payload_bytes)
+        self.assertNotIn("SECRET_ATTACHMENT_BYTES_12345", c.store.path.read_text())
+
+        # 2. Invalid inbound filename / MIME / empty / oversize rejected locally with zero POSTs.
+        posts_before = len(self.o.posts)
+        for bad in (
+            ("../etc/passwd", "text/plain", b"x"),
+            ("bad\nname.txt", "text/plain", b"x"),
+            ("ok.txt", "bad mime", b"x"),
+            ("ok.txt", "text/plain", b""),
+        ):
+            with self.assertRaises(OfficeError):
+                c.send_attachment(*bad, "bad-" + bad[0], 202, agent="alice")
+        self.assertEqual(len(self.o.posts), posts_before)
+
+        # 3. Lost 202 on attachment send -> uncertain with can_retry=False (never cached or retried).
+        self.o.faults.append("lost_202")
+        tid_lost = c.send_attachment("lost.bin", "application/octet-stream", b"abc", "att-lost", 203, agent="alice")
+        unc = self.event("uncertain", tid_lost)
+        self.assertFalse(unc.can_retry)
+        self.assertFalse(c.retry(tid_lost, "att-retry"))
+        self.assertEqual(len(self.o.posts), posts_before + 1)
+
+        # 4. Outbound valid & invalid Attachment envelopes in mailbox.
+        self.o.send_attachment_reply("alice", "out.txt", "text/plain", payload_bytes, caption="Output", in_reply_to=acc.stream_id)
+        att_ev = self.wait(lambda: next((e for e in self.events if e.kind == "attachment"), None))
+        self.assertIsInstance(att_ev.attachment, Attachment)
+        self.assertEqual((att_ev.attachment.filename, att_ev.attachment.mime_type, att_ev.attachment.data),
+                         ("out.txt", "text/plain", payload_bytes))
+        self.assertNotIn("SECRET_ATTACHMENT_BYTES_12345", repr(att_ev))
+        self.assertNotIn("SECRET_ATTACHMENT_BYTES_12345", repr(att_ev.attachment))
+
+        # Invalid outbound attachment (extra field) -> attachment_rejected event, never silently dropped.
+        self.o.send_attachment_reply(
+            "alice", "bad.txt", "text/plain", b"x",
+            raw_payload={"filename": "bad.txt", "mime_type": "text/plain", "content_base64": "eA==", "extra": 1},
+        )
+        rej_ev = self.wait(lambda: next((e for e in self.events if e.kind == "attachment_rejected"), None))
+        self.assertIn("refused", rej_ev.text)
+
+        # 5. Paused tmux queues with accepted(code="paused"), while paused headless is still refused.
+        self.o.agents["alice"]["paused"] = True
+        self.o.agents["nova"]["paused"] = True
+        c.snapshot(refresh=True)
+        tid_p = c.send("queued while paused", "paused-tmux-1", 204, agent="alice")
+        acc_p = self.event("accepted", tid_p)
+        self.assertEqual(acc_p.code, "paused")
+        self.assertEqual(c.delivery(tid_p).state, "queued")
+        with self.assertRaises(OfficeError):
+            c.send("blocked on paused headless", "paused-live-1", 205, agent="nova")

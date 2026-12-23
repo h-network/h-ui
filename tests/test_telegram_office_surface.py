@@ -33,6 +33,8 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
         bot: LoopbackBotApiServer,
         state_dir: Path,
         *,
+        alert_push: bool = True,
+        expected_office: str | None = None,
         timeout_s: float = 120.0,
         confirm_timeout_s: float = 120.0,
     ):
@@ -40,7 +42,7 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
         events: queue.Queue = queue.Queue()
         gate = OfficeStartGate()
         api = TelegramApi(FAKE_BOT_TOKEN, stop, api_base=bot.url)
-        adapter = Adapter(office.url, office.token)
+        adapter = Adapter(office.url, office.token, expected_office=expected_office)
         controller = Controller(
             adapter,
             chat_id="42",
@@ -56,6 +58,7 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
             42,
             events,
             stop,
+            alert_push=alert_push,
             start_gate=gate,
             edit_interval=0.05,
             typing_interval=0.0,
@@ -110,7 +113,7 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
             sc = bot.count()
             bot.updates.put({
                 "update_id": uid,
-                "message": {"message_id": 1000 + uid, "chat": {"id": 42, "type": "private"}, "from": {"id": 42}, "document": {"file_id": "d1"}},
+                "message": {"message_id": 1000 + uid, "chat": {"id": 42, "type": "private"}, "from": {"id": 42}, "sticker": {"file_id": "s1"}},
             })
             bot.wait_for(lambda c: c[0] == "sendMessage" and NON_TEXT_STUB in c[1].get("text", ""), since=sc, timeout=5.0)
             self.assertEqual(len(office.posts), posts_before)
@@ -771,6 +774,272 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
             s_late = bot.count()
             put("Late wizard text must not be sent as prompt")
             bot.wait_for(lambda c: c[0] == "sendMessage" and "Menu expired." in c[1].get("text", ""), since=s_late, timeout=5.0)
+            self.assertEqual(len(office.posts), posts_before)
+
+    def test_alert_push_disabled_scope_validation_and_launcher_env_contract(self) -> None:
+        # 1. H_UI_OFFICE_ALERT_PUSH=0 (alert_push=False): zero proactive alert pushes, /alerts still works on demand.
+        bot = LoopbackBotApiServer(FAKE_BOT_TOKEN)
+        self.addCleanup(bot.close)
+        with FakeOffice() as office, tempfile.TemporaryDirectory() as tmp:
+            surf, th = self._boot(
+                office, bot, Path(tmp) / "office",
+                alert_push=False,
+                expected_office="demo/private",
+                timeout_s=5.0,
+            )
+            self.addCleanup(lambda: (surf.stop(timeout_s=2.0), th.join(timeout=2.0)))
+            bot.wait_for(lambda c: c[0] == "setMyCommands", timeout=5.0)
+            s_silent = bot.count()
+            office.alert("bob", kind="blocked")
+            time.sleep(0.2)
+            self.assertFalse(any(c[0] == "sendMessage" for c in bot.calls[s_silent:]))
+            bot.updates.put({
+                "update_id": 1,
+                "message": {"message_id": 7101, "chat": {"id": 42, "type": "private"}, "from": {"id": 42}, "text": "/alerts"},
+            })
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "blocked" in c[1].get("text", ""), since=s_silent, timeout=5.0)
+
+            # 2. Entrypoint enforces H_UI_SCOPE vs /whoami office, BACKEND_KIND=mesh, single chat ID,
+            #    H_UI_OFFICE_ALERT_PUSH=0|1, and loopback http-only TELEGRAM_API_BASE (exit 2 on violations).
+            base = {
+                "PATH": os.environ.get("PATH", ""),
+                "PYTHONPATH": str(REPO_ROOT),
+                "BACKEND_KIND": "mesh",
+                "H_UI_SCOPE": "demo/private",
+                "BACKEND_URL": office.url,
+                "BACKEND_TOKEN": office.token,
+                "TELEGRAM_BOT_TOKEN": FAKE_BOT_TOKEN,
+                "TELEGRAM_ALLOWED_CHAT_IDS": "42",
+                "H_UI_OFFICE_ALERT_PUSH": "0",
+                "XDG_STATE_HOME": str(Path(tmp) / "xdg"),
+            }
+            for bad_patch in (
+                {"H_UI_SCOPE": "other/tenant"},
+                {"BACKEND_KIND": "agent"},
+                {"TELEGRAM_ALLOWED_CHAT_IDS": "42,43"},
+                {"TELEGRAM_API_BASE": "https://127.0.0.1:8443"},
+                {"H_UI_OFFICE_ALERT_PUSH": "yes"},
+            ):
+                with self.subTest(bad_patch=bad_patch):
+                    res = subprocess.run(
+                        [sys.executable, "-s", "-m", "h_ui.surfaces.telegram_office"],
+                        env={**base, **bad_patch},
+                        capture_output=True,
+                        text=True,
+                        timeout=5.0,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 2, res.stderr)
+
+            # Matching H_UI_SCOPE + BACKEND_KIND=mesh + H_UI_OFFICE_ALERT_PUSH=0 starts cleanly and sets alert_push=False.
+            seen_alert_push: list[bool] = []
+            with (
+                mock.patch.dict(os.environ, base, clear=True),
+                mock.patch.object(OfficeTelegramSurface, "run_polling", lambda s, **_kw: seen_alert_push.append(s._alert_push)),
+                mock.patch.object(TelegramApi, "_open_conn", side_effect=AssertionError("no network")),
+            ):
+                self.assertEqual(office_main.main(startup_budget_s=2.0), 0)
+            self.assertEqual(seen_alert_push, [False])
+
+    def test_inbound_and_outbound_attachments_limits_no_retry_and_zero_leak(self) -> None:
+        import base64
+
+        bot = LoopbackBotApiServer(FAKE_BOT_TOKEN)
+        self.addCleanup(bot.close)
+        bot.files["doc-ok"] = ("documents/report.txt", b"INBOUND_DOC_SECRET_999")
+        bot.files["photo-big"] = ("photos/big.jpg", b"\xff\xd8\xff\xe0PHOTO_BYTES")
+        bot.files["doc-empty"] = ("documents/empty.txt", b"")
+
+        with FakeOffice() as office, tempfile.TemporaryDirectory() as tmp:
+            surf, th = self._boot(office, bot, Path(tmp) / "office", timeout_s=5.0)
+            self.addCleanup(lambda: (surf.stop(timeout_s=2.0), th.join(timeout=2.0)))
+            bot.wait_for(lambda c: c[0] == "setMyCommands", timeout=5.0)
+
+            uid = 0
+
+            def put_msg(extra: dict) -> int:
+                nonlocal uid
+                uid += 1
+                msg = {"message_id": 8000 + uid, "chat": {"id": 42, "type": "private"}, "from": {"id": 42}}
+                msg.update(extra)
+                bot.updates.put({"update_id": uid, "message": msg})
+                return 8000 + uid
+
+            # Select alice first.
+            s = bot.count()
+            put_msg({"text": "/agents alice"})
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "Selected agent: alice." in c[1].get("text", ""), since=s, timeout=5.0)
+
+            # 1. Inbound document with @bob caption override -> downloads once, posts Attachment to bob, gets 👀.
+            s = bot.count()
+            m_doc = put_msg({
+                "document": {"file_id": "doc-ok", "file_name": "report.txt", "mime_type": "text/plain", "file_size": 22},
+                "caption": "@bob please inspect",
+            })
+            bot.wait_for(lambda c: c[0] == "setMessageReaction" and c[1].get("message_id") == m_doc, since=s, timeout=5.0)
+            target, _key, body = office.posts[-1]
+            self.assertEqual(target, "bob")
+            self.assertEqual(body["kind"], "Attachment")
+            self.assertEqual(body["payload"]["filename"], "report.txt")
+            self.assertEqual(body["payload"]["mime_type"], "text/plain")
+            self.assertEqual(body["payload"]["caption"], "please inspect")
+            self.assertEqual(base64.b64decode(body["payload"]["content_base64"]), b"INBOUND_DOC_SECRET_999")
+
+            # 2. Inbound photo -> picks largest PhotoSize and posts to selected alice.
+            s = bot.count()
+            m_ph = put_msg({
+                "photo": [
+                    {"file_id": "photo-small", "file_unique_id": "sm1", "width": 90, "height": 90, "file_size": 10},
+                    {"file_id": "photo-big", "file_unique_id": "bg9", "width": 800, "height": 600, "file_size": 15},
+                ],
+                "caption": "snapshot",
+            })
+            bot.wait_for(lambda c: c[0] == "setMessageReaction" and c[1].get("message_id") == m_ph, since=s, timeout=5.0)
+            target_p, _key_p, body_p = office.posts[-1]
+            self.assertEqual(target_p, "alice")
+            self.assertEqual(body_p["payload"]["filename"], "photo-bg9.jpg")
+            self.assertEqual(body_p["payload"]["mime_type"], "image/jpeg")
+            self.assertEqual(base64.b64decode(body_p["payload"]["content_base64"]), b"\xff\xd8\xff\xe0PHOTO_BYTES")
+
+            # 3. Pre-download refusals: >20 MiB, >10 MiB, invalid filename, invalid MIME, empty -> zero POSTs, zero 👀.
+            posts_before = len(office.posts)
+            getfile_before = sum(1 for c in bot.calls if c[0] == "getFile")
+            refusals = [
+                ({"document": {"file_id": "huge", "file_name": "a.bin", "mime_type": "application/octet-stream", "file_size": 21 * 1024 * 1024}}, "20 MiB"),
+                ({"document": {"file_id": "big", "file_name": "a.bin", "mime_type": "application/octet-stream", "file_size": 11 * 1024 * 1024}}, "10 MiB"),
+                ({"document": {"file_id": "doc-ok", "file_name": "../bad.txt", "mime_type": "text/plain", "file_size": 10}}, "filename is invalid"),
+                ({"document": {"file_id": "doc-ok", "file_name": "ok.txt", "mime_type": "not a mime", "file_size": 10}}, "MIME type is invalid"),
+            ]
+            for extra, expected in refusals:
+                sr = bot.count()
+                put_msg(extra)
+                bot.wait_for(lambda c: c[0] == "sendMessage" and expected in c[1].get("text", ""), since=sr, timeout=5.0)
+            self.assertEqual(len(office.posts), posts_before)
+            self.assertEqual(sum(1 for c in bot.calls if c[0] == "getFile"), getfile_before)
+
+            # Empty downloaded file refused cleanly.
+            se = bot.count()
+            put_msg({"document": {"file_id": "doc-empty", "file_name": "empty.txt", "mime_type": "text/plain", "file_size": 0}})
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "empty" in c[1].get("text", "").lower(), since=se, timeout=5.0)
+            self.assertEqual(len(office.posts), posts_before)
+
+            # 4. Lost 202 on inbound attachment -> uncertain, NO retry button, NEVER auto-retried.
+            sl = bot.count()
+            office.faults.append("lost_202")
+            put_msg({"document": {"file_id": "doc-ok", "file_name": "once.txt", "mime_type": "text/plain", "file_size": 22}})
+            bot.wait_for(
+                lambda c: c[0] in ("sendMessage", "editMessageText") and "Attachment admission uncertain" in c[1].get("text", ""),
+                since=sl,
+                timeout=5.0,
+            )
+            self.assertEqual(len(office.posts), posts_before + 1)
+            self.assertFalse(any("Retry" in c[1].get("text", "") for c in bot.calls[sl:] if c[0] == "sendMessage"))
+
+            # 5. Outbound valid Attachment from agent -> delivered via sendDocument with caption & bytes.
+            so = bot.count()
+            office.send_attachment_reply("alice", "out.log", "text/plain", b"OUTBOUND_SECRET_777", caption="Latest log")
+            _, doc_call = bot.wait_for(lambda c: c[0] == "sendDocument", since=so, timeout=5.0)
+            self.assertIn(b"OUTBOUND_SECRET_777", doc_call["raw"])
+            self.assertIn(b"from alice: Latest log", doc_call["raw"])
+            self.assertIn(b'filename="out.log"', doc_call["raw"])
+
+            # 6. Outbound malformed Attachment -> clear refusal notice, zero secret leakage.
+            sb = bot.count()
+            office.send_attachment_reply(
+                "alice", "bad.txt", "text/plain", b"x",
+                raw_payload={"filename": "../leak.txt", "mime_type": "text/plain", "content_base64": "TEVBS19TRUNSRVQ="},
+            )
+            _, bad_msg = bot.wait_for(
+                lambda c: c[0] == "sendMessage" and "refused" in c[1].get("text", ""),
+                since=sb,
+                timeout=5.0,
+            )
+            self.assertNotIn("TEVBS19TRUNSRVQ", bad_msg["text"])
+
+            # 7. Outbound sendDocument failure -> attempted ONCE (never retried), clear refusal notice.
+            sf = bot.count()
+            bot.fail_method["sendDocument"] = (500, "upload failed")
+            office.send_attachment_reply("bob", "fail.bin", "application/octet-stream", b"NO_RETRY_BYTES")
+            bot.wait_for(
+                lambda c: c[0] == "sendMessage" and "Could not deliver attachment fail.bin from bob" in c[1].get("text", ""),
+                since=sf,
+                timeout=5.0,
+            )
+            self.assertEqual(sum(1 for c in bot.calls[sf:] if c[0] == "sendDocument"), 1)
+
+    def test_paused_tmux_queues_with_notice_and_preserves_ordering(self) -> None:
+        bot = LoopbackBotApiServer(FAKE_BOT_TOKEN)
+        self.addCleanup(bot.close)
+        with FakeOffice() as office, tempfile.TemporaryDirectory() as tmp:
+            office.add_live("hl-claude")
+            office.agents["alice"]["paused"] = True
+            office.agents["hl-claude"]["paused"] = True
+            surf, th = self._boot(office, bot, Path(tmp) / "office", timeout_s=5.0)
+            self.addCleanup(lambda: (surf.stop(timeout_s=2.0), th.join(timeout=2.0)))
+            bot.wait_for(lambda c: c[0] == "setMyCommands", timeout=5.0)
+
+            uid = 0
+
+            def put(text: str) -> int:
+                nonlocal uid
+                uid += 1
+                bot.updates.put({
+                    "update_id": uid,
+                    "message": {
+                        "message_id": 9000 + uid,
+                        "chat": {"id": 42, "type": "private"},
+                        "from": {"id": 42},
+                        "text": text,
+                    },
+                })
+                return 9000 + uid
+
+            s = bot.count()
+            put("/agents alice")
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "Selected agent: alice." in c[1].get("text", ""), since=s, timeout=5.0)
+
+            # 1. Prompt to paused tmux alice is queued with 👀 AND visible "queued until resume" notice.
+            s1 = bot.count()
+            m1 = put("First paused prompt")
+            bot.wait_for(lambda c: c[0] == "setMessageReaction" and c[1].get("message_id") == m1, since=s1, timeout=5.0)
+            bot.wait_for(
+                lambda c: c[0] == "sendMessage" and "queued until resume" in c[1].get("text", ""),
+                since=s1,
+                timeout=5.0,
+            )
+            sid1 = office.admissions[office.posts[-1][1]][2]["stream_id"]
+            self.assertEqual(office.deliveries[sid1], "queued")
+
+            # 2. Second prompt to paused tmux alice supersedes the first bubble in FIFO order and also queues.
+            s2 = bot.count()
+            m2 = put("Second paused prompt")
+            bot.wait_for(lambda c: c[0] == "setMessageReaction" and c[1].get("message_id") == m2, since=s2, timeout=5.0)
+            bot.wait_for(
+                lambda c: c[0] in ("sendMessage", "editMessageText") and "Superseded" in c[1].get("text", ""),
+                since=s2,
+                timeout=5.0,
+            )
+            bot.wait_for(
+                lambda c: c[0] == "sendMessage" and "queued until resume" in c[1].get("text", ""),
+                since=s2,
+                timeout=5.0,
+            )
+            sid2 = office.admissions[office.posts[-1][1]][2]["stream_id"]
+
+            # 3. Once alice resumes and replies to sid2, the active bubble finishes cleanly.
+            office.agents["alice"]["paused"] = False
+            office.reply("alice", "Resumed and answered!", in_reply_to=sid2)
+            bot.wait_for(
+                lambda c: c[0] in ("sendMessage", "editMessageText") and "Resumed and answered!" in c[1].get("text", ""),
+                since=s2,
+                timeout=5.0,
+            )
+
+            # 4. Paused headless agent is still refused (zero POSTs).
+            posts_before = len(office.posts)
+            s3 = bot.count()
+            put("@hl-claude should be refused")
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "unavailable" in c[1].get("text", "").lower(), since=s3, timeout=5.0)
             self.assertEqual(len(office.posts), posts_before)
 
 

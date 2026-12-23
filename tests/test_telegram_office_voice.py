@@ -127,6 +127,7 @@ class OfficeVoiceTests(unittest.TestCase):
 
     def _write_helper(self, code: str) -> None:
         self.helper.write_text(code, encoding="utf-8")
+        self.helper.chmod(0o700)
 
     def test_only_delivered_first_reply_is_spoken_all_other_events_silent(self) -> None:
         calls: list[str] = []
@@ -384,13 +385,23 @@ class OfficeVoiceTests(unittest.TestCase):
                 "TELEGRAM_ALLOWED_CHAT_IDS": "42",
                 "XDG_STATE_HOME": str(self.root / "xdg"),
             }
-            # Partial or invalid voice env -> exit 2 immediately.
+            noexec = self.root / "noexec_helper.py"
+            noexec.write_text("import sys\n", encoding="utf-8")
+            noexec.chmod(0o600)
+            sym_helper = self.root / "sym_helper.py"
+            sym_helper.symlink_to(self.helper)
+            sym_dir = self.root / "sym_dir"
+            sym_dir.symlink_to(self.root)
+            # Partial, non-executable, symlinked, or invalid voice env -> exit 2 immediately.
             bad_cases = [
                 {"TELEGRAM_VOICE_HELPER": str(self.helper)},
                 {"TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": "relative.py", "TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": str(self.root / "missing.py"), "TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": str(self.helper), "TELEGRAM_VOICE_DIR": str(self.root / "missing_dir")},
+                {"TELEGRAM_VOICE_HELPER": str(noexec), "TELEGRAM_VOICE_DIR": str(self.root)},
+                {"TELEGRAM_VOICE_HELPER": str(sym_helper), "TELEGRAM_VOICE_DIR": str(self.root)},
+                {"TELEGRAM_VOICE_HELPER": str(self.helper), "TELEGRAM_VOICE_DIR": str(sym_dir)},
             ]
             for extra in bad_cases:
                 with self.subTest(extra=extra):
