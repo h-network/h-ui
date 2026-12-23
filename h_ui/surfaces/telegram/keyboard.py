@@ -458,7 +458,7 @@ def format_history(session_name: str, page: Any, *, page_num: int = 1) -> str:
     return text
 
 
-def format_help(snapshot: Any) -> str:
+def format_help(snapshot: Any, *, voice_enabled: bool = False) -> str:
     """Concise capability-accurate `/start` and `/help` text."""
     actions = frozenset(getattr(snapshot, "effective_actions", ()))
     session_name = getattr(snapshot, "startup_session", "")
@@ -485,6 +485,8 @@ def format_help(snapshot: Any) -> str:
         lines.append("/history — view recent saved exchanges")
     if "activity" in actions:
         lines.append("/activity [on|off] — toggle live tool activity")
+    if voice_enabled:
+        lines.append("/voice [on|full|off] — voice replies (excerpt, whole answer, or off)")
     lines.extend([
         "/status · /settings — view current state and host settings",
         "/cancel — stop the active run",
