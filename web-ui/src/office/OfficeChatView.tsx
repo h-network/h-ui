@@ -1,0 +1,764 @@
+/* Clean-room Direct Chat View for a single h-mesh colleague */
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Clock,
+  Lock,
+  PanelRight,
+  Pause,
+  Play,
+  Plus,
+  Square,
+} from "lucide-solid";
+import { AgentAvatar, type AvatarMood } from "../components/AgentAvatar";
+import { OfficeMarkdown } from "./OfficeMarkdown";
+import type {
+  AgentBoard,
+  DeliveryCustody,
+  LocalChatMessage,
+  OfficeAgent,
+  OfficeTurn,
+  ToolStepItem,
+} from "./types";
+
+export interface OfficeChatViewProps {
+  agent: OfficeAgent;
+  isLead: boolean;
+  isMobile: boolean;
+  messages: LocalChatMessage[];
+  activeTurn: OfficeTurn | null;
+  activeTools: ToolStepItem[];
+  historyHasMore: boolean;
+  historyLoading: boolean;
+  historySource: "context" | "gateway" | null;
+  historyStale: boolean;
+  canDelivery: boolean;
+  deliveryCache: Record<string, DeliveryCustody>;
+  agentBoard: AgentBoard | null;
+  inspectorOpen: boolean;
+  sending: boolean;
+  onToggleInspector: () => void;
+  onMobileBack: () => void;
+  onLoadOlderHistory: () => void;
+  onReloadHistory: () => void;
+  onSend: (text: string) => void;
+  onStop: (turnId: string) => void;
+  onCheckDelivery: (turnId: string) => void;
+  onOpenBoard: () => void;
+  onRequestPauseResume: (action: "pause" | "resume") => void;
+}
+
+export function agentMood(agent: OfficeAgent, activeTurn: OfficeTurn | null): AvatarMood {
+  if (agent.paused) return "waiting";
+  if (activeTurn && (activeTurn.phase === "admitted" || activeTurn.phase === "running" || activeTurn.phase === "pending")) {
+    return "working";
+  }
+  if (agent.presence.state === "working") return "working";
+  if (agent.presence.state === "idle") return "idle";
+  return "waiting";
+}
+
+export function providerColorHint(agentName: string): string {
+  const n = agentName.toLowerCase();
+  if (n.includes("lead") || n.includes("pm") || n.includes("alice")) return "claude";
+  if (n.includes("cod") || n.includes("dev") || n.includes("bob")) return "codex";
+  if (n.includes("rev") || n.includes("qa")) return "agy";
+  return "grok";
+}
+
+function GroupedToolsCard(props: { tools: ToolStepItem[]; running: boolean }) {
+  const [expanded, setExpanded] = createSignal(false);
+  const settledCount = createMemo(
+    () => props.tools.filter((t) => t.state === "done").length,
+  );
+  const runningCount = createMemo(
+    () => props.tools.filter((t) => t.state === "running").length,
+  );
+
+  return (
+    <div class="off-tool-group">
+      <button
+        type="button"
+        class="off-tool-group-head"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded()}
+      >
+        <span>
+          {props.tools.length} tool {props.tools.length === 1 ? "step" : "steps"}
+          {runningCount() > 0
+            ? ` · ${settledCount()} settled, ${runningCount()} running`
+            : " · all settled"}
+        </span>
+        <span class={"off-mpill " + (props.running ? "is-working" : "is-idle")}>
+          {props.tools.length} {props.tools.length === 1 ? "pill" : "pills"} ·{" "}
+          {expanded() ? "Hide" : "Show"}
+        </span>
+      </button>
+      <Show when={expanded()}>
+        <div class="off-tool-group-list">
+          <For each={props.tools}>
+            {(step) => (
+              <div class="off-tool-step-row">
+                <span
+                  class={
+                    "off-dot-sm " +
+                    (step.state === "running" ? "dot-working" : "dot-idle")
+                  }
+                />
+                <span class="off-mono off-tool-cmd">{step.tool}</span>
+                <span class="off-mono off-tool-ts">{step.ts}</span>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+export function OfficeChatView(props: OfficeChatViewProps) {
+  const [draft, setDraft] = createSignal("");
+  const [inspTab, setInspTab] = createSignal<"agent" | "history" | "tickets">("agent");
+  const [attachOpen, setAttachOpen] = createSignal(false);
+  const [scrolledUp, setScrolledUp] = createSignal(false);
+  const [unseenCount, setUnseenCount] = createSignal(0);
+  let scrollEl: HTMLDivElement | undefined;
+
+  const canSend = createMemo(
+    () => !props.agent.paused && props.agent.actions.includes("send"),
+  );
+  const canStop = createMemo(() => {
+    const t = props.activeTurn;
+    return Boolean(
+      t &&
+        !t.stopping &&
+        (t.phase === "admitted" || t.phase === "running") &&
+        props.agent.actions.includes("stop"),
+    );
+  });
+  const canPause = createMemo(() => props.agent.actions.includes("pause"));
+  const canResume = createMemo(() => props.agent.actions.includes("resume"));
+  const isWorking = createMemo(
+    () =>
+      Boolean(
+        props.activeTurn &&
+          (props.activeTurn.phase === "pending" ||
+            props.activeTurn.phase === "admitted" ||
+            props.activeTurn.phase === "running"),
+      ) || props.agent.presence.state === "working",
+  );
+  const providerHint = createMemo(() => providerColorHint(props.agent.name));
+  const mood = createMemo(() => agentMood(props.agent, props.activeTurn));
+
+  const bottleSlots = createMemo(() => {
+    const steps = props.activeTools.slice(-12);
+    const out: Array<ToolStepItem | null> = [];
+    for (let i = 0; i < 12; i += 1) {
+      out.push(steps[i] || null);
+    }
+    return out;
+  });
+
+  const ticketCount = createMemo(() => {
+    const b = props.agentBoard;
+    if (!b) return 0;
+    return b.todo.length + b.doing.length + b.hold.length;
+  });
+
+  function scrollToBottom() {
+    if (!scrollEl) return;
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+    setScrolledUp(false);
+    setUnseenCount(0);
+  }
+
+  function handleScroll() {
+    if (!scrollEl) return;
+    const gap = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+    const up = gap > 72;
+    setScrolledUp(up);
+    if (!up) setUnseenCount(0);
+  }
+
+  createEffect(() => {
+    const len = props.messages.length;
+    const toolLen = props.activeTools.length;
+    void len;
+    void toolLen;
+    if (!scrolledUp()) {
+      queueMicrotask(scrollToBottom);
+    } else if (len > 0) {
+      setUnseenCount((n) => n + 1);
+    }
+  });
+
+  function submit() {
+    const text = draft().trim();
+    if (!text || !canSend() || props.sending) return;
+    setDraft("");
+    setAttachOpen(false);
+    props.onSend(text);
+    queueMicrotask(scrollToBottom);
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key === "Enter" && !e.shiftKey && !props.isMobile) {
+      e.preventDefault();
+      submit();
+    }
+  }
+
+  return (
+    <div class="off-stage-col">
+      <header class="off-toolbar">
+        <div class="off-tb-left">
+          <Show when={props.isMobile}>
+            <button
+              type="button"
+              class="off-mob-back"
+              onClick={() => props.onMobileBack()}
+            >
+              <ArrowLeft size={16} />
+              <span>Office</span>
+            </button>
+          </Show>
+          <AgentAvatar
+            style="pill"
+            size="sm"
+            mood={mood()}
+            provider={providerHint()}
+          />
+          <div class="off-tb-title-wrap">
+            <div class="off-tb-title">
+              <span>{props.agent.name}</span>
+              <Show when={props.isLead}>
+                <span class="off-lead-tag">Lead</span>
+              </Show>
+              <Show when={isWorking()}>
+                <span class="off-gel-chip">
+                  <span class="off-gel-dot" />
+                  <span>
+                    Working
+                    {props.activeTools.length > 0
+                      ? ` · ${props.activeTools.length} ${props.activeTools.length === 1 ? "pill" : "pills"}`
+                      : ""}
+                  </span>
+                </span>
+              </Show>
+              <Show when={props.agent.paused}>
+                <span class="off-mpill is-paused">paused</span>
+              </Show>
+              <Show when={props.agent.delivery_unverified}>
+                <span class="off-mpill is-stalled">delivery unverified</span>
+              </Show>
+            </div>
+            <Show when={!props.isMobile}>
+              <div class="off-tb-subtitle">
+                Direct chat · {props.agent.port_type} · presence:{" "}
+                {props.agent.presence.state}
+              </div>
+            </Show>
+          </div>
+        </div>
+
+        <div class="off-tb-right">
+          <Show when={!props.isMobile && canPause()}>
+            <button
+              type="button"
+              class="off-btn"
+              onClick={() => props.onRequestPauseResume("pause")}
+            >
+              <Pause size={13} />
+              <span>Pause</span>
+            </button>
+          </Show>
+          <Show when={!props.isMobile && canResume()}>
+            <button
+              type="button"
+              class="off-btn is-active"
+              onClick={() => props.onRequestPauseResume("resume")}
+            >
+              <Play size={13} />
+              <span>Resume</span>
+            </button>
+          </Show>
+          <Show when={canStop() && props.activeTurn}>
+            {(t) => (
+              <button
+                type="button"
+                class="off-btn off-btn-danger-soft"
+                onClick={() => props.onStop(t().turn_id)}
+              >
+                <Square size={12} />
+                <span>Stop run</span>
+              </button>
+            )}
+          </Show>
+          <Show when={!props.isMobile}>
+            <button
+              type="button"
+              class={"off-btn off-btn-icon " + (props.inspectorOpen ? "is-active" : "")}
+              title="Toggle Agent Inspector"
+              aria-label="Toggle Agent Inspector"
+              onClick={() => props.onToggleInspector()}
+            >
+              <PanelRight size={14} />
+            </button>
+          </Show>
+        </div>
+      </header>
+
+      <div class="off-stage-body">
+        <div class="off-chat-wrap">
+          <div
+            ref={scrollEl}
+            class="off-transcript-scroll"
+            onScroll={handleScroll}
+          >
+            <div class="off-transcript-measure">
+              <Show when={props.historyStale}>
+                <div class="off-callout-warn off-row-between">
+                  <span>Conversation page changed on server. Reload history to resync.</span>
+                  <button
+                    type="button"
+                    class="off-btn off-btn-xs"
+                    onClick={() => props.onReloadHistory()}
+                  >
+                    Reload history
+                  </button>
+                </div>
+              </Show>
+
+              <Show when={props.historyHasMore}>
+                <div class="off-center-row">
+                  <button
+                    type="button"
+                    class="off-btn"
+                    disabled={props.historyLoading}
+                    onClick={() => props.onLoadOlderHistory()}
+                  >
+                    {props.historyLoading ? "Loading…" : "Load older turns"}
+                  </button>
+                </div>
+              </Show>
+
+              <Show
+                when={props.messages.length > 0}
+                fallback={
+                  <div class="off-chat-empty">
+                    <AgentAvatar
+                      style="pill"
+                      size="lg"
+                      mood={mood()}
+                      provider={providerHint()}
+                    />
+                    <div class="off-chat-empty-title">
+                      Direct chat with {props.agent.name}
+                      {props.isLead ? " (Lead)" : ""}
+                    </div>
+                    <div class="off-chat-empty-sub">
+                      {props.agent.port_type === "tmux"
+                        ? "tmux colleague — private gateway session history is retained in memory (up to 50 messages)."
+                        : "Live colleague — private pairing context with streaming run activity and verified mailbox replies."}
+                    </div>
+                  </div>
+                }
+              >
+                <For each={props.messages}>
+                  {(msg) => (
+                    <Show
+                      when={msg.role === "user"}
+                      fallback={
+                        <div class="off-msg-agent-row">
+                          <AgentAvatar
+                            style="pill"
+                            size="xs"
+                            mood={
+                              msg.phase === "failed" || msg.phase === "rejected"
+                                ? "error"
+                                : msg.phase === "running" || msg.phase === "admitted"
+                                  ? "working"
+                                  : msg.uncertain || msg.phase === "reply_unavailable"
+                                    ? "waiting"
+                                    : "idle"
+                            }
+                            provider={providerHint()}
+                          />
+                          <div class="off-msg-agent-body">
+                            <div class="off-msg-agent-head">
+                              <span class="off-msg-agent-name">{props.agent.name}</span>
+                              <Show when={msg.phase}>
+                                <span
+                                  class={
+                                    "off-mpill " +
+                                    (msg.phase === "answered"
+                                      ? "is-delivered"
+                                      : msg.phase === "running" || msg.phase === "admitted"
+                                        ? "is-working"
+                                        : msg.phase === "failed" || msg.phase === "rejected"
+                                          ? "is-failed"
+                                          : "is-stalled")
+                                  }
+                                >
+                                  {msg.phase === "reply_unavailable"
+                                    ? "awaiting mailbox reply"
+                                    : msg.phase === "admission_unknown"
+                                      ? "admission unknown"
+                                      : msg.phase}
+                                </span>
+                              </Show>
+                              <Show when={msg.turnId ? props.deliveryCache[msg.turnId] : undefined}>
+                                {(cust) => (
+                                  <span class="off-mpill is-neutral">
+                                    custody: {cust().state}
+                                    {cust().confirmation ? ` (${cust().confirmation})` : ""}
+                                  </span>
+                                )}
+                              </Show>
+                              <span class="off-msg-ts">{msg.ts}</span>
+                            </div>
+
+                            <Show when={msg.tools && msg.tools.length > 0}>
+                              <GroupedToolsCard
+                                tools={msg.tools || []}
+                                running={msg.phase === "running" || msg.phase === "admitted"}
+                              />
+                            </Show>
+
+                            <Show when={msg.text}>
+                              <OfficeMarkdown text={msg.text} />
+                            </Show>
+
+                            <Show
+                              when={
+                                msg.phase === "admission_unknown" ||
+                                msg.phase === "reply_unavailable"
+                              }
+                            >
+                              <div class="off-callout-warn off-row-between">
+                                <span>
+                                  {msg.phase === "admission_unknown"
+                                    ? "Submission outcome unknown — check Conversations, Delivery, or History before resending."
+                                    : "Run completed without a mailbox reply yet. Waiting for verified delivery."}
+                                </span>
+                                <Show when={msg.turnId && props.canDelivery}>
+                                  <button
+                                    type="button"
+                                    class="off-btn off-btn-xs"
+                                    onClick={() =>
+                                      msg.turnId && props.onCheckDelivery(msg.turnId)
+                                    }
+                                  >
+                                    Check delivery
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
+                          </div>
+                        </div>
+                      }
+                    >
+                      <div class="off-msg-user-row">
+                        <div class="off-msg-user-bubble">{msg.text}</div>
+                      </div>
+                    </Show>
+                  )}
+                </For>
+              </Show>
+            </div>
+          </div>
+
+          <Show when={scrolledUp()}>
+            <button
+              type="button"
+              class="off-jump-pill"
+              onClick={scrollToBottom}
+            >
+              <ArrowDown size={13} />
+              <span>
+                {unseenCount() > 0 ? `${unseenCount()} new · ` : ""}Jump to bottom
+              </span>
+            </button>
+          </Show>
+
+          <div class="off-composer-dock">
+            <div class="off-composer-measure">
+              <Show when={isWorking() && props.activeTurn}>
+                <div class="off-composer-strip">
+                  <span class="off-inline-flex">
+                    <span class="off-gel-dot" />
+                    <span>
+                      {props.agent.name} is{" "}
+                      {props.activeTurn?.stopping ? "stopping…" : "working"}
+                    </span>
+                  </span>
+                  <span class="off-mono off-muted">
+                    {props.activeTools.length} / 12 pills
+                  </span>
+                </div>
+              </Show>
+
+              <Show when={attachOpen()}>
+                <div class="off-attach-popover">
+                  <div class="off-attach-head">
+                    <strong>Attachments</strong>
+                    <span class="off-mpill is-working">Coming soon</span>
+                  </div>
+                  <p class="off-attach-copy">
+                    File attachments are not enabled on the embedded office web gateway yet.
+                  </p>
+                </div>
+              </Show>
+
+              <div class="off-composer-capsule">
+                <textarea
+                  class="off-composer-input"
+                  rows={1}
+                  placeholder={
+                    props.agent.paused
+                      ? `${props.agent.name} is paused — resume before messaging`
+                      : canSend()
+                        ? `Message ${props.agent.name}…`
+                        : "Sending is unavailable with this token"
+                  }
+                  disabled={!canSend() || props.sending}
+                  value={draft()}
+                  onInput={(e) => setDraft(e.currentTarget.value)}
+                  onKeyDown={onKeyDown}
+                />
+                <button
+                  type="button"
+                  class="off-send-btn"
+                  disabled={!canSend() || props.sending || !draft().trim()}
+                  aria-label="Send message"
+                  onClick={submit}
+                >
+                  <ArrowUp size={15} />
+                </button>
+              </div>
+
+              <div class="off-quick-row">
+                <button
+                  type="button"
+                  class="off-cq-chip is-icon-only"
+                  title="Attachments coming soon"
+                  aria-label="Attachments coming soon"
+                  onClick={() => setAttachOpen((v) => !v)}
+                >
+                  <Plus size={14} />
+                </button>
+                <span
+                  class="off-cq-chip is-readonly"
+                  title="Colleague port configuration is read-only in h-mesh"
+                >
+                  <span>{props.agent.port_type}</span>
+                  <Lock size={11} />
+                </span>
+                <button
+                  type="button"
+                  class="off-cq-chip"
+                  onClick={() => props.onOpenBoard()}
+                >
+                  <span>Tickets ({ticketCount()})</span>
+                </button>
+                <Show when={!props.isMobile}>
+                  <button
+                    type="button"
+                    class="off-cq-chip"
+                    onClick={() => {
+                      setInspTab("history");
+                      if (!props.inspectorOpen) props.onToggleInspector();
+                    }}
+                  >
+                    <Clock size={12} />
+                    <span>History</span>
+                  </button>
+                  <span class="off-cq-hint">
+                    Config read-only · Enter sends, Shift+Enter newline
+                  </span>
+                </Show>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <Show when={!props.isMobile && props.inspectorOpen}>
+          <aside class="off-inspector-col">
+            <div class="off-insp-tabs">
+              <button
+                type="button"
+                class={"off-insp-tab " + (inspTab() === "agent" ? "is-active" : "")}
+                onClick={() => setInspTab("agent")}
+              >
+                Agent
+              </button>
+              <button
+                type="button"
+                class={"off-insp-tab " + (inspTab() === "history" ? "is-active" : "")}
+                onClick={() => setInspTab("history")}
+              >
+                History
+              </button>
+              <button
+                type="button"
+                class={"off-insp-tab " + (inspTab() === "tickets" ? "is-active" : "")}
+                onClick={() => setInspTab("tickets")}
+              >
+                Tickets ({ticketCount()})
+              </button>
+            </div>
+
+            <div class="off-insp-scroll">
+              <Show when={inspTab() === "agent"}>
+                <div class="off-insp-card">
+                  <div class="off-insp-card-head">
+                    <span>Activity Bottle</span>
+                    <span class="off-mono">{props.activeTools.length} / 12</span>
+                  </div>
+                  <div class="off-bottle-grid">
+                    <For each={bottleSlots()}>
+                      {(slot) => (
+                        <div
+                          class={
+                            "off-bottle-slot " +
+                            (slot
+                              ? slot.state === "running"
+                                ? "is-running"
+                                : "is-settled"
+                              : "")
+                          }
+                          title={slot ? `${slot.tool} (${slot.state})` : "Empty slot"}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </div>
+
+                <div class="off-insp-card">
+                  <div class="off-insp-card-head">
+                    <span>Colleague Info</span>
+                    <span class="off-mpill is-neutral">read-only</span>
+                  </div>
+                  <div class="off-kv-list">
+                    <div class="off-kv-row">
+                      <span class="off-kv-k">Name</span>
+                      <span class="off-kv-v">{props.agent.name}</span>
+                    </div>
+                    <div class="off-kv-row">
+                      <span class="off-kv-k">Role</span>
+                      <span class="off-kv-v">
+                        {props.isLead ? "persistent lead" : "colleague"}
+                      </span>
+                    </div>
+                    <div class="off-kv-row">
+                      <span class="off-kv-k">Port type</span>
+                      <span class="off-kv-v">{props.agent.port_type}</span>
+                    </div>
+                    <div class="off-kv-row">
+                      <span class="off-kv-k">Presence</span>
+                      <span class="off-kv-v">{props.agent.presence.state}</span>
+                    </div>
+                    <div class="off-kv-row">
+                      <span class="off-kv-k">Paused</span>
+                      <span class="off-kv-v">{props.agent.paused ? "yes" : "no"}</span>
+                    </div>
+                    <div class="off-kv-row">
+                      <span class="off-kv-k">History source</span>
+                      <span class="off-kv-v">{props.historySource || "—"}</span>
+                    </div>
+                  </div>
+                </div>
+              </Show>
+
+              <Show when={inspTab() === "history"}>
+                <div class="off-insp-card">
+                  <div class="off-insp-card-head">
+                    <span>Session History</span>
+                    <span class="off-mpill is-neutral">
+                      {props.historySource || "private"}
+                    </span>
+                  </div>
+                  <div class="off-muted-copy">
+                    {props.agent.port_type === "tmux"
+                      ? "Bounded to the last 50 gateway Web exchanges (cleared on restart)."
+                      : "Paged from this pairing's private context. Never reads other clients."}
+                  </div>
+                  <div class="off-insp-actions">
+                    <button
+                      type="button"
+                      class="off-btn"
+                      onClick={() => props.onReloadHistory()}
+                    >
+                      Reload history
+                    </button>
+                    <Show when={props.historyHasMore}>
+                      <button
+                        type="button"
+                        class="off-btn"
+                        onClick={() => props.onLoadOlderHistory()}
+                      >
+                        Load older
+                      </button>
+                    </Show>
+                  </div>
+                </div>
+              </Show>
+
+              <Show when={inspTab() === "tickets"}>
+                <div class="off-insp-card">
+                  <div class="off-insp-card-head">
+                    <span>{props.agent.name}’s Board</span>
+                    <button
+                      type="button"
+                      class="off-btn off-btn-xs"
+                      onClick={() => props.onOpenBoard()}
+                    >
+                      Open board →
+                    </button>
+                  </div>
+                  <Show
+                    when={props.agentBoard && ticketCount() > 0}
+                    fallback={
+                      <div class="off-muted-copy">
+                        No active tickets in todo, doing, or hold.
+                      </div>
+                    }
+                  >
+                    <div class="off-mini-ticket-list">
+                      <For each={props.agentBoard?.doing || []}>
+                        {(t) => (
+                          <div class="off-mini-ticket">
+                            <span class="off-mpill is-doing">doing</span>
+                            <span>{t.title}</span>
+                          </div>
+                        )}
+                      </For>
+                      <For each={props.agentBoard?.hold || []}>
+                        {(t) => (
+                          <div class="off-mini-ticket">
+                            <span class="off-mpill is-hold">hold</span>
+                            <span>{t.title}</span>
+                          </div>
+                        )}
+                      </For>
+                      <For each={props.agentBoard?.todo || []}>
+                        {(t) => (
+                          <div class="off-mini-ticket">
+                            <span class="off-mpill is-todo">todo</span>
+                            <span>{t.title}</span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+            </div>
+          </aside>
+        </Show>
+      </div>
+    </div>
+  );
+}
