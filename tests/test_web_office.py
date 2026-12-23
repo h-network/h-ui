@@ -429,3 +429,40 @@ class WebOffice(unittest.TestCase):
         wait(lambda: self.snapshot()["turns"][0].get("draft") == "retained")
         self.assertEqual(len([p for p in self.o.posts if p[0] == "eve"]), 1)
         self.assertFalse(any("retained" in p.read_text() for p in Path(self.tmp.name).rglob("*.json")))
+
+    def watchdog(self, kind, **fields):
+        row = dict(kind=kind, ts="2026-12-23T00:10:00.000Z", v=1, writer="watchdog",
+                   severity="omit", message="omit", text="omit", **fields)
+        self.o.publish("/alerts", **row)
+        self.o.publish("/events", event="alert", **row)
+
+    def test_blocked_alert_rest_sse_dedup_and_legacy_cursor(self):
+        stream = self.stream()
+        data = dict(agent="alice", since="2026-12-23T00:05:00.000Z", unconsumed_s=300)
+        aid = key()
+        for identifier in (aid, aid, None, None):
+            self.watchdog("blocked", **data, stream_id="1766448300000-0",
+                          **({"alert_id": identifier} if identifier else {}))
+        expected = [dict(kind="blocked", ts="2026-12-23T00:10:00.000Z", alert_id=i, **data)
+                    for i in (aid, None, None)]
+        self.assertEqual(self.b.call(C + "alerts")["alerts"], expected)
+        self.assertEqual([until(stream, "alert")[-1][2] for _ in expected], expected)
+
+    def test_stalled_alert_only_bounded_ticket_ages_and_tool_name(self):
+        stream = self.stream()
+        data = dict(agent="alice", ticket="T"*600, doing_age_s=1800, no_activity_s=900, no_output_s=None,
+                    last_activity_kind="tool", last_activity_tool="Bash", alert_id=key())
+        self.watchdog("stalled", **data, blocked={"stream_id": key()}, unchecked=["output"], args="omit")
+        expected = dict(data, ticket="T"*512, kind="stalled", ts="2026-12-23T00:10:00.000Z")
+        self.assertEqual(self.b.call(C + "alerts")["alerts"], [expected])
+        self.assertEqual(until(stream, "alert")[-1][2], expected)
+
+    def test_credential_alert_account_only_and_present_recovery(self):
+        stream = self.stream()
+        expected = []
+        for status, expiry in (("expiring", "2026-12-23T01:00:00.000Z"), ("present", None)):
+            data = dict(cli="claude", account="default", status=status, expires_ts=expiry, alert_id=key())
+            self.watchdog("credential", agent="omit", token="omit", **data)
+            expected.append(dict(data, kind="credential", ts="2026-12-23T00:10:00.000Z"))
+        self.assertEqual(self.b.call(C + "alerts")["alerts"], expected)
+        self.assertEqual([until(stream, "alert")[-1][2] for _ in expected], expected)

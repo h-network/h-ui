@@ -177,7 +177,7 @@ Use the listed office actions and per-colleague actions. Hide absent controls. E
 | `history?agent=NAME&limit=25&before=CURSOR` | `{turns:[{role,content}],source,has_more,next_cursor}`. Omit before initially. Newest page first, ordered oldest to newest within the page. Headless/openshell use only this pairing's private context. tmux uses the last 50 in-memory Web messages, cleared on restart. Reload on stale_page. |
 | `conversations?after=CURSOR&limit=25` | `{messages:[{from,to,ts,stream_id,correlation_id,in_reply_to,text}],next_cursor}`. Omit after initially. Read oldest first, continuing to an empty page. Office-wide forwarded previews are capped at 16,384 characters. Reply references here are unverified. Keep them separate from private chat. |
 | `delivery?turn_id=ID` or `delivery?stream_id=ID` | `{state,confirmation}`. Use a locally accepted turn or an ID observed on the Conversations page. States are queued, delivering, delivered, failed, unresolved, partial or unknown. Confirmation is null, pending or unverified. Delivery does not establish a reply. |
-| `alerts?limit=25` | `{alerts:[{kind,agent,ts,alert_id}]}`. Recent blocked, stalled or credential alerts. Older IDs and some agent names may be null. All page limits are optional, 1–100. |
+| `alerts?limit=25` | `{alerts:[…]}`. Same structured records as SSE alert, deduplicated before limiting. All page limits are optional, 1–100. |
 | `board` or `board?agent=NAME` | `{agents:[{agent,todo,doing,hold,done}]}`. Each lane contains tickets with id, status, title, description, priority and notes (text, ts). |
 | `coops` | `{coops:[{id,participant,kinds}]}`. Metadata only. |
 
@@ -185,6 +185,18 @@ Open one `GET events?after=<snapshot.cursor>` EventSource per tab. Last-Event-ID
 
 - `presence` carries agent and presence. `alert` carries the projected alert. `message` with `{"refresh":"conversations"}` wakes the office feed. Only `message` with `{agent,turn_id,stream_id,text}` carries verified mailbox text matching an owned send.
 - `run` carries agent, turn_id, sequence and type. Handle run.started, assistant.delta (append text), assistant.message (replace), tool.started/completed (optional tool and call_id), and run.completed/failed/cancelled (phase). A completed run can remain reply_unavailable until its message arrives. Events may race the POST response.
+
+#### Watchdog alerts
+
+Both reads and SSE project `kind,ts,alert_id` plus the fields below (h-mesh `e0411c2a`). Deduplicate across feeds by alert_id. A legacy null ID has only stream-local cursor identity at the gateway. Separate alerts can share a timestamp. Render the sentence locally from the fields.
+
+| Kind | Additional fields | Display |
+|---|---|---|
+| blocked | `agent,since,unconsumed_s` | Show waiting time. `delivery_unverified` is a separate roster warning. |
+| stalled | `agent,ticket,doing_age_s,no_activity_s,no_output_s`, optional `last_activity_kind,last_activity_tool` | Ticket title up to 512 characters. Null durations mean unavailable. Only the tool name is exposed. |
+| credential | `account,cli,status,expires_ts` | Account-level, no agent field. Expiry can be null. A follow-up `present` indicates recovery from absent, unknown, expired or expiring. |
+
+Blocked and stalled events have no cleared event. Show their age alongside current roster and board state. Expiry from retention does not establish resolution.
 
 ### Mutations and recovery
 
