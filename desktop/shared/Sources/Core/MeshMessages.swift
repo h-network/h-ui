@@ -82,16 +82,30 @@ enum MeshFeedWindow {
     }
 }
 
-/// A watchdog alert (`GET /alerts`, `/events/stream` `alert` frame). The record's fields are not
-/// documented beyond `alert_id`, so each one is optional and read from the names it is likely to use;
-/// nothing unknown is shown.
+/// A watchdog alert (`GET /alerts`, `/alerts/stream`, an `/events/stream` `alert` frame). Common fields:
+/// `v`, `ts`, `kind` (blocked, stalled, credential), `writer`, `alert_id`, `cursor`. There is no severity and
+/// no text: the sentence is built here from the structured fields. blocked and stalled are never marked
+/// cleared by the office, so the view shows their age and the agent's live state next to them.
 struct MeshAlert: Identifiable, Equatable {
     let id: String
     let cursor: String?
     let ts: Date?
     let kind: String
     let agent: String?
-    let text: String?
+    // blocked
+    let unconsumedSeconds: Int?
+    // stalled
+    let ticket: String?
+    let doingAgeSeconds: Int?
+    let noActivitySeconds: Int?
+    let noOutputSeconds: Int?
+    let lastTool: String?
+    let blockedSeconds: Int?
+    // credential (account level, no agent)
+    let account: String?
+    let cli: String?
+    let status: String?
+    let expires: Date?
 
     /// `source` says which stream the record came from: an alert with no `alert_id` is only unique
     /// by (stream, cursor), and one may arrive twice across streams.
@@ -107,8 +121,70 @@ struct MeshAlert: Identifiable, Equatable {
         }
         self.cursor = cursor
         ts = json["ts"]?.string.flatMap(Dates.parse)
-        kind = [json["kind"], json["type"], json["alert"]].compactMap { $0?.string }.first(where: { !$0.isEmpty }) ?? "alert"
+        kind = json["kind"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? "alert"
         agent = json["agent"]?.string
-        text = [json["text"], json["message"], json["detail"], json["reason"]].compactMap { $0?.string }.first(where: { !$0.isEmpty })
+        unconsumedSeconds = json["unconsumed_s"]?.int
+        ticket = json["ticket"]?.string
+        doingAgeSeconds = json["doing_age_s"]?.int
+        noActivitySeconds = json["no_activity_s"]?.int
+        noOutputSeconds = json["no_output_s"]?.int
+        lastTool = json["last_activity_tool"]?.string
+        blockedSeconds = json["blocked"]?["unconsumed_s"]?.int
+        account = json["account"]?.string
+        cli = json["cli"]?.string
+        status = json["status"]?.string
+        expires = json["expires_ts"]?.string.flatMap(Dates.parse)
+    }
+
+    /// Who it is about: the agent, or for a credential the account.
+    var subject: String? {
+        if let agent { return agent }
+        guard kind == "credential" else { return nil }
+        return [cli, account].compactMap { $0 }.joined(separator: "/")
+    }
+
+    static func duration(_ seconds: Int) -> String {
+        if seconds < 90 { return "\(max(seconds, 1)) s" }
+        let minutes = Int((Double(seconds) / 60).rounded())
+        if minutes < 60 { return "\(minutes) min" }
+        let rest = minutes % 60
+        return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
+    }
+
+    /// The one-line description, built from the structured fields only.
+    func sentence(timeZone: TimeZone = .current) -> String {
+        switch kind {
+        case "blocked":
+            return unconsumedSeconds.map { "message waiting \(Self.duration($0))" } ?? "message waiting"
+        case "stalled":
+            var line = ticket.map { "ticket \($0) " } ?? "work "
+            if let idle = noActivitySeconds {
+                line += "has had no activity for \(Self.duration(idle))"
+            } else if let age = doingAgeSeconds {
+                line += "has been in progress for \(Self.duration(age))"
+            } else {
+                line += "has stalled"
+            }
+            if let tool = lastTool, !tool.isEmpty { line += " (last tool: \(tool))" }
+            if let waiting = blockedSeconds { line += "; a message has waited \(Self.duration(waiting))" }
+            return line
+        case "credential":
+            let name = "Credential " + ([cli, account].compactMap { $0 }.joined(separator: "/"))
+            switch status ?? "" {
+            case "expiring":
+                guard let expires else { return name + " expiring" }
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = timeZone
+                formatter.dateFormat = "HH:mm"
+                return name + " expiring at " + formatter.string(from: expires)
+            case "expired": return name + " expired"
+            case "absent": return name + " missing"
+            case "present": return name + " present again"
+            default: return name + " status unknown"
+            }
+        default:
+            return "alert"
+        }
     }
 }

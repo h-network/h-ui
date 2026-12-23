@@ -30,10 +30,14 @@ final class OfficeFeed {
     @ObservationIgnored private var alertsPrimed = false
     @ObservationIgnored private var lastCursor: String?
     @ObservationIgnored private let client: MeshClient
+    @ObservationIgnored private let capabilities: MeshCapabilities?
+    /// Called once when the office answers 401: the token is no longer valid (a paired device was revoked).
+    @ObservationIgnored var onRevoked: (() -> Void)?
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(client: MeshClient, roster: [MeshAgent]) {
+    init(client: MeshClient, roster: [MeshAgent], capabilities: MeshCapabilities? = nil) {
         self.client = client
+        self.capabilities = capabilities
         self.roster = roster
     }
 
@@ -138,8 +142,8 @@ final class OfficeFeed {
                 roster = MeshAgent.roster(snapshot)
                 syncedAt = Date()
                 let cursor = snapshot["events_cursor"]?.string
-                try await loadMessages()
-                try await loadAlerts()
+                if capabilities?.allows("messages_feed") ?? true { try await loadMessages() }
+                if capabilities?.allows("alerts") ?? true { try await loadAlerts() }
                 for try await frame in client.stream("/events/stream", query: cursor.map { [("after", $0)] } ?? []) {
                     connected = true
                     delay = 1
@@ -148,6 +152,11 @@ final class OfficeFeed {
                     if frame.event == "message", let message = MeshMessage(frame.data) { add(message) }
                 }
             } catch is CancellationError {
+                return
+            } catch let error as ControllerError where error.status == 401 {
+                // The stream ended (a revoked device's streams are closed) and the office no longer knows the token.
+                connected = false
+                onRevoked?()
                 return
             } catch {
                 // 410 and every other failure: the next pass reads the snapshot again.

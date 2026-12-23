@@ -209,7 +209,7 @@ struct HUICommands: Commands {
     private static func confirmForget(_ model: AppModel) {
         let alert = NSAlert()
         alert.messageText = "Remove this server and its saved token from this device?"
-        alert.informativeText = "The address, certificate pin and token are removed from the Keychain. The host still lists this device until you revoke it there (h-agent pair --devices, then --revoke); the app cannot revoke itself."
+        alert.informativeText = "The address, certificate pin and token are removed from the Keychain. The host still lists this device until you revoke it there; the app cannot revoke itself."
         alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn { model.forget() }

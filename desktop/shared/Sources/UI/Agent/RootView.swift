@@ -30,22 +30,24 @@ struct AdaptiveMain: View {
 
     var body: some View {
         if sizeClass == .compact {
-            if model.office != nil, let board = model.board {
+            if model.office != nil {
                 TabView(selection: $model.section) {
                     PhoneMainView(model: model).tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }.tag(OfficeSection.chat)
-                    if let feed = model.officeFeed {
+                    if let feed = model.officeFeed, model.offers(.conversations) {
                         ConversationsView(feed: feed)
                             .tabItem { Label("Feed", systemImage: "text.bubble") }.tag(OfficeSection.conversations)
                     }
-                    if let feed = model.officeFeed {
+                    if let feed = model.officeFeed, model.offers(.alerts) {
                         NavigationStack { AlertsView(feed: feed).navigationTitle("Alerts").navigationBarTitleDisplayMode(.inline) }
                             .tabItem { Label("Alerts", systemImage: "bell.badge") }.tag(OfficeSection.alerts)
                             .badge(feed.unreadAlerts)
                     }
-                    NavigationStack {
-                        BoardView(board: board).navigationTitle("Ticket Board").navigationBarTitleDisplayMode(.inline)
+                    if let board = model.board, model.offers(.board) {
+                        NavigationStack {
+                            BoardView(board: board).navigationTitle("Ticket Board").navigationBarTitleDisplayMode(.inline)
+                        }
+                        .tabItem { Label("Board", systemImage: "rectangle.split.3x1") }.tag(OfficeSection.board)
                     }
-                    .tabItem { Label("Board", systemImage: "rectangle.split.3x1") }.tag(OfficeSection.board)
                 }
             } else {
                 PhoneMainView(model: model)
@@ -71,11 +73,11 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 340)
         } detail: {
             Group {
-                if model.office != nil, model.section == .board, let board = model.board {
+                if model.office != nil, model.section == .board, model.offers(.board), let board = model.board {
                     BoardView(board: board)
-                } else if model.office != nil, model.section == .conversations, let feed = model.officeFeed {
+                } else if model.office != nil, model.section == .conversations, model.offers(.conversations), let feed = model.officeFeed {
                     ConversationsView(feed: feed)
-                } else if model.office != nil, model.section == .alerts, let feed = model.officeFeed {
+                } else if model.office != nil, model.section == .alerts, model.offers(.alerts), let feed = model.officeFeed {
                     AlertsView(feed: feed)
                 } else {
                     ConversationView(model: model)
@@ -192,8 +194,8 @@ struct StatusPane: View {
                 } description: {
                     Text(state.detail)
                 } actions: {
-                    if state != .unauthorised { Button("Retry") { model.connect() }.keyboardShortcut(.defaultAction) }
-                    Button("Edit Connection…") { model.showConnect = true }
+                    if state != .unauthorised, state != .revoked { Button("Retry") { model.connect() }.keyboardShortcut(.defaultAction) }
+                    Button(state == .revoked ? "Connect…" : "Edit Connection…") { model.openConnect() }
                     Button("Disconnect", role: .destructive) { model.forget() }
                 }
             case .ready:
@@ -207,6 +209,7 @@ struct StatusPane: View {
         switch state {
         case .untrustedCertificate, .pinMismatch: return "lock.trianglebadge.exclamationmark"
         case .unauthorised: return "key"
+        case .revoked: return "key.slash"
         case .unreachable: return "wifi.exclamationmark"
         default: return "exclamationmark.triangle"
         }

@@ -338,7 +338,7 @@ struct ConnectionRows: View {
             }
             .padding(.vertical, 6)
         }
-        if let name = model.profile?.deviceName {
+        if let name = model.officeIdentity?.deviceName ?? model.profile?.deviceName {
             Divider()
             HStack {
                 Text("Paired as").lineLimit(1)
@@ -346,6 +346,16 @@ struct ConnectionRows: View {
                 Text(name).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.vertical, 6)
+        }
+        if model.officeIsDevice {
+            Divider()
+            HStack {
+                Text("Access").lineLimit(1)
+                Spacer()
+                Text("Device · limited").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .combine)
         }
         Divider()
         Button {
@@ -369,7 +379,7 @@ struct ConnectionRows: View {
             Button("Disconnect", role: .destructive) { model.forget() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The host still lists this device until you revoke it there (h-agent pair --devices, then --revoke). The app cannot revoke itself.")
+            Text("The host still lists this device until you revoke it there. The app cannot revoke itself.")
         }
     }
 }

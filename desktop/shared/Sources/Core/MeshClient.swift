@@ -100,8 +100,18 @@ final class MeshClient {
 struct MeshCapabilities {
     let office: String
     let grants: Set<String>
+    /// False when the server sent no `office_grants` at all; then nothing is hidden on its account.
+    let grantsKnown: Bool
+    /// `caller.role`: "operator" for the host's token, "device" for a paired one.
+    let role: String
     let promptBytes: Int
     let envelopeBytes: Int
+
+    var isDevice: Bool { role == "device" }
+
+    /// Whether the token may use an office feature (`office_grants`). A paired device is least-privilege,
+    /// so the UI shows only what its grants allow.
+    func allows(_ grant: String) -> Bool { !grantsKnown || grants.contains(grant) }
 
     /// nil when the server is not an h-mesh office (so the caller can try h-agent).
     static func read(_ client: MeshClient) async throws -> MeshCapabilities? {
@@ -110,12 +120,33 @@ struct MeshCapabilities {
             if error.status == 404 || error.code == "invalid_response" { return nil }
             throw error
         }
+        return parse(data)
+    }
+
+    static func parse(_ data: JSON) -> MeshCapabilities? {
         guard data["backend"]?.string == "mesh", data["api_version"]?.string?.hasPrefix("2.") == true else { return nil }
-        let grants = Set((data["grants"]?["office_grants"]?.array ?? []).compactMap(\.string))
+        let list = data["grants"]?["office_grants"]?.array ?? data["office_grants"]?.array
         let limits = data["limits"]
-        return MeshCapabilities(office: data["office"]?.string ?? "office", grants: grants,
+        return MeshCapabilities(office: data["office"]?.string ?? "office", grants: Set((list ?? []).compactMap(\.string)),
+                                grantsKnown: list != nil, role: data["caller"]?["role"]?.string ?? "operator",
                                 promptBytes: limits?["prompt_bytes"]?.int ?? 1_048_576,
                                 envelopeBytes: limits?["envelope_bytes"]?.int ?? 1_048_576)
+    }
+}
+
+/// Who the token belongs to (`GET /whoami`): for a paired device, its name and id.
+struct MeshIdentity: Equatable {
+    let kind: String?
+    let deviceID: String?
+    let deviceName: String?
+
+    static func parse(_ data: JSON) -> MeshIdentity {
+        MeshIdentity(kind: data["kind"]?.string, deviceID: data["device_id"]?.string, deviceName: data["device_name"]?.string)
+    }
+
+    /// Best effort: the name is a nicety, so a failure shows nothing instead of failing the connection.
+    static func read(_ client: MeshClient) async -> MeshIdentity? {
+        (try? await client.json("GET", "/whoami")).map(parse)
     }
 }
 

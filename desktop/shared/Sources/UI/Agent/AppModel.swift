@@ -99,6 +99,21 @@ final class AppModel {
     private(set) var board: BoardModel?
     @ObservationIgnored private var officeClient: MeshClient?
     @ObservationIgnored private var officeCapabilities: MeshCapabilities?
+    /// Who the office says this token is; a paired device's name.
+    private(set) var officeIdentity: MeshIdentity?
+    /// A paired device has the office's least privilege: only what its grants allow is offered.
+    var officeIsDevice: Bool { officeCapabilities?.isDevice == true }
+
+    /// Whether an office view is available to this token.
+    func offers(_ section: OfficeSection) -> Bool {
+        guard let capabilities = officeCapabilities else { return section == .chat }
+        switch section {
+        case .chat: return true
+        case .conversations: return capabilities.allows("messages_feed")
+        case .alerts: return capabilities.allows("alerts")
+        case .board: return capabilities.allows("board_read")
+        }
+    }
 
     var pillState: PillState {
         if case .failed = phase { return .error }
@@ -208,11 +223,13 @@ final class AppModel {
                     office = probe.office
                     officeClient = probe.client
                     officeCapabilities = probe.capabilities
+                    officeIdentity = probe.identity
                     officeFeed?.stop()
                     officeFeed = nil
-                    board = probe.client.map(BoardModel.init)
+                    board = (probe.capabilities?.allows("board_read") ?? true) ? probe.client.map(BoardModel.init) : nil
                     if let client = probe.client, let info = probe.office {
-                        let feed = OfficeFeed(client: client, roster: info.roster)
+                        let feed = OfficeFeed(client: client, roster: info.roster, capabilities: probe.capabilities)
+                        feed.onRevoked = { [weak self] in self?.tokenRefused() }
                         feed.start()
                         officeFeed = feed
                     }
@@ -231,9 +248,26 @@ final class AppModel {
                 await refreshUsage()
             } catch {
                 guard current == generation else { return }
-                phase = .failed(ConnectionState.from(error))
+                phase = .failed(refusal(ConnectionState.from(error), status: (error as? ControllerError)?.status))
             }
         }
+    }
+
+    /// A 401 for a paired device means the host revoked it; for a typed-in token it is just a refused token.
+    private func refusal(_ state: ConnectionState, status: Int?) -> ConnectionState {
+        state == .unauthorised && status == 401 && profile?.deviceName != nil ? .revoked : state
+    }
+
+    /// The office stopped accepting the token while the app was connected.
+    private func tokenRefused() {
+        guard case .ready = phase else { return }
+        generation += 1
+        eventTask?.cancel()
+        officeFeed?.stop()
+        let old = controller
+        controller = nil
+        Task { await old?.shutdown() }
+        phase = .failed(refusal(.unauthorised, status: 401))
     }
 
     /// Saves a connection from the sheet. Returns a problem to show, or nil.
@@ -320,6 +354,7 @@ final class AppModel {
         officeFeed = nil
         officeClient = nil
         officeCapabilities = nil
+        officeIdentity = nil
         board = nil
         section = .chat
         ProfileStore.forget()

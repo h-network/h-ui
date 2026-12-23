@@ -152,7 +152,8 @@ struct DeliveryChip: View {
     }
 }
 
-/// Watchdog alerts, newest first. Read-only; opening the view marks what is listed as seen.
+/// Watchdog alerts, newest first. Read-only; opening the view marks what is listed as seen. blocked and
+/// stalled alerts are never cleared by the office, so each shows its age and the agent's current state.
 struct AlertsView: View {
     let feed: OfficeFeed
 
@@ -160,13 +161,16 @@ struct AlertsView: View {
         List(feed.alerts) { alert in
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(alert.kind).font(.caption2.weight(.semibold)).foregroundStyle(color(alert.kind))
-                        .padding(.horizontal, 7).padding(.vertical, 2).background(color(alert.kind).opacity(0.15), in: Capsule())
-                    if let agent = alert.agent { Text(agent).font(.callout.weight(.semibold)) }
+                    Text(alert.kind).font(.caption2.weight(.semibold)).foregroundStyle(color(alert))
+                        .padding(.horizontal, 7).padding(.vertical, 2).background(color(alert).opacity(0.15), in: Capsule())
+                    if let subject = alert.subject, !subject.isEmpty { Text(subject).font(.callout.weight(.semibold)) }
                     Spacer()
                     if let ts = alert.ts { Text(BoardView.ago(ts)).font(.caption2).foregroundStyle(.tertiary) }
                 }
-                if let text = alert.text { Text(text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+                Text(alert.sentence()).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                if let agent = alert.agent, let live = feed.roster.first(where: { $0.name == agent }), alert.kind != "credential" {
+                    Text("\(agent) now: \(live.presenceWord)").font(.caption2).foregroundStyle(.tertiary)
+                }
             }
             .padding(.vertical, 3)
             .accessibilityElement(children: .combine)
@@ -178,10 +182,11 @@ struct AlertsView: View {
         .task(id: feed.alerts.count) { feed.markAlertsRead() }
     }
 
-    private func color(_ kind: String) -> Color {
-        switch kind {
+    private func color(_ alert: MeshAlert) -> Color {
+        switch alert.kind {
         case "blocked": return .red
         case "stalled": return .orange
+        case "credential": return ["expired", "absent"].contains(alert.status ?? "") ? .red : (alert.status == "present" ? .green : .orange)
         default: return .secondary
         }
     }

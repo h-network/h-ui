@@ -11,6 +11,8 @@ enum ConnectionState: Equatable {
     case untrustedCertificate
     case pinMismatch
     case unauthorised
+    /// A paired device whose token the host has revoked.
+    case revoked
     case incompatible
     case failed
 
@@ -23,6 +25,7 @@ enum ConnectionState: Equatable {
         case .untrustedCertificate: return "Certificate not trusted"
         case .pinMismatch: return "Certificate does not match the pin"
         case .unauthorised: return "Token refused"
+        case .revoked: return "This device was revoked"
         case .incompatible: return "Not a compatible h-agent"
         case .failed: return "Something went wrong"
         }
@@ -42,6 +45,8 @@ enum ConnectionState: Equatable {
             return "The server presented a different certificate than the one pinned for it. The connection was refused. Check the address, or update the pin if the certificate was replaced on purpose."
         case .unauthorised:
             return "The server refused the token. Edit the connection and enter a current token."
+        case .revoked:
+            return "The host removed this device's access. Connect again with a new pairing code, or disconnect."
         case .incompatible:
             return "The server answered, but not like a supported h-agent single-serve API."
         case .failed:

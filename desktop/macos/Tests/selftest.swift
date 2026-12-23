@@ -542,15 +542,43 @@ do {
     expect(MeshMessage(try JSON.parse(Data(#"{"cursor":"1","source":"a"}"#.utf8))) == nil, "a record without a stream id is skipped")
 }
 
+// MARK: Device capabilities
+
+do {
+    let device = try JSON.parse(Data(#"{"backend":"mesh","api_version":"2.0","office":"o","caller":{"role":"device","participant":null,"kinds":["Message"]},"grants":{"office_grants":["overview","board_read","alerts"]}}"#.utf8))
+    let caps = MeshCapabilities.parse(device)
+    expect(caps?.isDevice == true && caps?.allows("board_read") == true && caps?.allows("messages_feed") == false, "device grants gate features")
+    expect(caps?.allows("agents_admin") == false, "a device is never offered admin")
+    let operatorCaps = MeshCapabilities.parse(try JSON.parse(Data(#"{"backend":"mesh","api_version":"2.0","office":"o","caller":{"role":"operator"},"grants":{"office_grants":["board_read","agents_admin"]}}"#.utf8)))
+    expect(operatorCaps?.isDevice == false && operatorCaps?.allows("agents_admin") == true, "operator role")
+    let bare = MeshCapabilities.parse(try JSON.parse(Data(#"{"backend":"mesh","api_version":"2.0"}"#.utf8)))
+    expect(bare?.allows("alerts") == true && bare?.role == "operator", "no grants in the answer hides nothing")
+    expect(MeshCapabilities.parse(try JSON.parse(Data(#"{"backend":"agent"}"#.utf8))) == nil, "not an office")
+    let who = MeshIdentity.parse(try JSON.parse(Data(#"{"kind":"device","device_id":"0123456789abcdef","device_name":"Halil's iPhone"}"#.utf8)))
+    expect(who.deviceName == "Halil's iPhone" && who.kind == "device", "whoami device identity")
+    expect(ConnectionState.revoked.title == "This device was revoked", "revoked text")
+}
+
 // MARK: Office alerts
 
 do {
-    let a = MeshAlert(try JSON.parse(Data(#"{"alert_id":"abc","cursor":"5-0","ts":"2026-12-23T10:00:00Z","kind":"stalled","agent":"coder","text":"18 queued"}"#.utf8)), source: "events")
-    expect(a?.id == "abc" && a?.kind == "stalled" && a?.agent == "coder" && a?.text == "18 queued", "alert with an id")
-    let old = MeshAlert(try JSON.parse(Data(#"{"cursor":"7-0","type":"blocked","message":"waiting"}"#.utf8)), source: "alerts")
-    expect(old?.id == "alerts|7-0" && old?.kind == "blocked" && old?.text == "waiting", "an old alert is keyed by stream and cursor")
-    expect(MeshAlert(try JSON.parse(Data(#"{"kind":"stalled"}"#.utf8)), source: "events") == nil, "no id and no cursor is skipped")
-    expect(MeshAlert(try JSON.parse(Data(#"{"alert_id":"x"}"#.utf8)), source: "events")?.kind == "alert", "unknown kind has a plain label")
+    func alert(_ text: String, source: String = "events") throws -> MeshAlert? { MeshAlert(try JSON.parse(Data(text.utf8)), source: source) }
+    let blocked = try alert(#"{"v":1,"ts":"2026-12-23T00:10:00.000Z","kind":"blocked","agent":"coder","since":"2026-12-23T00:05:00.000Z","stream_id":"1766448300000-0","unconsumed_s":300,"writer":"watchdog","alert_id":"a1b2c3d4e5f60718293a4b5c6d7e8f90","cursor":"1766448600000-0"}"#)
+    expect(blocked?.id == "a1b2c3d4e5f60718293a4b5c6d7e8f90" && blocked?.subject == "coder", "blocked alert, keyed by alert_id")
+    expect(blocked?.sentence() == "message waiting 5 min", "blocked sentence: \(blocked?.sentence() ?? "")")
+    let stalled = try alert(#"{"v":1,"ts":"2026-12-23T00:15:00.000Z","kind":"stalled","agent":"coder","ticket":"Implement parser","doing_age_s":1800,"no_activity_s":900,"no_output_s":900,"unchecked":[],"blocked":{"since":"2026-12-23T00:05:00.000Z","stream_id":"x","unconsumed_s":600},"last_activity_kind":"tool","last_activity_tool":"Bash","writer":"watchdog","alert_id":"b2c3d4e5f60718293a4b5c6d7e8f90a1","cursor":"1766448900000-0"}"#)
+    expect(stalled?.sentence() == "ticket Implement parser has had no activity for 15 min (last tool: Bash); a message has waited 10 min", "stalled sentence: \(stalled?.sentence() ?? "")")
+    let idle = try alert(#"{"kind":"stalled","agent":"a","ticket":"T","doing_age_s":5400,"no_activity_s":null,"alert_id":"x1"}"#)
+    expect(idle?.sentence() == "ticket T has been in progress for 1 h 30 min", "stalled without activity data: \(idle?.sentence() ?? "")")
+    let expiring = try alert(#"{"v":1,"ts":"2026-12-23T00:20:00.000Z","kind":"credential","account":"default","cli":"claude","status":"expiring","expires_ts":"2026-12-23T01:00:00.000Z","writer":"watchdog","alert_id":"c3","cursor":"9-0"}"#)
+    expect(expiring?.agent == nil && expiring?.subject == "claude/default", "a credential alert is about an account, not an agent")
+    expect(expiring?.sentence(timeZone: TimeZone(identifier: "UTC")!) == "Credential claude/default expiring at 01:00", "credential sentence: \(expiring?.sentence(timeZone: TimeZone(identifier: "UTC")!) ?? "")")
+    let back = try alert(#"{"kind":"credential","account":"default","cli":"claude","status":"present","alert_id":"c4"}"#)
+    expect(back?.sentence() == "Credential claude/default present again", "recovery follow-up")
+    let old = try alert(#"{"kind":"blocked","agent":"x","unconsumed_s":30,"cursor":"7-0"}"#, source: "alerts")
+    expect(old?.id == "alerts|7-0" && old?.sentence() == "message waiting 30 s", "a legacy alert is keyed by stream and cursor")
+    expect(try alert(#"{"kind":"stalled"}"#) == nil, "no id and no cursor is skipped")
+    expect(MeshAlert.duration(89) == "89 s" && MeshAlert.duration(90) == "2 min" && MeshAlert.duration(3600) == "1 h", "durations")
 }
 
 // MARK: Connection rows
@@ -622,6 +650,31 @@ if let qr = ProcessInfo.processInfo.environment["H_UI_PAIR_QR"] {
                 expect(false, "pairing failed: \(error)")
             }
             if case .failure(let error) = await attempt(invite) { expect(error == .failure(code: "code_spent", status: 410), "a used code is 410: \(error)") } else { expect(false, "reuse must fail") }
+        case "mesh":
+            // The same pairing, against an h-mesh office: the paired token is a least-privilege device token.
+            switch await attempt(invite) {
+            case .success(let result):
+                do {
+                    let probe = try await BackendProbe.make(server: invite.server, token: result.token, pin: invite.pin)
+                    expect(probe.office?.name == "fixture/office" && probe.client != nil, "a paired token opens the office (backend mesh, unprefixed routes)")
+                    expect(probe.capabilities?.isDevice == true && probe.capabilities?.role == "device", "the caller is a device")
+                    expect(probe.identity?.deviceName == "Selftest-Mac" && probe.identity?.deviceID == result.deviceID, "whoami gives the device name and id")
+                    let caps = probe.capabilities
+                    expect(caps?.allows("board_read") == true && caps?.allows("alerts") == true, "granted features are offered")
+                    expect(caps?.allows("agents_admin") == false && caps?.allows("offices") == false && caps?.allows("coops") == false && caps?.allows("memory") == false, "admin is not offered")
+                    // The host revokes the device: the token is 401 from the next request on.
+                    var revoke = URLRequest(url: invite.server.appendingPathComponent("__revoke")); revoke.httpMethod = "POST"
+                    let session = URLSession(configuration: .ephemeral, delegate: SessionGuard(pin: invite.pin), delegateQueue: nil)
+                    _ = try? await session.data(for: revoke)
+                    session.invalidateAndCancel()
+                    do { _ = try await probe.client?.json("GET", "/agents"); expect(false, "a revoked token must be refused") }
+                    catch let error as ControllerError { expect(error.status == 401, "a revoked device gets 401: \(String(describing: error.status))") }
+                } catch {
+                    expect(false, "office probe with a device token failed: \(error)")
+                }
+            case .failure(let error):
+                expect(false, "mesh pairing failed: \(error)")
+            }
         case "expired", "used":
             if case .failure(let error) = await attempt(invite) { expect(error == .failure(code: "code_spent", status: 410), "\(scenario) code is 410: \(error)") } else { expect(false, "\(scenario) must fail") }
         case "throttled":

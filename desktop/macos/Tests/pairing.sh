@@ -9,8 +9,10 @@ test_bin="$here/../build/selftest"
 work=$(mktemp -d); chmod 700 "$work"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT INT TERM
 status=0
-for scenario in ok expired used throttled; do
-    python3 -I "$here/fixtures/pair_mock.py" --scenario "$scenario" > "$work/qr" &
+for scenario in ok expired used throttled mesh; do
+    fixture_scenario=$scenario; backend=agent
+    [ "$scenario" = mesh ] && { fixture_scenario=ok; backend=mesh; }
+    python3 -I "$here/fixtures/pair_mock.py" --scenario "$fixture_scenario" --backend "$backend" > "$work/qr" &
     i=0
     while [ ! -s "$work/qr" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
     qr=$(head -1 "$work/qr")

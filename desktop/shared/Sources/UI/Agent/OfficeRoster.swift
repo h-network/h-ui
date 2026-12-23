@@ -29,7 +29,7 @@ struct OfficeSections: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("OFFICE").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.horizontal, 4)
                 VStack(spacing: 0) {
-                    ForEach(Array(OfficeSection.allCases.enumerated()), id: \.element) { index, section in
+                    ForEach(Array(OfficeSection.allCases.filter(model.offers).enumerated()), id: \.element) { index, section in
                         if index > 0 { Divider() }
                         Button { model.section = section } label: {
                             HStack(spacing: 8) {

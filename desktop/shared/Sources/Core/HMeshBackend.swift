@@ -205,6 +205,8 @@ enum BackendProbe {
         /// The colleague this session talks to.
         let agent: MeshAgent?
         let capabilities: MeshCapabilities?
+        /// Who the token is (a paired device's name), when the office said.
+        var identity: MeshIdentity?
     }
 
     /// Asks the server what it is: `GET /capabilities` answers `backend: "mesh"` for an office. Anything
@@ -219,7 +221,7 @@ enum BackendProbe {
             let chosen = roster.first { $0.name == preferred && $0.isColleague } ?? lead
             return Result(backend: HMeshBackend(client: client, agent: chosen, capabilities: capabilities),
                           office: OfficeInfo(name: capabilities.office, roster: roster, lead: lead), client: client, agent: chosen,
-                          capabilities: capabilities)
+                          capabilities: capabilities, identity: capabilities.isDevice ? await MeshIdentity.read(client) : nil)
         }
         return Result(backend: try HAgentBackend(server: server, token: token, pin: pin), office: nil, client: nil, agent: nil, capabilities: nil)
     }

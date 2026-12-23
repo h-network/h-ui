@@ -46,7 +46,7 @@ struct PhoneMainView: View {
             Button("Disconnect", role: .destructive) { model.forget() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The host still lists this device until you revoke it there (h-agent pair --devices, then --revoke). The app cannot revoke itself.")
+            Text("The host still lists this device until you revoke it there. The app cannot revoke itself.")
         }
         .sheet(isPresented: $model.showStatus) { PhoneStatusSheet(model: model) }
         .sheet(isPresented: $model.showHistory) { PhoneHistorySheet(model: model) }
