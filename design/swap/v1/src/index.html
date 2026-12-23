@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>h-ui Headless / tmux Swap Draw Models (v1)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="surface-web theme-dark">
+  <!-- Office Web / macOS / iPadOS / iOS Shell -->
+  <div class="app-shell" id="appShell">
+    <aside class="sidebar">
+      <div class="mac-lights">
+        <span class="mac-dot red"></span>
+        <span class="mac-dot yellow"></span>
+        <span class="mac-dot green"></span>
+      </div>
+
+      <div class="brand-bar">
+        <span class="hnet-wordmark">
+          <svg viewBox="14 31 841 139" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="H-NETWORK">
+            <rect x="20" y="37" width="829" height="127" rx="63.5" stroke="currentColor" stroke-width="11"/>
+            <text x="434" y="121" text-anchor="middle" fill="currentColor" font-family="-apple-system, Inter, sans-serif" font-size="68" font-weight="700" letter-spacing="12">H-NETWORK</text>
+          </svg>
+        </span>
+        <span class="brand-tag">office</span>
+      </div>
+
+      <div class="nav-list">
+        <div class="nav-item"><span>Overview</span></div>
+        <div class="nav-item"><span>Conversations</span><span class="pill matte">4</span></div>
+        <div class="nav-item"><span>Ticket Board</span><span class="pill matte">7</span></div>
+        <div class="nav-item"><span>Alerts</span><span class="pill matte">0</span></div>
+      </div>
+
+      <div class="nav-section-label">
+        <span>Colleagues</span>
+        <span id="grantTag" class="mono">operator</span>
+      </div>
+
+      <div class="roster-list">
+        <!-- pane: LEAD, tmux (or headless after swap, or switching in-flight) -->
+        <div class="roster-row active" id="rowPane">
+          <div class="roster-top">
+            <div class="roster-left">
+              <span class="cli-dot claude"></span>
+              <span class="roster-name">pane</span>
+              <span class="pill matte lead">LEAD</span>
+            </div>
+            <span class="row-more-btn" id="paneMoreBtn">⋯</span>
+          </div>
+          <div class="roster-meta" id="paneRosterMeta">
+            <span class="pill matte port-tmux" id="panePortBadge">tmux</span>
+            <span class="pill matte ok" id="paneStateBadge">idle</span>
+          </div>
+          <!-- Roster Overflow Menu -->
+          <div class="row-menu" id="paneRowMenu">
+            <div class="menu-item highlight" id="menuSwitchItem">
+              <span>Switch to headless…</span>
+              <span class="mono" style="font-size:10.5px;">⇄</span>
+            </div>
+            <div class="menu-item" id="menuPauseItem">
+              <span>Pause colleague</span>
+            </div>
+            <div class="menu-item disabled">
+              <span>Retire (lead protected)</span>
+            </div>
+            <div class="menu-sep"></div>
+            <div class="menu-caption" id="menuGrantCaption">Grant: agents_switch_port</div>
+          </div>
+        </div>
+
+        <!-- coder: headless colleague -->
+        <div class="roster-row" id="rowCoder">
+          <div class="roster-top">
+            <div class="roster-left">
+              <span class="cli-dot codex"></span>
+              <span class="roster-name">coder</span>
+            </div>
+            <span class="row-more-btn">⋯</span>
+          </div>
+          <div class="roster-meta">
+            <span class="pill matte port-headless">headless</span>
+            <span class="pill matte">working</span>
+          </div>
+        </div>
+
+        <!-- reviewer: tmux colleague -->
+        <div class="roster-row">
+          <div class="roster-top">
+            <div class="roster-left">
+              <span class="cli-dot agy"></span>
+              <span class="roster-name">reviewer</span>
+            </div>
+            <span class="row-more-btn">⋯</span>
+          </div>
+          <div class="roster-meta">
+            <span class="pill matte port-tmux">tmux</span>
+            <span class="pill matte ok">idle</span>
+          </div>
+        </div>
+
+        <!-- sandbox: openshell (never switchable) -->
+        <div class="roster-row">
+          <div class="roster-top">
+            <div class="roster-left">
+              <span class="cli-dot grok"></span>
+              <span class="roster-name">sandbox</span>
+            </div>
+          </div>
+          <div class="roster-meta">
+            <span class="pill matte port-fixed">openshell</span>
+            <span class="pill matte">fixed port</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="nav-section-label" style="margin-top:4px;">
+        <span>Non-colleagues</span>
+        <span class="mono">no swap</span>
+      </div>
+
+      <div class="roster-list">
+        <div class="roster-row non-colleague">
+          <div class="roster-top">
+            <div class="roster-left">
+              <span class="cli-dot infra"></span>
+              <span class="roster-name">api</span>
+            </div>
+            <span class="pill matte port-fixed">api</span>
+          </div>
+        </div>
+        <div class="roster-row non-colleague">
+          <div class="roster-top">
+            <div class="roster-left">
+              <span class="cli-dot infra"></span>
+              <span class="roster-name">host</span>
+            </div>
+            <span class="pill matte port-fixed">host</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-col">
+      <div class="ios-statusbar">
+        <span>9:41</span>
+        <span>5G · 100%</span>
+      </div>
+
+      <header class="toolbar">
+        <div class="tb-left">
+          <div class="tb-title-group">
+            <div class="tb-title-row">
+              <span class="tb-title" id="headerAgentName">pane</span>
+              <span class="pill matte lead" id="headerLeadBadge">LEAD</span>
+              <span class="pill matte port-tmux" id="headerPortPill">tmux</span>
+              <span class="pill gel hidden" id="headerSwitchingPill">
+                <span class="gel-dot"></span>
+                <span id="headerSwitchingText">Switching tmux → headless · 18s</span>
+              </span>
+            </div>
+            <div class="tb-sub" id="headerSub">claude · sonnet-4.5 · Connected · Port swap eligible</div>
+          </div>
+        </div>
+
+        <div class="tb-actions" id="headerActions">
+          <span class="btn" id="btnSwitchPort">⇄ Switch to headless</span>
+          <span class="btn" id="btnPause">Pause</span>
+          <span class="btn danger locked" id="btnRetire" title="Office lead cannot be retired">🔒 Retire</span>
+        </div>
+      </header>
+
+      <div class="stage-split">
+        <section class="chat-col">
+          <div class="transcript" id="transcript">
+            <!-- In-flight stage banner -->
+            <div class="stage-banner gel-banner hidden" id="inflightBanner">
+              <div>
+                <div class="banner-title">Switching pane: tmux → headless · 18s elapsed</div>
+                <div class="banner-sub">Waiting up to 60 s for the running turn to drain before replacing the port. Send, Pause, and Retire stay locked until presence updates.</div>
+              </div>
+              <span class="pill matte mono">stream: 17664…-0</span>
+            </div>
+
+            <!-- Outcomes / Aborted showcase block -->
+            <div class="outcome-grid hidden" id="outcomesShowcase">
+              <div class="stage-banner ok-banner">
+                <div>
+                  <div class="banner-title">Success: pane is now running on headless (LEAD preserved)</div>
+                  <div class="banner-sub">Roster and header type pill flipped from tmux → headless. Composer, Pause, and Switch to tmux are unlocked.</div>
+                </div>
+                <span class="pill matte port-headless">headless</span>
+              </div>
+
+              <div class="abort-card">
+                <div>
+                  <span class="abort-code">drain_timeout</span>
+                  <div class="abort-title">Swap aborted — pane is still on tmux</div>
+                  <div class="abort-desc">Running turn did not finish within the 60 s drain window. Original tmux port and lead status remain unchanged.</div>
+                </div>
+                <span class="btn primary">Retry</span>
+              </div>
+
+              <div class="abort-card">
+                <div>
+                  <span class="abort-code">invalid_state</span>
+                  <div class="abort-title">Swap aborted — coder is still on headless</div>
+                  <div class="abort-desc">Colleague state changed before the swap could start (paused or offline). Still on original port.</div>
+                </div>
+                <span class="btn primary">Retry</span>
+              </div>
+
+              <div class="abort-card">
+                <div>
+                  <span class="abort-code">host_error</span>
+                  <div class="abort-title">Swap aborted — reviewer is still on tmux</div>
+                  <div class="abort-desc">Host could not start the replacement headless process. Original tmux port remains active.</div>
+                </div>
+                <span class="btn primary">Retry</span>
+              </div>
+
+              <div class="abort-card conflict">
+                <div>
+                  <span class="abort-code">409 swap_in_progress</span>
+                  <div class="abort-title">Request rejected — another swap is already running</div>
+                  <div class="abort-desc">POST /agents/coder/port returned 409 swap_in_progress. Follow the active switching presence banner until it finishes.</div>
+                </div>
+                <span class="pill matte warn">Wait</span>
+              </div>
+            </div>
+
+            <!-- Normal chat transcript -->
+            <div class="msg-user-wrap" id="chatUserMsg">
+              <div class="msg-user">Verify the SSE presence cursor recovery before we switch you over to headless mode.</div>
+            </div>
+
+            <div class="msg-assistant" id="chatAgentMsg">
+              <div class="msg-assistant-head">
+                <span class="mascot-mini" id="agentMascot"></span>
+                <span id="msgAuthor">pane</span>
+                <span class="mono" style="font-size:11px; color:var(--text-muted);">06:41 UTC</span>
+              </div>
+              <div class="msg-body" id="msgBody">
+                Presence watermark handling passed all 14 checks. Workspace is clean and ready whenever you want to drain and swap ports.
+              </div>
+            </div>
+
+            <!-- Mobile in-flight lock summary card -->
+            <div class="mobile-lock-card" id="mobileLockCard">
+              <div class="kv-row">
+                <span class="kv-label">Active transition</span>
+                <span class="pill gel"><span class="gel-dot"></span>tmux → headless · 18s</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-label">Drain budget</span>
+                <span class="kv-val mono">18s / 60s max</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-label">Locked controls</span>
+                <span class="kv-val">Send · Pause · Retire</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Compact Integrated Composer -->
+          <div class="composer-dock">
+            <div class="composer-shell" id="composerShell">
+              <div class="composer-gel-strip hidden" id="composerGelStrip"></div>
+              <div class="composer-input" id="composerInput">Message pane…</div>
+              <div class="composer-bar">
+                <div class="composer-chips">
+                  <span class="c-chip icon-only" id="chipPlus">+</span>
+                  <span class="c-chip" id="chipPort">tmux</span>
+                  <span class="c-chip" id="chipTickets">Tickets (3)</span>
+                </div>
+                <div class="composer-chips">
+                  <span class="c-chip icon-only" id="chipHist">◷</span>
+                  <span class="send-btn" id="sendBtn">↑</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="home-indicator"></div>
+        </section>
+
+        <!-- Right Inspector (No-Grant or Outcomes Detail) -->
+        <aside class="inspector" id="inspector">
+          <div class="toast-stack" id="toastStack">
+            <div class="toast ok" id="toastSuccess">
+              <div>
+                <div class="toast-title">Switched pane from tmux to headless</div>
+                <div class="toast-body">Port flipped cleanly in 19 s. Lead status remains on pane.</div>
+              </div>
+              <span class="pill matte ok">200</span>
+            </div>
+            <div class="toast warn" id="toast409">
+              <div>
+                <div class="toast-title">Swap already in progress (409 swap_in_progress)</div>
+                <div class="toast-body">coder already has an active port swap. Wait for it to finish.</div>
+              </div>
+              <span class="pill matte warn mono">409</span>
+            </div>
+          </div>
+
+          <div class="insp-card" id="inspNoGrantCard">
+            <div class="insp-head">
+              <span class="insp-title">Port &amp; Access</span>
+              <span class="pill matte">READ-ONLY</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">Colleague</span>
+              <span class="kv-val">pane (LEAD)</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">Current port</span>
+              <span class="pill matte port-tmux">tmux</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">Token scope</span>
+              <span class="kv-val mono">paired-device</span>
+            </div>
+            <div class="callout info" style="margin-top:4px;">
+              <div><strong>Port switching unavailable</strong><br />Requires operator grant <span class="mono">agents_switch_port</span>. The switch action is hidden from roster menus and headers for paired-device and non-operator tokens.</div>
+            </div>
+          </div>
+
+          <div class="insp-card" id="inspEligibilityCard">
+            <div class="insp-head">
+              <span class="insp-title">Eligibility Rules</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">tmux ↔ headless</span>
+              <span class="pill matte ok">Eligible</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">openshell</span>
+              <span class="pill matte port-fixed">Never shown</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">api / host</span>
+              <span class="pill matte port-fixed">Never shown</span>
+            </div>
+          </div>
+
+          <div class="insp-card hidden" id="inspDeliveryCard">
+            <div class="insp-head">
+              <span class="insp-title">Delivery &amp; Failure States</span>
+              <span class="pill matte mono">GET /deliveries</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">Drain window</span>
+              <span class="kv-val mono">up to ~60 s</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">Lead continuity</span>
+              <span class="kv-val">Lead stays lead</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-label">Terminal errors</span>
+              <span class="kv-val mono">3 reasons</span>
+            </div>
+            <div class="callout warn" style="margin-top:4px;">
+              <div><strong>Aborted swaps keep original port</strong><br /><span class="mono">drain_timeout</span>, <span class="mono">invalid_state</span>, and <span class="mono">host_error</span> leave the colleague on its original port and offer a clean Retry action.</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Confirmation Modal / Bottom Sheet -->
+      <div class="modal-backdrop" id="confirmModal">
+        <div class="modal-card">
+          <div class="sheet-grabber"></div>
+          <div class="modal-header">
+            <div>
+              <div class="modal-title" id="modalTitle">Switch pane to headless?</div>
+              <div class="modal-sub" id="modalSub">Replaces the live tmux pane with a headless port using the same workspace and identity.</div>
+            </div>
+            <span class="pill matte lead" id="modalLeadBadge">LEAD</span>
+          </div>
+
+          <div class="swap-flow-bar">
+            <span class="pill matte port-tmux" id="modalFromPill">tmux</span>
+            <span class="swap-arrow">⟶</span>
+            <span class="pill matte port-headless" id="modalToPill">headless</span>
+          </div>
+
+          <div class="callout info">
+            <div><strong>Graceful drain:</strong> Waits up to 60 s for the running turn to finish. Send, Pause, and Retire lock while the swap runs.</div>
+          </div>
+
+          <div class="callout warn" id="modalLeadWarning">
+            <div><strong>This is the office lead:</strong> <span class="mono">pane</span> stays the office lead after switching ports; no leadership handoff occurs.</div>
+          </div>
+
+          <div class="callout warn" id="modalPaneWarning">
+            <div><strong>Live pane warning:</strong> Switching <span class="mono">tmux → headless</span> drops unsent keystrokes and any pending permission prompts in the live pane.</div>
+          </div>
+
+          <!-- Headless-only Model & Effort Pickers -->
+          <div class="picker-box" id="modalHeadlessPickers">
+            <div class="picker-head">
+              <span>Optional launch overrides</span>
+              <span>Headless target only</span>
+            </div>
+            <div class="picker-row">
+              <div>
+                <div class="field-label">Model</div>
+                <div class="fake-select"><span>sonnet-4.5</span><span>▾</span></div>
+              </div>
+              <div>
+                <div class="field-label">Effort</div>
+                <div class="fake-select"><span>medium</span><span>▾</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Shown only for headless -> tmux to confirm pickers are intentionally omitted -->
+          <div class="callout info hidden" id="modalTmuxNote">
+            <div><strong>No model/effort overrides:</strong> Model and effort pickers apply only when targeting <span class="mono">headless</span>.</div>
+          </div>
+
+          <div class="modal-footer">
+            <span class="btn">Cancel</span>
+            <span class="btn primary" id="modalConfirmBtn">Switch to headless</span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Telegram Admin Surface -->
+  <div class="tg-shell" id="tgShell">
+    <div class="ios-statusbar" style="background: var(--tg-header);">
+      <span>9:41</span>
+      <span>5G · 100%</span>
+    </div>
+
+    <header class="tg-header">
+      <span style="font-size:18px; color:var(--accent);">‹</span>
+      <div class="tg-avatar">H</div>
+      <div>
+        <div class="tg-title">h-ui · office admin</div>
+        <div class="tg-sub" id="tgSub">operator · grant agents_switch_port</div>
+      </div>
+    </header>
+
+    <!-- Telegram View 1: Confirm + Inline Keyboard + In-flight + Success -->
+    <div class="tg-stream" id="tgConfirmStream">
+      <div class="tg-bubble out">
+        /port pane
+        <div class="tg-time">06:42 ✓✓</div>
+      </div>
+
+      <div class="tg-bubble in">
+        <div><strong>Switch pane (LEAD): tmux → headless</strong></div>
+        <div style="margin-top:4px; color:var(--text-secondary);">
+          Replaces the live tmux pane with a headless port. Waits up to 60 s for the running turn to finish.
+        </div>
+        <div class="tg-box warn">
+          <strong>Office lead:</strong> pane stays the office lead.<br />
+          <strong>Live pane:</strong> tmux → headless drops unsent keystrokes and pending permission prompts.
+        </div>
+        <div style="margin-top:5px; font-size:11.5px; color:var(--text-muted);">
+          Optional (headless target only): Model <span class="mono">sonnet-4.5</span> · Effort <span class="mono">medium</span>
+        </div>
+        <div class="tg-time">06:42</div>
+      </div>
+
+      <div class="tg-kb">
+        <div class="tg-kb-row">
+          <div class="tg-kb-btn">Model: sonnet-4.5 ▾</div>
+          <div class="tg-kb-btn">Effort: medium ▾</div>
+        </div>
+        <div class="tg-kb-row">
+          <div class="tg-kb-btn primary">✓ Confirm tmux → headless</div>
+          <div class="tg-kb-btn">Cancel</div>
+        </div>
+      </div>
+
+      <div class="tg-bubble in">
+        <div class="tg-box gel" style="margin-top:0;">
+          <strong>Switching pane: tmux → headless… 18s</strong><br />
+          Draining running turn (up to 60 s). Send, Pause, and Retire are locked.
+        </div>
+        <div class="tg-time">06:42</div>
+      </div>
+
+      <div class="tg-bubble in">
+        <div class="tg-box ok" style="margin-top:0;">
+          <strong>✓ Switched pane to headless</strong> (LEAD preserved). Controls unlocked.
+        </div>
+        <div class="tg-time">06:43</div>
+      </div>
+    </div>
+
+    <!-- Telegram View 2: Aborted Reasons + 409 + Ineligible / No-Grant -->
+    <div class="tg-stream hidden" id="tgErrorsStream">
+      <div class="tg-bubble in">
+        <div><strong>Swap aborted — pane is still on tmux</strong></div>
+        <div class="tg-box danger">
+          <span class="mono">drain_timeout</span>: Running turn did not finish within 60 s. Original port unchanged.
+        </div>
+        <div style="margin-top:5px; font-size:11.5px; color:var(--text-secondary);">
+          Other terminal failure reasons keep the original port too:<br />
+          • <span class="mono">invalid_state</span> — colleague state changed before swap<br />
+          • <span class="mono">host_error</span> — host failed to launch replacement port
+        </div>
+        <div class="tg-time">06:44</div>
+      </div>
+
+      <div class="tg-kb">
+        <div class="tg-kb-row single">
+          <div class="tg-kb-btn primary">↻ Retry tmux → headless</div>
+        </div>
+      </div>
+
+      <div class="tg-bubble in">
+        <div class="tg-box warn" style="margin-top:0;">
+          <strong>Already in progress (409 swap_in_progress)</strong><br />
+          coder already has an active port swap. Wait for it to finish before retrying.
+        </div>
+        <div class="tg-time">06:44</div>
+      </div>
+
+      <div class="tg-bubble out">
+        /port sandbox
+        <div class="tg-time">06:45 ✓✓</div>
+      </div>
+
+      <div class="tg-bubble in">
+        <div><strong>Port swap not available for sandbox</strong></div>
+        <div style="margin-top:3px; color:var(--text-secondary);">
+          <span class="mono">sandbox</span> uses <span class="mono">openshell</span>. Only <span class="mono">tmux</span> and <span class="mono">headless</span> colleagues can switch ports (never <span class="mono">openshell</span>, <span class="mono">api</span>, or <span class="mono">host</span>). Tokens without <span class="mono">agents_switch_port</span> hide swap buttons completely.
+        </div>
+        <div class="tg-time">06:45</div>
+      </div>
+    </div>
+
+    <footer class="tg-composer">
+      <span>Message or /port &lt;agent&gt;…</span>
+      <span style="color:var(--accent); font-weight:600;">Send</span>
+    </footer>
+    <div class="home-indicator" style="display:block; background:var(--text-dim);"></div>
+  </div>
+
+  <script>
+    (function () {
+      const p = new URLSearchParams(window.location.search);
+      const surface = p.get('surface') || 'web';
+      const theme = p.get('theme') || 'dark';
+      const view = p.get('view') || 'confirm-headless';
+      const mobile = p.get('mobile') === '1' || surface === 'iphone' || surface === 'telegram';
+
+      document.body.className = `surface-${surface} theme-${theme}` + (mobile ? ' is-mobile' : '');
+
+      const $ = (id) => document.getElementById(id);
+
+      if (surface === 'telegram') {
+        if (view === 'tg-errors-nogrant') {
+          $('tgConfirmStream').classList.add('hidden');
+          $('tgErrorsStream').classList.remove('hidden');
+          $('tgSub').textContent = 'errors · 409 · ineligible / no-grant';
+        }
+        return;
+      }
+
+      if (view === 'confirm-headless') {
+        if (surface === 'web' && !mobile) {
+          $('paneMoreBtn').classList.add('open');
+          $('paneRowMenu').classList.add('visible');
+        }
+        $('confirmModal').classList.add('visible');
+      } else if (view === 'confirm-tmux') {
+        // Target coder: headless -> tmux (no lead warning, no pane warning, no model/effort pickers)
+        $('rowPane').classList.remove('active');
+        $('rowCoder').classList.add('active');
+        $('headerAgentName').textContent = 'coder';
+        $('headerLeadBadge').classList.add('hidden');
+        $('headerPortPill').textContent = 'headless';
+        $('headerPortPill').className = 'pill matte port-headless';
+        $('headerSub').textContent = 'codex · o3-mini · Connected · Port swap eligible';
+        $('btnSwitchPort').textContent = '⇄ Switch to tmux';
+        $('btnRetire').textContent = 'Retire';
+        $('btnRetire').classList.remove('locked');
+        $('agentMascot').classList.add('codex');
+        $('msgAuthor').textContent = 'coder';
+        $('msgBody').textContent = 'Ready to move into an interactive tmux pane so you can watch the build output live.';
+        $('composerInput').textContent = 'Message coder…';
+        $('chipPort').textContent = 'headless';
+
+        $('confirmModal').classList.add('visible');
+        $('modalTitle').textContent = 'Switch coder to tmux?';
+        $('modalSub').textContent = 'Moves coder from headless into a live interactive tmux pane using the same workspace and identity.';
+        $('modalLeadBadge').classList.add('hidden');
+        $('modalFromPill').textContent = 'headless';
+        $('modalFromPill').className = 'pill matte port-headless';
+        $('modalToPill').textContent = 'tmux';
+        $('modalToPill').className = 'pill matte port-tmux';
+        $('modalLeadWarning').classList.add('hidden');
+        $('modalPaneWarning').classList.add('hidden');
+        $('modalHeadlessPickers').classList.add('hidden');
+        $('modalTmuxNote').classList.remove('hidden');
+        $('modalConfirmBtn').textContent = 'Switch to tmux';
+      } else if (view === 'inflight') {
+        $('paneMoreBtn').classList.add('locked');
+        $('paneRosterMeta').innerHTML = '<span class="pill gel"><span class="gel-dot"></span>Switching tmux → headless · 18s</span>';
+        $('headerPortPill').classList.add('hidden');
+        $('headerSwitchingPill').classList.remove('hidden');
+        $('headerSub').textContent = 'claude · Draining running turn (up to 60 s) · Send, Pause & Retire locked';
+        $('btnSwitchPort').textContent = 'Switching… 18s';
+        $('btnSwitchPort').classList.add('locked');
+        $('btnPause').textContent = '🔒 Pause';
+        $('btnPause').classList.add('locked');
+        $('btnRetire').textContent = '🔒 Retire';
+        $('btnRetire').classList.add('locked');
+        if (mobile) {
+          $('btnSwitchPort').classList.add('hidden');
+          $('btnRetire').classList.add('hidden');
+          $('headerSwitchingText').textContent = 'tmux → headless · 18s';
+          $('headerSub').textContent = 'Switching port · Send/Pause/Retire locked';
+          $('mobileLockCard').classList.add('visible');
+        }
+        $('inflightBanner').classList.remove('hidden');
+        $('composerShell').classList.add('locked');
+        $('composerGelStrip').classList.remove('hidden');
+        $('composerInput').textContent = '🔒 Switching tmux → headless (18s) — sending locked…';
+        $('chipPlus').classList.add('locked');
+        $('chipPort').textContent = 'Switching…';
+        $('chipPort').classList.add('locked');
+        $('sendBtn').classList.add('locked');
+      } else if (view === 'outcomes') {
+        // pane flipped to headless + success toast + aborted reasons + 409
+        $('panePortBadge').textContent = 'headless';
+        $('panePortBadge').className = 'pill matte port-headless';
+        $('headerPortPill').textContent = 'headless';
+        $('headerPortPill').className = 'pill matte port-headless';
+        $('headerSub').textContent = 'claude · sonnet-4.5 · Swapped to headless · Lead preserved';
+        $('btnSwitchPort').textContent = '⇄ Switch to tmux';
+        $('chipPort').textContent = 'headless';
+        $('chatUserMsg').classList.add('hidden');
+        $('chatAgentMsg').classList.add('hidden');
+        $('outcomesShowcase').classList.remove('hidden');
+        $('inspector').classList.add('visible');
+        $('inspNoGrantCard').classList.add('hidden');
+        $('inspEligibilityCard').classList.add('hidden');
+        $('inspDeliveryCard').classList.remove('hidden');
+        if (surface === 'web') {
+          $('toastStack').classList.add('visible');
+        }
+      } else if (view === 'nogrant') {
+        $('grantTag').textContent = 'paired';
+        $('headerSub').textContent = 'claude · Connected · Read-only port access (no agents_switch_port)';
+        $('btnSwitchPort').classList.add('hidden');
+        $('btnRetire').classList.add('hidden');
+        $('paneMoreBtn').classList.add('open');
+        $('paneRowMenu').classList.add('visible');
+        $('menuSwitchItem').classList.add('hidden');
+        $('menuGrantCaption').textContent = 'Switch hidden (missing agents_switch_port)';
+        $('inspector').classList.add('visible');
+      }
+
+      if (surface === 'iphone' && view === 'confirm-headless') {
+        $('btnSwitchPort').textContent = '⇄ Swap';
+        $('btnPause').classList.add('hidden');
+        $('btnRetire').classList.add('hidden');
+      }
+    })();
+  </script>
+</body>
+</html>
