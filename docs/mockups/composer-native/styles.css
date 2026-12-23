@@ -1,0 +1,503 @@
+/* Native SwiftUI-idiom Compact Integrated Composer Spec Mockups (macOS, iPadOS, iOS).
+   Clean-room product spec for h-ui-mac parity with web IntegratedComposer. */
+:root {
+  color-scheme: dark;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "IBM Plex Mono", Menlo, monospace;
+
+  --bg-window: #1c1c1e;
+  --bg-sidebar: rgba(34, 34, 38, 0.88);
+  --bg-toolbar: rgba(34, 34, 38, 0.78);
+  --bg-card: #262629;
+  --bg-chip: #2c2c30;
+  --bg-bubble-user: #0a84ff;
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(235, 235, 245, 0.72);
+  --text-muted: rgba(235, 235, 245, 0.54);
+  --text-dim: rgba(235, 235, 245, 0.38);
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent: #0a84ff;
+  --accent-soft: rgba(10, 132, 255, 0.18);
+  --ok: #30d158;
+  --danger: #ff453a;
+  --hnet-logo-ink: #f8fafc;
+  --gel-bg: linear-gradient(180deg, rgba(122, 198, 255, 0.28) 0%, rgba(10, 132, 255, 0.17) 55%, rgba(0, 77, 179, 0.18) 100%);
+  --gel-border: rgba(122, 198, 255, 0.52);
+  --matte-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(0, 0, 0, 0.06) 100%);
+  --matte-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.18);
+  --composer-shadow: 0 4px 18px rgba(0, 0, 0, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-window: #ffffff;
+  --bg-sidebar: rgba(242, 243, 247, 0.90);
+  --bg-toolbar: rgba(248, 248, 250, 0.88);
+  --bg-card: #ffffff;
+  --bg-chip: #f2f3f6;
+  --bg-bubble-user: #007aff;
+  --text-primary: rgba(0, 0, 0, 0.88);
+  --text-secondary: rgba(60, 60, 67, 0.76);
+  --text-muted: rgba(60, 60, 67, 0.58);
+  --text-dim: rgba(60, 60, 67, 0.40);
+  --border: rgba(0, 0, 0, 0.09);
+  --border-strong: rgba(0, 0, 0, 0.15);
+  --accent: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --ok: #28cd41;
+  --danger: #ff3b30;
+  --hnet-logo-ink: #0a0e1a;
+  --gel-bg: linear-gradient(180deg, rgba(114, 194, 255, 0.30) 0%, rgba(0, 122, 255, 0.14) 58%, rgba(0, 90, 210, 0.10) 100%);
+  --gel-border: rgba(0, 122, 255, 0.38);
+  --matte-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.80) 0%, rgba(0, 0, 0, 0.03) 100%);
+  --matte-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(0, 0, 0, 0.06), 0 1px 2px rgba(15, 23, 42, 0.08);
+  --composer-shadow: 0 4px 18px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-sans);
+  background: var(--bg-window);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-frame {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-window);
+}
+
+/* Native Translucent Left Sidebar (macOS / iPadOS) */
+.native-sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  background: var(--bg-sidebar);
+  backdrop-filter: blur(28px) saturate(180%);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+.traffic-row {
+  height: 44px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.traffic-lights {
+  display: flex;
+  gap: 8px;
+}
+
+.tl { width: 12px; height: 12px; border-radius: 50%; }
+.tl.r { background: #ff5f57; }
+.tl.y { background: #febc2e; }
+.tl.g { background: #28c840; }
+
+.sb-brand {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--hnet-logo-ink);
+  letter-spacing: 0.04em;
+  border: 1.5px solid var(--hnet-logo-ink);
+  border-radius: 999px;
+  padding: 2px 9px;
+  opacity: 0.85;
+}
+
+.sb-scroll {
+  flex: 1;
+  padding: 8px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sb-card {
+  background: rgba(128, 128, 138, 0.09);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 12px;
+}
+
+.sb-agent-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pill-mascot {
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d97757 0%, #d97757 48%, #30d158 52%, #30d158 100%);
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.45), inset 0 -2px 4px rgba(0, 0, 0, 0.28), 0 4px 10px rgba(0, 0, 0, 0.25);
+  position: relative;
+  flex-shrink: 0;
+}
+
+.pill-mascot.is-working {
+  background: linear-gradient(90deg, #d97757 0%, #d97757 48%, #0a84ff 52%, #0a84ff 100%);
+}
+
+.pill-mascot::after {
+  content: "◠ ◠";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 800;
+  color: #161618;
+  letter-spacing: 3px;
+}
+
+.sb-title { font-size: 13.5px; font-weight: 650; }
+.sb-sub { font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono); margin-top: 2px; }
+.sb-sec-h { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px; display: flex; justify-content: space-between; }
+
+.sb-bottle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(128, 128, 138, 0.08);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  margin-bottom: 5px;
+}
+
+.sb-bottle-row.is-running {
+  background: var(--gel-bg);
+  border-color: var(--gel-border);
+}
+
+.sb-kv { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; color: var(--text-secondary); }
+.sb-kv strong { color: var(--text-primary); font-weight: 600; }
+
+/* Main Stage */
+.stage-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-window);
+}
+
+.unified-toolbar {
+  height: 52px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-toolbar);
+  backdrop-filter: blur(22px);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.tb-title-wrap { display: flex; flex-direction: column; gap: 2px; }
+.tb-title { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.tb-session { font-size: 11px; font-family: var(--font-mono); padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border-strong); color: var(--text-secondary); }
+.tb-sub { font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+.dot-ok { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
+.gel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--gel-bg);
+  border: 1px solid var(--gel-border);
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.dot-run { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+
+.tb-actions { display: flex; align-items: center; gap: 8px; }
+.tb-pill-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--bg-chip);
+  background-image: var(--matte-grad);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--matte-shadow);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Transcript */
+.transcript {
+  flex: 1;
+  padding: 20px 24px 16px;
+  overflow: hidden;
+}
+
+.measure {
+  max-width: 840px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.user-row { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.user-bubble {
+  background: var(--bg-bubble-user);
+  color: #ffffff;
+  padding: 9px 15px;
+  border-radius: 18px 18px 5px 18px;
+  font-size: 14px;
+  line-height: 1.45;
+  max-width: 76%;
+}
+.meta-ts { font-size: 11px; color: var(--text-dim); }
+
+.agent-block { display: flex; flex-direction: column; gap: 8px; }
+.agent-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
+.mini-pill {
+  width: 18px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d97757 48%, #30d158 52%);
+  display: inline-block;
+}
+.mini-pill.is-working {
+  background: linear-gradient(90deg, #d97757 48%, #0a84ff 52%);
+}
+.tool-chip {
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-chip);
+  background-image: var(--matte-grad);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--matte-shadow);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.agent-text { font-size: 14px; line-height: 1.56; color: var(--text-primary); }
+
+/* ============================================================
+   COMPACT INTEGRATED COMPOSER (IDENTICAL SPECIFICATION)
+   Desktop/iPad: ~92pt idle (12pt pad, 8pt gap, 28pt chips, 36pt Send/Stop)
+   iPhone: ~78pt idle (8pt pad, 6pt gap, 28pt chips w/ 44pt hit-area, 32pt Send/Stop)
+   ============================================================ */
+.composer-dock {
+  padding: 6px 24px 16px;
+  flex-shrink: 0;
+}
+
+.composer-shell {
+  max-width: 840px;
+  width: 100%;
+  margin: 0 auto;
+  border-radius: 20px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--composer-shadow);
+  display: flex;
+  flex-direction: column;
+}
+
+.composer-gel-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 19px 19px 0 0;
+  background: var(--gel-bg);
+  border-bottom: 1px solid var(--gel-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.strip-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.strip-dots { display: flex; gap: 3px; }
+.sdot { width: 11px; height: 6px; border-radius: 999px; border: 0.5px solid rgba(255,255,255,0.38); }
+.sdot.ok { background: linear-gradient(180deg, #72f5bc, #22c55e 52%, #0f7a38); }
+.sdot.run { background: linear-gradient(180deg, #7ac6ff, #0a84ff 52%, #004db3); }
+.strip-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--gel-border);
+  color: var(--accent);
+}
+
+.composer-inner {
+  padding: 12px 12px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.composer-placeholder {
+  min-height: 24px;
+  padding: 1px 4px;
+  font-size: 14.5px;
+  line-height: 1.48;
+  color: var(--text-dim);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.spacer { flex: 1; }
+.trailing { display: flex; align-items: center; gap: 8px; }
+
+.mchip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--bg-chip);
+  background-image: var(--matte-grad);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--matte-shadow);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.mchip.icon-only { width: 28px; padding: 0; }
+.mchip.dashed { border-style: dashed; color: var(--text-muted); opacity: 0.72; }
+.cli-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #f5a587, #d97757 55%, #9f4328);
+}
+
+.round-send {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.round-send.is-disabled {
+  background: var(--bg-chip);
+  color: var(--text-dim);
+}
+
+.round-stop {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+
+.stop-sq {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: #ffffff;
+}
+
+/* Dimension Callout Badge (for spec clarity) */
+.spec-tag {
+  position: fixed;
+  top: 10px;
+  right: 16px;
+  z-index: 50;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(10, 132, 255, 0.16);
+  border: 1px solid rgba(10, 132, 255, 0.42);
+  color: var(--accent);
+  display: none;
+}
+
+/* iPadOS overrides (1024x768) */
+body.platform-ipad .native-sidebar { width: 248px; }
+body.platform-ipad .traffic-lights { display: none; }
+
+/* iOS iPhone overrides (390x844) */
+body.platform-iphone {
+  --bg-window: #000000;
+}
+body.platform-iphone[data-theme="light"] {
+  --bg-window: #ffffff;
+}
+body.platform-iphone .native-sidebar { display: none; }
+body.platform-iphone .ios-status {
+  height: 44px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 650;
+  background: var(--bg-toolbar);
+}
+body.platform-iphone .unified-toolbar {
+  height: 46px;
+  padding: 0 14px;
+}
+body.platform-iphone .transcript { padding: 14px 14px 12px; }
+body.platform-iphone .composer-dock { padding: 6px 14px 22px; }
+body.platform-iphone .composer-shell { border-radius: 18px; }
+body.platform-iphone .composer-gel-strip { border-radius: 17px 17px 0 0; padding: 5px 10px; }
+body.platform-iphone .composer-inner { padding: 8px 10px 8px 10px; gap: 6px; }
+body.platform-iphone .composer-placeholder { min-height: 22px; padding: 0 3px; font-size: 15px; line-height: 1.42; }
+body.platform-iphone .composer-bar { min-height: 32px; gap: 5px; }
+body.platform-iphone .trailing { gap: 5px; }
+body.platform-iphone .mchip { padding: 0 8px; gap: 4px; font-size: 11.5px; }
+body.platform-iphone .mchip.icon-only { width: 28px; padding: 0; }
+body.platform-iphone .round-send,
+body.platform-iphone .round-stop { width: 32px; height: 32px; }
+.home-indicator {
+  width: 134px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--text-dim);
+  margin: 8px auto 0;
+  opacity: 0.65;
+  display: none;
+}
+body.platform-iphone .home-indicator { display: block; }
+.ios-status { display: none; }

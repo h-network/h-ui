@@ -4501,7 +4501,8 @@ kbd, .kbd-chip {
 
 /* Open Native Transcript & Native Cards (mirrors macos-main.png) */
 .native-mac-shell .chat-stage {
-  padding: 18px 24px 24px;
+  /* 10px thin scrollbar gutter on both edges + 14px padding = exact 24px horizontal inset matching .composer-dock */
+  padding: 18px 14px 24px;
   scrollbar-gutter: stable both-edges;
 }
 
@@ -4603,77 +4604,202 @@ kbd, .kbd-chip {
   background: rgba(128, 128, 138, 0.05);
 }
 
-/* Docked Native macOS Bottom Composer Bar */
+/* Compact Integrated Bottom Composer (Single Container, Toolbar Inside) */
 .native-mac-shell .composer-dock {
-  background: var(--bg-glass);
-  backdrop-filter: blur(24px);
-  border-top: 1px solid var(--border);
-  padding: 8px 24px 12px;
+  background: linear-gradient(to bottom, transparent 0%, var(--bg-canvas) 24%);
+  backdrop-filter: none;
+  border-top: none;
+  padding: 6px 24px 14px;
 }
 
 .native-mac-shell .composer-measure {
   max-width: 840px;
   width: 100%;
   margin-inline: auto;
-  gap: 6px;
+  display: block;
+}
+
+.native-mac-shell .composer-integrated-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22), var(--specular-top);
+  transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .native-mac-shell .composer-integrated-shell {
+    background: var(--bg-inset);
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+  }
+}
+
+:root[data-theme="light"] .native-mac-shell .composer-integrated-shell {
+  background: var(--bg-inset);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.native-mac-shell .composer-integrated-shell:has(.composer-input:focus) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .native-mac-shell .composer-integrated-shell:has(.composer-input:focus) {
+    box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 18px rgba(15, 23, 42, 0.08);
+  }
+}
+
+:root[data-theme="light"] .native-mac-shell .composer-integrated-shell:has(.composer-input:focus) {
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 18px rgba(15, 23, 42, 0.08);
 }
 
 .native-mac-shell .composer-capsule {
-  border-radius: 10px;
-  background: var(--bg-inset);
-  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  border-radius: 19px;
+  background: transparent;
+  border: none;
   box-shadow: none;
-  padding: 4px 6px 4px 8px;
-  min-height: 40px;
+  padding: 12px 12px 10px 12px;
+  min-height: 0;
+}
+
+.native-mac-shell .composer-integrated-shell.has-progress-strip .composer-capsule {
+  border-radius: 0 0 19px 19px;
 }
 
 .native-mac-shell .composer-capsule:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: transparent;
+  box-shadow: none;
 }
 
-.native-mac-shell .composer-plus-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: transparent;
+/* Pure-CSS Auto-Growing Textarea (1 line idle -> ~7 lines max -> internal scroll) */
+.composer-input-grow {
+  display: grid;
+  width: 100%;
+  max-height: 164px;
+}
+
+.composer-input-grow::after,
+.composer-input-grow > .composer-input {
+  grid-area: 1 / 1 / 2 / 2;
+  width: 100%;
+  min-height: 24px;
+  max-height: 164px;
+  padding: 1px 4px;
+  margin: 0;
   border: none;
-  color: var(--text-muted);
+  background: transparent;
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.48;
+  letter-spacing: inherit;
+  box-sizing: border-box;
 }
 
-.native-mac-shell .composer-plus-btn:hover {
-  background: var(--bg-control-hover);
+.composer-input-grow::after {
+  content: attr(data-replicated-value) " ";
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.composer-input-grow > .composer-input {
+  resize: none;
+  overflow-y: auto;
   color: var(--text-primary);
+  outline: none;
 }
 
-.composer-cli-tag {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-dim);
-  padding-inline: 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
+.composer-toolbar-row {
+  width: 100%;
 }
 
 .native-mac-shell .composer-send-btn {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   background: var(--accent);
   color: #ffffff;
+  flex-shrink: 0;
 }
 
 .native-mac-shell .composer-send-btn:disabled {
   background: var(--bg-control-hover);
   color: var(--text-dim);
-  opacity: 0.7;
+  opacity: 0.72;
 }
 
-.native-mac-shell .composer-hint {
-  text-align: right;
-  font-size: 11px;
-  color: var(--text-dim);
-  padding-top: 0;
+.native-mac-shell .composer-stop-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: var(--danger);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), background-color 140ms ease, opacity 140ms ease;
+}
+
+.native-mac-shell .composer-stop-btn svg {
+  fill: currentColor;
+}
+
+.native-mac-shell .composer-stop-btn:hover:not(:disabled) {
+  background: var(--danger-hover);
+  transform: scale(1.04);
+}
+
+.native-mac-shell .composer-stop-btn:focus-visible,
+.native-mac-shell .composer-send-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.native-mac-shell .cps-main-btn {
+  width: 100%;
+}
+
+/* Start-page hero leaning pill (-8.5deg, matching 65bd77e without affecting sidebar mascot) */
+.empty-hero-halo .mascot-style-pill.mascot-size-xl {
+  width: 138px;
+  height: 98px;
+}
+
+.mascot-style-pill.is-hero-tilted.mascot-mood-idle .pill-body-group {
+  transform-origin: 80px 48px;
+  transform: rotate(-8.5deg);
+  animation: pill-hero-roll 5.5s ease-in-out infinite;
+}
+
+@keyframes pill-hero-roll {
+  0%, 100% { transform: rotate(-8.5deg); }
+  50% { transform: rotate(-11deg); }
+}
+
+/* Keep Activity Bottle tally chips (falling · settled · failed) on one clean row in sidebar */
+.native-mac-shell .bottle-tally-row {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.native-mac-shell .bt-chip {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  white-space: nowrap;
 }
 
 /* Trailing Native macOS History Inspector (right column on desktop) */
@@ -4798,7 +4924,6 @@ kbd, .kbd-chip {
   .panel-resizer,
   .mac-left-sidebar .desktop-sidebar-toggle,
   .mac-cli-picker,
-  .mac-tb-pill-group .mac-tb-icon-btn:not(.toolbar-history-btn),
   .tb-sub-meta {
     display: none !important;
   }
@@ -4855,19 +4980,12 @@ kbd, .kbd-chip {
   }
 
   .mac-tb-pill-group {
-    height: 36px;
-    width: 36px;
-    padding: 0;
-    border-radius: 50%;
+    height: 34px;
+    padding: 0 3px;
+    border-radius: 999px;
     justify-content: center;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
-  }
-
-  .mac-tb-pill-group .toolbar-history-btn {
-    width: 34px;
-    height: 34px;
-    color: var(--text-primary);
   }
 
   /* Left Sidebar slides up as a native iOS Sheet on Mobile */
@@ -4943,7 +5061,7 @@ kbd, .kbd-chip {
   }
 
   .native-mac-shell .composer-dock {
-    padding: 8px 14px calc(10px + env(safe-area-inset-bottom));
+    padding: 6px 14px calc(10px + env(safe-area-inset-bottom));
   }
 }
 
@@ -4967,9 +5085,13 @@ kbd, .kbd-chip {
 }
 
 .native-mac-shell .composer-pill-strip {
+  margin-bottom: 0;
+  padding: 6px 12px;
+  border: none;
+  border-bottom: 1px solid var(--gel-chip-border);
+  border-radius: 19px 19px 0 0;
   background: var(--gel-chip-bg);
-  border-color: var(--gel-chip-border);
-  box-shadow: var(--gel-chip-shadow);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .native-mac-shell .cps-dot {
@@ -5077,17 +5199,17 @@ kbd, .kbd-chip {
 }
 
 /* ==========================================================================
-   COMPOSER QUICK-BUTTON ROW (+ Attach / CLI / Effort / History)
-   Matte Soft-Touch Ceramic chips, >=44px touch targets on mobile/touch.
+   COMPOSER INTEGRATED BOTTOM TOOLBAR (+ Attach / CLI / Effort / History / Send)
+   Matte Soft-Touch Ceramic chips (28px visual), >=44px touch targets via hit-area.
    ========================================================================== */
 
 .composer-quick-row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 36px;
-  padding-top: 2px;
+  padding-top: 0;
 }
 
 .cq-scrim {
@@ -5103,7 +5225,7 @@ kbd, .kbd-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
+  min-height: 28px;
   flex-shrink: 0;
 }
 
@@ -5116,15 +5238,23 @@ kbd, .kbd-chip {
   min-width: 4px;
 }
 
+.cq-trailing-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .cq-chip {
-  height: 30px;
-  padding: 0 11px;
+  position: relative;
+  height: 28px;
+  padding: 0 10px;
   border-radius: var(--r-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 5px;
+  font-size: 12px;
   font-weight: 560;
   color: var(--text-primary);
   white-space: nowrap;
@@ -5152,7 +5282,8 @@ kbd, .kbd-chip {
 }
 
 .cq-chip.is-icon-only {
-  width: 32px;
+  width: 28px;
+  height: 28px;
   padding: 0;
 }
 
@@ -5355,26 +5486,27 @@ kbd, .kbd-chip {
 }
 
 @media (max-width: 768px), (pointer: coarse) {
-  .composer-quick-row {
-    min-height: 44px;
-    gap: 5px;
-    padding-top: 2px;
+  /* Keep 28px sleek visual chips while expanding invisible touch hit-area to >=44px */
+  .cq-chip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
   }
 
-  .cq-slot {
-    min-width: 44px;
-    min-height: 44px;
+  .cq-chip.is-icon-only::after {
+    inset: -8px;
   }
 
-  .cq-chip {
-    height: 34px;
-    padding: 0 11px;
-    font-size: 13px;
+  .native-mac-shell .composer-send-btn,
+  .native-mac-shell .composer-stop-btn {
+    position: relative;
   }
 
-  .cq-chip.is-icon-only {
-    width: 34px;
-    padding: 0;
+  .native-mac-shell .composer-send-btn::after,
+  .native-mac-shell .composer-stop-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
   }
 
   .cq-menu-row {
@@ -5383,22 +5515,87 @@ kbd, .kbd-chip {
 }
 
 @media (max-width: 768px) {
-  /* Mobile <=768px: remove duplicate CLI/History from top header (moved under composer) */
+  /* Mobile <=768px: keep top bar minimal (controls live inside composer; single Stop in composer) */
   .mac-unified-toolbar .mac-tb-pill-group,
   .mac-unified-toolbar .mac-cli-picker,
-  .native-mac-shell .composer-plus-btn,
-  .native-mac-shell .composer-hint {
+  .mac-unified-toolbar .mac-tb-stop-btn,
+  .native-mac-shell .composer-plus-btn {
     display: none !important;
   }
 
+  .toolbar-title-stack {
+    gap: 3px;
+  }
+
+  .native-mac-shell .composer-integrated-shell {
+    border-radius: 18px;
+  }
+
+  .native-mac-shell .composer-pill-strip {
+    border-radius: 17px 17px 0 0;
+    padding: 5px 10px;
+  }
+
   .native-mac-shell .composer-capsule {
-    border-radius: 19px;
-    padding: 4px 6px 4px 12px;
+    border-radius: 17px;
+    padding: 8px 10px 8px 10px;
+    gap: 6px;
+    min-height: 0;
+  }
+
+  .native-mac-shell .composer-integrated-shell.has-progress-strip .composer-capsule {
+    border-radius: 0 0 17px 17px;
+  }
+
+  .composer-input-grow,
+  .composer-input-grow::after,
+  .composer-input-grow > .composer-input {
+    min-height: 22px;
+    max-height: 140px;
+    padding: 0 3px;
+    font-size: 15px;
+    line-height: 1.42;
+  }
+
+  .composer-quick-row {
+    min-height: 32px;
+    gap: 6px;
+  }
+
+  .cq-trailing-group {
+    gap: 6px;
+  }
+
+  .native-mac-shell .composer-send-btn,
+  .native-mac-shell .composer-stop-btn {
+    width: 32px;
+    height: 32px;
   }
 
   .cq-effort-menu {
-    left: auto;
-    right: -46px;
+    left: -34px;
+    right: auto;
+  }
+}
+
+@media (max-width: 420px) {
+  .composer-quick-row {
+    gap: 5px;
+  }
+
+  .cq-trailing-group {
+    gap: 5px;
+  }
+
+  .cq-chip {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
+  .cq-chip.is-icon-only {
+    width: 28px;
+    padding: 0;
   }
 }
 

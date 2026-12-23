@@ -1,16 +1,15 @@
-/* Composer Quick-Button Row (+ Attach / CLI / Effort / History)
-   Matte Soft-Touch Ceramic chips per docs/mockups/composer-chips/README.md */
+/* Composer Leading Controls (+ Attach / CLI / Effort) for h-agent chat.
+   Renders inside the shared IntegratedComposer toolbar. */
 import { For, Show, createMemo, createSignal } from "solid-js";
 import {
   Check,
   ChevronDown,
-  Clock,
   Gauge,
-  Plus,
   Search,
   X,
 } from "lucide-solid";
 import type { ChatSnapshot, ProviderInfo } from "../lib/types";
+import { ComposerAttachSlot } from "./IntegratedComposer";
 
 export type ComposerMenuKind = "attach" | "cli" | "effort" | null;
 
@@ -18,12 +17,10 @@ interface ComposerQuickRowProps {
   snapshot: ChatSnapshot | null;
   busy: boolean;
   sessionExpired: boolean;
-  historyOpen: boolean;
   openMenu: ComposerMenuKind;
   onOpenMenuChange: (menu: ComposerMenuKind) => void;
   onApplyCli: (value: string) => void;
   onApplyEffort: (value: string | null) => void;
-  onToggleHistory: () => void;
 }
 
 const FILTER_THRESHOLD = 6;
@@ -124,12 +121,7 @@ export function ComposerQuickRow(props: ComposerQuickRowProps) {
     !props.sessionExpired && !props.busy && actions().has("effort");
 
   return (
-    <div
-      id="composer-quick-row"
-      class="composer-quick-row"
-      role="toolbar"
-      aria-label="Composer quick controls"
-    >
+    <>
       <Show when={props.openMenu !== null}>
         <div
           class="cq-scrim"
@@ -137,39 +129,11 @@ export function ComposerQuickRow(props: ComposerQuickRowProps) {
         />
       </Show>
 
-      {/* 1. Reserved '+' Attach Slot ('Attachments coming soon') */}
-      <div class="cq-slot">
-        <button
-          id="composer-attach-btn"
-          type="button"
-          class={`cq-chip is-icon-only ${props.openMenu === "attach" ? "is-open" : "is-coming-soon"}`}
-          aria-expanded={props.openMenu === "attach"}
-          aria-controls="composer-attach-popover"
-          aria-label="Attach file (coming soon)"
-          title="Attachments coming soon"
-          onClick={() => toggleMenu("attach")}
-        >
-          <Plus size={15} aria-hidden="true" />
-        </button>
-
-        <Show when={props.openMenu === "attach"}>
-          <div
-            id="composer-attach-popover"
-            class="cq-popover cq-attach-popover"
-            role="dialog"
-            aria-label="Attachments coming soon"
-          >
-            <div class="cq-attach-head">
-              <span class="cq-soon-badge">Coming soon</span>
-              <strong>Attachments</strong>
-            </div>
-            <p class="cq-attach-copy">
-              Attach files, screenshots, or logs right from this reserved slot
-              once gateway uploads land.
-            </p>
-          </div>
-        </Show>
-      </div>
+      {/* 1. Shared Reserved '+' Attach Slot ('Attachments coming soon') */}
+      <ComposerAttachSlot
+        open={props.openMenu === "attach"}
+        onToggle={() => toggleMenu("attach")}
+      />
 
       {/* 2. CLI Switch Menu */}
       <Show when={providers().length > 0}>
@@ -417,28 +381,7 @@ export function ComposerQuickRow(props: ComposerQuickRowProps) {
         </div>
       </Show>
 
-      <div class="cq-spacer" />
-
-      {/* 4. History Button (always usable even while working) */}
-      <Show when={actions().has("history")}>
-        <div class="cq-slot">
-          <button
-            id="composer-history-btn"
-            type="button"
-            class={`cq-chip ${props.historyOpen ? "is-active-panel" : ""}`}
-            aria-expanded={props.historyOpen}
-            aria-controls="history-drawer"
-            aria-label="Toggle conversation history"
-            onClick={() => {
-              props.onOpenMenuChange(null);
-              props.onToggleHistory();
-            }}
-          >
-            <Clock size={13} aria-hidden="true" />
-            <span class="cq-label">History</span>
-          </button>
-        </div>
-      </Show>
-    </div>
+      {/* End of leading controls (History & Send/Stop live in IntegratedComposer trailing slot) */}
+    </>
   );
 }

@@ -9,6 +9,7 @@ interface AgentAvatarProps {
   size?: "xs" | "sm" | "md" | "lg" | "xl";
   mood?: AvatarMood;
   provider?: string | null;
+  heroTilt?: boolean;
 }
 
 interface PaletteStops {
@@ -126,6 +127,7 @@ function PillMascotSvg(props: {
   mood: AvatarMood;
   provider?: string | null;
   compact?: boolean;
+  heroTilt?: boolean;
 }) {
   const uid = createUniqueId();
   const lId = `pl-${uid}`;
@@ -136,8 +138,25 @@ function PillMascotSvg(props: {
   const cli = () => cliPalette(props.provider);
   const st = () => stateCapPalette(props.mood);
 
+  const bodyTransform = () => {
+    if (props.heroTilt) {
+      if (props.mood === "working") return "translate(0, -3) rotate(-12 80 48)";
+      if (props.mood === "waiting") return "translate(-3, 2) rotate(11 80 48)";
+      if (props.mood === "success") return "translate(0, -7) rotate(-8.5 80 48)";
+      return "rotate(-8.5 80 48)";
+    }
+    if (props.mood === "working") return "translate(0, -3) rotate(-9 80 48)";
+    if (props.mood === "waiting") return "translate(-4, 2) rotate(11 80 48)";
+    if (props.mood === "success") return "translate(0, -7)";
+    return undefined;
+  };
+
   return (
-    <svg class="mascot-svg mascot-pill-svg hui-pill--gel" viewBox="0 0 160 100" aria-hidden="true">
+    <svg
+      class={`mascot-svg mascot-pill-svg hui-pill--gel ${props.heroTilt ? "is-hero-tilted" : ""}`}
+      viewBox={props.heroTilt ? "0 -10 160 120" : "0 0 160 100"}
+      aria-hidden="true"
+    >
       <defs>
         <linearGradient id={lId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color={cli().s0} />
@@ -263,15 +282,7 @@ function PillMascotSvg(props: {
 
         <g
           class="pill-body-group"
-          transform={
-            props.mood === "working"
-              ? "translate(0, -3) rotate(-9 80 48)"
-              : props.mood === "waiting"
-                ? "translate(-4, 2) rotate(11 80 48)"
-                : props.mood === "success"
-                  ? "translate(0, -7)"
-                  : undefined
-          }
+          transform={bodyTransform()}
         >
           <g clip-path={`url(#${cId})`}>
             <rect x="24" y="20" width="56" height="56" fill={`url(#${lId})`} />
@@ -712,7 +723,7 @@ export function AgentAvatar(props: AgentAvatarProps) {
 
   return (
     <span
-      class={`agent-mascot mascot-style-${style()} mascot-size-${size()} mascot-mood-${mood()}`}
+      class={`agent-mascot mascot-style-${style()} mascot-size-${size()} mascot-mood-${mood()} ${props.heroTilt ? "is-hero-tilted" : ""}`}
       aria-hidden="true"
     >
       <Show
@@ -723,6 +734,7 @@ export function AgentAvatar(props: AgentAvatarProps) {
           mood={mood()}
           provider={props.provider}
           compact={size() === "xs" || size() === "sm"}
+          heroTilt={props.heroTilt}
         />
       </Show>
       <Show when={style() === "round"}>

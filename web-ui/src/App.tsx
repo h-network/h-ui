@@ -42,6 +42,7 @@ import {
   ComposerQuickRow,
   type ComposerMenuKind,
 } from "./components/ComposerQuickRow";
+import { IntegratedComposer } from "./components/IntegratedComposer";
 import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
 import { HistoryDrawer, PillLoader } from "./components/HistoryDrawer";
 import {
@@ -2137,23 +2138,45 @@ export function App() {
 
           <div class="header-right">
             <div class="popover-anchor">
-              <button
-                id="quick-controls-btn"
-                type="button"
-                class={`model-effort-pill mac-cli-picker ${popoverOpen() ? "is-open" : ""}`}
-                aria-expanded={popoverOpen()}
-                aria-controls="quick-popover"
-                aria-label="Open quick session controls"
-                onClick={() => setPopoverOpen((v) => !v)}
-              >
-                <span class="cli-dot-badge" aria-hidden="true" />
-                <span class="pill-model">
-                  {snapshot()?.selected_provider || modelEffortSummary().primary}
-                </span>
-                <ChevronDown size={13} class="pill-chev" />
-              </button>
+              {/* Compact Toolbar Pill (Quick Controls + Theme) — CLI, Effort & History live in ComposerQuickRow */}
+              <div class="mac-tb-pill-group">
+                <button
+                  id="quick-controls-btn"
+                  type="button"
+                  class={`mac-tb-icon-btn ${popoverOpen() ? "is-active" : ""}`}
+                  aria-expanded={popoverOpen()}
+                  aria-controls="quick-popover"
+                  aria-label="Open quick session controls"
+                  title="Quick session controls (Model, Memory, Activity, Mascot)"
+                  onClick={() => {
+                    setComposerMenu(null);
+                    setPopoverOpen((v) => !v);
+                  }}
+                >
+                  <SlidersHorizontal size={14} />
+                </button>
 
-              {/* Frosted Quick Controls Popover anchored directly beneath the Model·Effort pill */}
+                <button
+                  type="button"
+                  class="mac-tb-icon-btn theme-header-btn"
+                  aria-label={`Theme: ${themeMode()}`}
+                  title={`Theme: ${themeMode()}`}
+                  onClick={cycleTheme}
+                >
+                  <Show
+                    when={themeMode() === "dark"}
+                    fallback={
+                      <Show when={themeMode() === "light"} fallback={<Monitor size={14} />}>
+                        <Sun size={14} />
+                      </Show>
+                    }
+                  >
+                    <Moon size={14} />
+                  </Show>
+                </button>
+              </div>
+
+              {/* Frosted Quick Controls Popover anchored directly beneath the quick-controls pill */}
               <Show when={popoverOpen()}>
                 <div
                   class="popover-scrim"
@@ -2545,59 +2568,6 @@ export function App() {
               </Show>
             </div>
 
-            {/* Grouped Native macOS Toolbar Pill (Quick Controls | Theme | History) */}
-            <div class="mac-tb-pill-group">
-              <button
-                type="button"
-                class={`mac-tb-icon-btn ${popoverOpen() ? "is-active" : ""}`}
-                aria-label="Quick controls"
-                title="Quick controls"
-                onClick={() => setPopoverOpen((v) => !v)}
-              >
-                <SlidersHorizontal size={14} />
-              </button>
-
-              <button
-                type="button"
-                class="mac-tb-icon-btn theme-header-btn"
-                aria-label={`Theme: ${themeMode()}`}
-                title={`Theme: ${themeMode()}`}
-                onClick={cycleTheme}
-              >
-                <Show
-                  when={themeMode() === "dark"}
-                  fallback={
-                    <Show when={themeMode() === "light"} fallback={<Monitor size={14} />}>
-                      <Sun size={14} />
-                    </Show>
-                  }
-                >
-                  <Moon size={14} />
-                </Show>
-              </button>
-
-              <Show when={snapshot()?.effective_actions.includes("history")}>
-                <button
-                  id="history-btn"
-                  type="button"
-                  class={`mac-tb-icon-btn toolbar-history-btn ${historyDrawerOpen() || activeStageTabId() === "history-all" ? "is-active" : ""}`}
-                  aria-expanded={historyDrawerOpen()}
-                  aria-controls="history-drawer"
-                  aria-label="Toggle history inspector"
-                  title="History inspector"
-                  onClick={() => {
-                    if (historyDrawerOpen()) {
-                      setHistoryDrawerOpen(false);
-                    } else {
-                      openHistoryDrawer();
-                    }
-                  }}
-                >
-                  <Clock size={14} />
-                </button>
-              </Show>
-            </div>
-
             <Show when={activeTurnId() && activeTurnEntry()?.cancellable !== false}>
               <button
                 type="button"
@@ -2811,6 +2781,7 @@ export function App() {
                       size="xl"
                       mood={avatarMood()}
                       provider={snapshot()?.selected_provider}
+                      heroTilt={true}
                     />
                   </div>
                   <h1 id="empty-title" class="empty-title">
@@ -3244,153 +3215,85 @@ export function App() {
         </div>
         </Show>
 
-        {/* Tactile Floating Capsule Composer + Live Pill-Progress Strip */}
-        <footer class="composer-dock">
-          <div class="composer-measure">
-            <Show
-              when={activeTurnId() && snapshot()?.activity_enabled !== false}
-            >
-              {(() => {
-                const entry = () => activeTurnEntry();
-                const steps = () => entry()?.steps || [];
-                const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
-                const sum = () => activeTurnSummary();
-                return (
-                  <div
-                    id="composer-pill-strip"
-                    class="composer-pill-strip"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    <button
-                      type="button"
-                      class="cps-main-btn"
-                      aria-label="Open Activity Bottle"
-                      onClick={() => openPanelTo()}
-                    >
-                      <span class="cps-pills" aria-hidden="true">
-                        <Show
-                          when={windowSteps().length > 0}
-                          fallback={<span class="cps-dot is-running" />}
-                        >
-                          <For each={windowSteps()}>
-                            {(st) => {
-                              const b = () => classifyStep(st, false);
-                              return (
-                                <span
-                                  class={`cps-dot is-${b()}`}
-                                  title={`${st.name || st.kind}: ${b()}`}
-                                />
-                              );
-                            }}
-                          </For>
-                        </Show>
-                      </span>
-                      <span class="cps-step-name">
-                        {sum()?.currentStepName || "Thinking…"}
-                      </span>
-                      <span class="cps-count">
-                        {formatStepCount(sum()?.total || 0, mascotStyle())}
-                      </span>
-                    </button>
-                    <Show when={entry()?.cancellable !== false}>
-                      <button
-                        type="button"
-                        class="cps-stop-btn"
-                        disabled={Boolean(entry()?.stopping)}
-                        onClick={() => void requestStop(activeTurnId())}
-                      >
-                        <Square size={10} />
-                        <span>{entry()?.stopping ? "Stopping…" : "Stop"}</span>
-                      </button>
-                    </Show>
-                  </div>
-                );
-              })()}
-            </Show>
-
-            <form
-              id="composer-form"
-              class="composer-capsule"
-              onSubmit={(ev) => {
-                ev.preventDefault();
-                void submitPrompt();
-              }}
-            >
-              <button
-                type="button"
-                class="composer-plus-btn"
-                aria-label="Open command palette"
-                title="Commands & controls (Ctrl/Cmd+K)"
-                onClick={() => setPaletteOpen(true)}
-              >
-                <Command size={15} />
-              </button>
-
-              <textarea
-                id="prompt-input"
-                ref={promptEl}
-                class="composer-input"
-                rows={1}
-                placeholder={
-                  snapshot()?.selected_provider
-                    ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
-                    : "Send a message…"
-                }
-                aria-label="Message prompt"
-                disabled={sessionExpired() || !snapshot()}
-                value={draft()}
-                onInput={(e) => setDraft(e.currentTarget.value)}
-                onKeyDown={(ev) => {
-                  const isCoarse =
-                    window.matchMedia &&
-                    window.matchMedia("(pointer: coarse)").matches;
-                  if (ev.key === "Enter" && !ev.shiftKey && !isCoarse) {
-                    ev.preventDefault();
-                    void submitPrompt();
-                  }
-                }}
-              />
-
-              <div class="composer-actions">
-                <Show
-                  when={!activeTurnId()}
-                  fallback={
-                    <button
-                      id="stop-btn"
-                      type="button"
-                      class="composer-stop-btn"
-                      disabled={Boolean(activeTurnEntry()?.stopping)}
-                      onClick={() => void requestStop(activeTurnId())}
-                    >
-                      <Square size={12} />
-                      <span>
-                        {activeTurnEntry()?.stopping ? "Stopping…" : "Stop"}
-                      </span>
-                    </button>
-                  }
+        {/* Shared Compact Integrated Composer (Single Container, Attached Gel Strip & Internal Toolbar) */}
+        <IntegratedComposer
+          shellId="composer-shell"
+          formId="composer-form"
+          inputId="prompt-input"
+          textareaRef={(el) => {
+            promptEl = el;
+          }}
+          value={draft()}
+          onInput={(v) => setDraft(v)}
+          onSubmit={() => void submitPrompt()}
+          placeholder={
+            snapshot()?.selected_provider
+              ? `Ask ${activeConnLabel()} in ${snapshot()!.startup_session}…`
+              : "Send a message…"
+          }
+          disabled={sessionExpired() || !snapshot()}
+          working={Boolean(activeTurnId())}
+          stopping={Boolean(activeTurnEntry()?.stopping)}
+          canSend={canSend()}
+          canStop={true}
+          onStop={() => void requestStop(activeTurnId())}
+          hasProgressStrip={Boolean(
+            activeTurnId() && snapshot()?.activity_enabled !== false,
+          )}
+          progressStrip={
+            (() => {
+              const entry = () => activeTurnEntry();
+              const steps = () => entry()?.steps || [];
+              const windowSteps = () => steps().slice(-MAX_ACTIVITY_STEPS);
+              const sum = () => activeTurnSummary();
+              return (
+                <div
+                  id="composer-pill-strip"
+                  class="composer-pill-strip"
+                  role="status"
+                  aria-live="polite"
                 >
                   <button
-                    id="send-btn"
-                    type="submit"
-                    class="composer-send-btn"
-                    aria-label="Send message"
-                    disabled={!canSend() || !draft().trim()}
+                    type="button"
+                    class="cps-main-btn"
+                    aria-label="Open Activity Bottle"
+                    onClick={() => openPanelTo()}
                   >
-                    <ArrowUp size={17} />
+                    <span class="cps-pills" aria-hidden="true">
+                      <Show
+                        when={windowSteps().length > 0}
+                        fallback={<span class="cps-dot is-running" />}
+                      >
+                        <For each={windowSteps()}>
+                          {(st) => {
+                            const b = () => classifyStep(st, false);
+                            return (
+                              <span
+                                class={`cps-dot is-${b()}`}
+                                title={`${st.name || st.kind}: ${b()}`}
+                              />
+                            );
+                          }}
+                        </For>
+                      </Show>
+                    </span>
+                    <span class="cps-step-name">
+                      {sum()?.currentStepName || "Thinking…"}
+                    </span>
+                    <span class="cps-count">
+                      {formatStepCount(sum()?.total || 0, mascotStyle())}
+                    </span>
                   </button>
-                </Show>
-              </div>
-            </form>
-
+                </div>
+              );
+            })()
+          }
+          leadingControls={
             <Show when={snapshot()}>
               <ComposerQuickRow
                 snapshot={snapshot()}
                 busy={Boolean(activeTurnId())}
                 sessionExpired={sessionExpired()}
-                historyOpen={
-                  historyDrawerOpen() || activeStageTabId() === "history-all"
-                }
                 openMenu={composerMenu()}
                 onOpenMenuChange={(m) => {
                   if (m) setPopoverOpen(false);
@@ -3405,22 +3308,43 @@ export function App() {
                   )
                 }
                 onApplyEffort={(val) => void applySetting("effort", val)}
-                onToggleHistory={() => {
-                  if (historyDrawerOpen()) {
-                    setHistoryDrawerOpen(false);
-                  } else {
-                    openHistoryDrawer();
-                  }
-                }}
               />
             </Show>
-
-            <div id="composer-hint" class="composer-hint">
-              Enter to send · Shift+Enter for newline · Ctrl/Cmd+K commands · Esc
-              to close or stop
-            </div>
-          </div>
-        </footer>
+          }
+          trailingControls={
+            <Show
+              when={snapshot()?.effective_actions.includes("history")}
+            >
+              <div class="cq-slot">
+                <button
+                  id="composer-history-btn"
+                  type="button"
+                  class={`cq-chip is-icon-only ${
+                    historyDrawerOpen() || activeStageTabId() === "history-all"
+                      ? "is-active-panel"
+                      : ""
+                  }`}
+                  aria-expanded={
+                    historyDrawerOpen() || activeStageTabId() === "history-all"
+                  }
+                  aria-controls="history-drawer"
+                  aria-label="Toggle conversation history"
+                  title="History (Ctrl/Cmd+H)"
+                  onClick={() => {
+                    setComposerMenu(null);
+                    if (historyDrawerOpen()) {
+                      setHistoryDrawerOpen(false);
+                    } else {
+                      openHistoryDrawer();
+                    }
+                  }}
+                >
+                  <Clock size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </Show>
+          }
+        />
       </div>
 
       {/* Trailing Native macOS History Inspector (inline right column on desktop; full-height sheet on mobile) */}
