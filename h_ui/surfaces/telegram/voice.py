@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import queue
 import selectors
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -14,6 +16,72 @@ from contextlib import suppress
 from .api import TelegramError
 
 MAX_VOICE_BYTES = 50 * 1024 * 1024
+
+
+def _check_symlink_free(path: Path, name: str) -> os.stat_result:
+    cur = Path(path.anchor)
+    for part in path.parts[1:]:
+        if part in ("", ".", ".."):
+            raise ValueError(f"Invalid {name} path.")
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except OSError:
+            raise ValueError(f"{name} does not exist or is not accessible.") from None
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"{name} must be symlink-free.")
+    try:
+        st = os.lstat(path)
+    except OSError:
+        raise ValueError(f"{name} does not exist or is not accessible.") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"{name} must be symlink-free.")
+    return st
+
+
+def validate_voice_paths(helper_raw: str, dir_raw: str) -> tuple[Path, Path]:
+    """Validate voice helper (readable regular file, no +x needed) and dir without following symlinks."""
+    if not isinstance(helper_raw, str) or not helper_raw or not isinstance(dir_raw, str) or not dir_raw:
+        raise ValueError("Set both TELEGRAM_VOICE_HELPER and TELEGRAM_VOICE_DIR to valid absolute paths.")
+    for val, name in ((helper_raw, "TELEGRAM_VOICE_HELPER"), (dir_raw, "TELEGRAM_VOICE_DIR")):
+        if "\n" in val or "\r" in val or "\x00" in val or not val.isprintable():
+            raise ValueError(f"Invalid {name}.")
+    helper = Path(helper_raw)
+    directory = Path(dir_raw)
+    if not helper.is_absolute() or not directory.is_absolute():
+        raise ValueError("TELEGRAM_VOICE_HELPER and TELEGRAM_VOICE_DIR must be absolute paths.")
+    if ".." in helper.parts or ".." in directory.parts:
+        raise ValueError("TELEGRAM_VOICE_HELPER and TELEGRAM_VOICE_DIR must not contain '..'.")
+
+    st_helper = _check_symlink_free(helper, "TELEGRAM_VOICE_HELPER")
+    if not stat.S_ISREG(st_helper.st_mode):
+        raise ValueError("TELEGRAM_VOICE_HELPER must be a readable regular file.")
+    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(helper, open_flags)
+    except OSError:
+        raise ValueError("TELEGRAM_VOICE_HELPER must be a readable regular file.") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("TELEGRAM_VOICE_HELPER must be a readable regular file.")
+    finally:
+        os.close(fd)
+
+    st_dir = _check_symlink_free(directory, "TELEGRAM_VOICE_DIR")
+    if not stat.S_ISDIR(st_dir.st_mode):
+        raise ValueError("TELEGRAM_VOICE_DIR must be an existing directory.")
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        dfd = os.open(directory, dir_flags)
+    except OSError:
+        raise ValueError("TELEGRAM_VOICE_DIR must be an existing directory.") from None
+    try:
+        if not stat.S_ISDIR(os.fstat(dfd).st_mode):
+            raise ValueError("TELEGRAM_VOICE_DIR must be an existing directory.")
+    finally:
+        os.close(dfd)
+
+    return helper, directory
 
 
 class VoiceReplies:
@@ -69,10 +137,12 @@ class VoiceReplies:
                 self._pending.task_done()
 
     def _render(self, text: str, mute: threading.Event) -> bytes | None:
+        # Re-validate symlink-free identity and file type right before reopening by name.
+        helper, directory = validate_voice_paths(self._helper, self._directory)
         with subprocess.Popen(
-            [sys.executable, "-I", "-B", "-S", self._helper],
-            env={"TELEGRAM_VOICE_DIR": self._directory, "LANG": "C.UTF-8"},
-            cwd=self._directory, start_new_session=True,
+            [sys.executable, "-I", "-B", "-S", str(helper)],
+            env={"TELEGRAM_VOICE_DIR": str(directory), "LANG": "C.UTF-8"},
+            cwd=str(directory), start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ) as proc, selectors.DefaultSelector() as pipes:
             deadline = time.monotonic() + 40

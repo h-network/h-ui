@@ -127,7 +127,7 @@ class OfficeVoiceTests(unittest.TestCase):
 
     def _write_helper(self, code: str) -> None:
         self.helper.write_text(code, encoding="utf-8")
-        self.helper.chmod(0o700)
+        self.helper.chmod(0o600)
 
     def test_only_delivered_first_reply_is_spoken_all_other_events_silent(self) -> None:
         calls: list[str] = []
@@ -385,21 +385,18 @@ class OfficeVoiceTests(unittest.TestCase):
                 "TELEGRAM_ALLOWED_CHAT_IDS": "42",
                 "XDG_STATE_HOME": str(self.root / "xdg"),
             }
-            noexec = self.root / "noexec_helper.py"
-            noexec.write_text("import sys\n", encoding="utf-8")
-            noexec.chmod(0o600)
             sym_helper = self.root / "sym_helper.py"
             sym_helper.symlink_to(self.helper)
             sym_dir = self.root / "sym_dir"
             sym_dir.symlink_to(self.root)
-            # Partial, non-executable, symlinked, or invalid voice env -> exit 2 immediately.
+            # Partial, symlinked, non-regular, or invalid voice env -> exit 2 immediately.
             bad_cases = [
                 {"TELEGRAM_VOICE_HELPER": str(self.helper)},
                 {"TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": "relative.py", "TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": str(self.root / "missing.py"), "TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": str(self.helper), "TELEGRAM_VOICE_DIR": str(self.root / "missing_dir")},
-                {"TELEGRAM_VOICE_HELPER": str(noexec), "TELEGRAM_VOICE_DIR": str(self.root)},
+                {"TELEGRAM_VOICE_HELPER": str(self.root), "TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": str(sym_helper), "TELEGRAM_VOICE_DIR": str(self.root)},
                 {"TELEGRAM_VOICE_HELPER": str(self.helper), "TELEGRAM_VOICE_DIR": str(sym_dir)},
             ]
@@ -425,7 +422,7 @@ class OfficeVoiceTests(unittest.TestCase):
                 self.assertEqual(office_main.main(startup_budget_s=2.0), 0)
             self.assertEqual(seen_voice, [None])
 
-            # With valid voice env: surface._voice is a live VoiceReplies instance.
+            # With readable non-executable (0600) voice helper: surface._voice is a live VoiceReplies instance.
             seen_voice.clear()
             env_voice = {**base, "TELEGRAM_VOICE_HELPER": str(self.helper), "TELEGRAM_VOICE_DIR": str(self.root)}
             with (
@@ -436,6 +433,28 @@ class OfficeVoiceTests(unittest.TestCase):
                 self.assertEqual(office_main.main(startup_budget_s=2.0), 0)
             self.assertEqual(len(seen_voice), 1)
             self.assertIsInstance(seen_voice[0], VoiceReplies)
+
+    def test_voice_revalidates_symlink_free_at_use_time(self) -> None:
+        marker = self.root / "ran"
+        target = self.root / "real_helper.py"
+        target.write_text(
+            f"import pathlib, sys\npathlib.Path({str(marker)!r}).write_text('1')\n"
+            "sys.stdout.buffer.write(b'OggS---OpusHead')\n",
+            encoding="utf-8",
+        )
+        target.chmod(0o600)
+        self._write_helper("import sys; sys.stdout.buffer.write(b'OggS---OpusHead')\n")
+        api = mock.Mock()
+        voice = VoiceReplies(str(self.helper), str(self.root), api, 42, threading.Event())
+        self.addCleanup(voice.close)
+
+        # Replace helper with a symlink AFTER startup -> must be refused at use time without running it.
+        self.helper.unlink()
+        self.helper.symlink_to(target)
+        voice.submit("should not execute symlink")
+        voice._pending.join()
+        self.assertFalse(marker.exists())
+        api.send_voice.assert_not_called()
 
 
 if __name__ == "__main__":

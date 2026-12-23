@@ -69,10 +69,10 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
             self.assertNotIn(FAKE_BACKEND_TOKEN, repr(cfg))
             self.assertNotIn(FAKE_BOT_TOKEN, repr(cfg))
 
-            # Full launcher env: BACKEND_KIND=mesh, H_UI_SCOPE, H_UI_OFFICE_ALERT_PUSH=0, participant, voice, loopback http.
+            # Full launcher env: BACKEND_KIND=mesh, H_UI_SCOPE, H_UI_OFFICE_ALERT_PUSH=0, participant, voice (0600, no +x needed), loopback http.
             helper = Path(tmp) / "voice_helper.py"
             helper.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
-            helper.chmod(0o700)
+            helper.chmod(0o600)
             vdir = Path(tmp) / "vdir"
             vdir.mkdir()
             cfg2 = load_office_config({
@@ -80,6 +80,7 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
                 "BACKEND_KIND": "mesh",
                 "H_UI_SCOPE": "demo/private",
                 "H_UI_OFFICE_ALERT_PUSH": "0",
+                "TELEGRAM_ALERT_CHAT_IDS": "ignored-value,-100",
                 "H_UI_OFFICE_PARTICIPANT": "tg-bot-1",
                 "TELEGRAM_API_BASE": "http://127.0.0.1:8081/",
                 "TELEGRAM_VOICE_HELPER": str(helper),
@@ -100,57 +101,155 @@ class OfficeConfigAndLeaseTests(unittest.TestCase):
             self.assertEqual(cfg_fb.allowed_chat_id, 77)
             self.assertTrue(cfg_fb.alert_push)
 
-    def test_rejects_bad_urls_csv_group_chat_ids_voice_symlinks_scope_and_missing_ca(self) -> None:
+    def _base_env(self, tmp: str) -> dict[str, str]:
+        return {
+            "BACKEND_URL": "http://127.0.0.1:8080",
+            "BACKEND_TOKEN": FAKE_BACKEND_TOKEN,
+            "TELEGRAM_BOT_TOKEN": FAKE_BOT_TOKEN,
+            "TELEGRAM_ALLOWED_CHAT_IDS": "42",
+            "XDG_STATE_HOME": tmp,
+        }
+
+    def test_launcher_rule_single_chat_id_rejects_csv_and_padding(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = {
-                "BACKEND_URL": "http://127.0.0.1:8080",
-                "BACKEND_TOKEN": FAKE_BACKEND_TOKEN,
-                "TELEGRAM_BOT_TOKEN": FAKE_BOT_TOKEN,
-                "TELEGRAM_ALLOWED_CHAT_IDS": "42",
-                "XDG_STATE_HOME": tmp,
-            }
-            helper_noexec = Path(tmp) / "noexec.py"
-            helper_noexec.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
-            helper_noexec.chmod(0o600)
-            helper_exec = Path(tmp) / "exec.py"
-            helper_exec.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
-            helper_exec.chmod(0o700)
+            base = self._base_env(tmp)
+            for bad in ("42,43", " 42", "42 ", "42\n", "-100123456", "0", ""):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(OfficeConfigError):
+                        load_office_config({**base, "TELEGRAM_ALLOWED_CHAT_IDS": bad})
+
+    def test_launcher_rule_voice_readable_no_exec_needed_and_symlink_free(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._base_env(tmp)
+            helper_ro = Path(tmp) / "readable_noexec.py"
+            helper_ro.write_text("import sys\n", encoding="utf-8")
+            helper_ro.chmod(0o400)
             vdir = Path(tmp) / "vdir"
             vdir.mkdir()
             sym_helper = Path(tmp) / "sym_helper.py"
-            sym_helper.symlink_to(helper_exec)
+            sym_helper.symlink_to(helper_ro)
             sym_dir = Path(tmp) / "sym_dir"
             sym_dir.symlink_to(vdir)
 
+            # Readable regular file without +x is accepted.
+            cfg = load_office_config({
+                **base,
+                "TELEGRAM_VOICE_HELPER": str(helper_ro),
+                "TELEGRAM_VOICE_DIR": str(vdir),
+            })
+            self.assertEqual((cfg.voice_helper, cfg.voice_dir), (helper_ro, vdir))
+
+            # Both-or-neither, printable, absolute, symlink-free, regular file, existing dir.
             bad_cases = [
-                {"BACKEND_URL": "http://172.16.1.34:8080"},  # non-loopback plaintext
+                {"TELEGRAM_VOICE_HELPER": str(helper_ro)},
+                {"TELEGRAM_VOICE_DIR": str(vdir)},
+                {"TELEGRAM_VOICE_HELPER": str(helper_ro) + "\n", "TELEGRAM_VOICE_DIR": str(vdir)},
+                {"TELEGRAM_VOICE_HELPER": "relative.py", "TELEGRAM_VOICE_DIR": str(vdir)},
+                {"TELEGRAM_VOICE_HELPER": str(vdir), "TELEGRAM_VOICE_DIR": str(vdir)},
+                {"TELEGRAM_VOICE_HELPER": str(sym_helper), "TELEGRAM_VOICE_DIR": str(vdir)},
+                {"TELEGRAM_VOICE_HELPER": str(helper_ro), "TELEGRAM_VOICE_DIR": str(sym_dir)},
+                {"TELEGRAM_VOICE_HELPER": str(helper_ro), "TELEGRAM_VOICE_DIR": str(Path(tmp) / "missing")},
+            ]
+            for patch in bad_cases:
+                with self.subTest(patch=patch):
+                    with self.assertRaises(OfficeConfigError):
+                        load_office_config({**base, **patch})
+
+            if hasattr(os, "geteuid") and os.geteuid() != 0:
+                unreadable = Path(tmp) / "unreadable.py"
+                unreadable.write_text("import sys\n", encoding="utf-8")
+                unreadable.chmod(0o000)
+                try:
+                    with self.assertRaises(OfficeConfigError):
+                        load_office_config({
+                            **base,
+                            "TELEGRAM_VOICE_HELPER": str(unreadable),
+                            "TELEGRAM_VOICE_DIR": str(vdir),
+                        })
+                finally:
+                    unreadable.chmod(0o600)
+
+    def test_launcher_rule_alert_push_strict_0_1_and_ignores_alert_chat_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._base_env(tmp)
+            # TELEGRAM_ALERT_CHAT_IDS is ignored regardless of value.
+            self.assertTrue(load_office_config({**base, "TELEGRAM_ALERT_CHAT_IDS": ""}).alert_push)
+            self.assertTrue(load_office_config({**base, "TELEGRAM_ALERT_CHAT_IDS": "999,-100"}).alert_push)
+            self.assertFalse(load_office_config({**base, "H_UI_OFFICE_ALERT_PUSH": "0", "TELEGRAM_ALERT_CHAT_IDS": "42"}).alert_push)
+            self.assertTrue(load_office_config({**base, "H_UI_OFFICE_ALERT_PUSH": "1"}).alert_push)
+            for bad in ("", " 0", "1 ", "true", "false", "yes", "2"):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(OfficeConfigError):
+                        load_office_config({**base, "H_UI_OFFICE_ALERT_PUSH": bad})
+
+    def test_launcher_rule_urls_loopback_hosts_ports_and_no_query_fragment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._base_env(tmp)
+            for host_url in ("http://127.0.0.1:1", "http://localhost:8080", "http://[::1]:65535"):
+                cfg = load_office_config({**base, "BACKEND_URL": host_url, "TELEGRAM_API_BASE": host_url})
+                self.assertEqual(cfg.backend_url, host_url)
+                self.assertEqual(cfg.telegram_api_base, host_url)
+            bad_cases = [
+                {"BACKEND_URL": "http://172.16.1.34:8080"},
+                {"BACKEND_URL": "http://127.0.0.1:0"},
+                {"BACKEND_URL": "http://127.0.0.1:65536"},
+                {"BACKEND_URL": "http://127.0.0.1:"},
+                {"BACKEND_URL": "http://127.0.0.1:8080?x=1"},
+                {"BACKEND_URL": "http://127.0.0.1:8080?"},
+                {"BACKEND_URL": "http://127.0.0.1:8080#frag"},
+                {"BACKEND_URL": "http://127.0.0.1:8080#"},
+                {"BACKEND_URL": " http://127.0.0.1:8080"},
                 {"BACKEND_URL": "https://user:pass@172.16.1.34:8080"},
                 {"BACKEND_CA_FILE": str(Path(tmp) / "missing.pem")},
+                {"TELEGRAM_API_BASE": "https://127.0.0.1:8443"},
+                {"TELEGRAM_API_BASE": "https://api.telegram.org"},
+                {"TELEGRAM_API_BASE": "http://172.16.1.10:8080"},
+                {"TELEGRAM_API_BASE": "http://127.0.0.1:0"},
+                {"TELEGRAM_API_BASE": "http://127.0.0.1:65536"},
+                {"TELEGRAM_API_BASE": "http://127.0.0.1:8080?q=1"},
+                {"TELEGRAM_API_BASE": " http://127.0.0.1:8080"},
+            ]
+            for patch in bad_cases:
+                with self.subTest(patch=patch):
+                    with self.assertRaises(OfficeConfigError):
+                        load_office_config({**base, **patch})
+
+    def test_launcher_rule_backend_token_ascii_no_whitespace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._base_env(tmp)
+            for bad in ("", " ", " tok", "tok ", "tok en", "tok\ten", "tok\nen", "tök"):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(OfficeConfigError):
+                        load_office_config({**base, "BACKEND_TOKEN": bad})
+
+    def test_launcher_rule_bot_token_secret_8_to_128(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._base_env(tmp)
+            self.assertEqual(load_office_config({**base, "TELEGRAM_BOT_TOKEN": "123:" + "a" * 8}).telegram_bot_token, "123:" + "a" * 8)
+            self.assertEqual(load_office_config({**base, "TELEGRAM_BOT_TOKEN": "123:" + "A" * 128}).telegram_bot_token, "123:" + "A" * 128)
+            for bad in ("123:" + "a" * 7, "123:" + "a" * 129, " 123:abcdefgh", "123:abcdefgh ", "123:abcd efgh"):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(OfficeConfigError):
+                        load_office_config({**base, "TELEGRAM_BOT_TOKEN": bad})
+
+    def test_launcher_rule_participant_scope_and_backend_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._base_env(tmp)
+            self.assertEqual(load_office_config(base).participant, DEFAULT_OFFICE_PARTICIPANT)
+            self.assertEqual(load_office_config({**base, "H_UI_OFFICE_PARTICIPANT": "telegram"}).participant, "telegram")
+            for patch in (
+                {"H_UI_OFFICE_PARTICIPANT": ""},
+                {"H_UI_OFFICE_PARTICIPANT": " telegram"},
+                {"H_UI_OFFICE_PARTICIPANT": "Telegram"},
+                {"H_UI_OFFICE_PARTICIPANT": "bad/name"},
+                {"H_UI_OFFICE_PARTICIPANT": "host"},
+                {"H_UI_OFFICE_PARTICIPANT": "12345"},
                 {"BACKEND_KIND": "agent"},
                 {"BACKEND_KIND": ""},
                 {"H_UI_SCOPE": ""},
                 {"H_UI_SCOPE": "missing-slash"},
                 {"H_UI_SCOPE": "a/b/c"},
-                {"TELEGRAM_BOT_TOKEN": "12345:short"},  # secret < 8 chars
-                {"TELEGRAM_ALLOWED_CHAT_IDS": "42,43"},  # CSV rejected
-                {"TELEGRAM_ALLOWED_CHAT_IDS": "-100123456"},  # group ID rejected
-                {"TELEGRAM_ALLOWED_CHAT_IDS": "0"},
-                {"TELEGRAM_ALLOWED_CHAT_IDS": ""},
-                {"H_UI_OFFICE_ALERT_PUSH": ""},
-                {"H_UI_OFFICE_ALERT_PUSH": "true"},
-                {"H_UI_OFFICE_ALERT_PUSH": "2"},
-                {"TELEGRAM_API_BASE": "https://127.0.0.1:8443"},  # https refused
-                {"TELEGRAM_API_BASE": "https://api.telegram.org"},  # non-loopback refused
-                {"TELEGRAM_API_BASE": "http://172.16.1.10:8080"},  # non-loopback http refused
-                {"H_UI_OFFICE_PARTICIPANT": "bad/name"},
-                {"H_UI_OFFICE_PARTICIPANT": "host"},
-                {"TELEGRAM_VOICE_HELPER": str(helper_exec)},  # partial
-                {"TELEGRAM_VOICE_DIR": str(vdir)},  # partial
-                {"TELEGRAM_VOICE_HELPER": str(helper_noexec), "TELEGRAM_VOICE_DIR": str(vdir)},  # not executable
-                {"TELEGRAM_VOICE_HELPER": str(sym_helper), "TELEGRAM_VOICE_DIR": str(vdir)},  # symlink helper
-                {"TELEGRAM_VOICE_HELPER": str(helper_exec), "TELEGRAM_VOICE_DIR": str(sym_dir)},  # symlink dir
-            ]
-            for patch in bad_cases:
+            ):
                 with self.subTest(patch=patch):
                     with self.assertRaises(OfficeConfigError):
                         load_office_config({**base, **patch})

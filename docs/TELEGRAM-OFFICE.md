@@ -29,19 +29,19 @@ absolute root into `sys.path` before calling `runpy.run_module`. Isolated mode
 
 | Variable | Required | Rules |
 | --- | --- | --- |
-| `BACKEND_URL` | Yes | Loopback `http://` (`127.0.0.1`, `localhost`, `::1`) or strict `https://` off loopback (no credentials, query, fragment, redirects, or `--insecure`). |
-| `BACKEND_TOKEN` | Yes | Operator or paired device bearer, never logged. Cooperation tokens are rejected. |
+| `BACKEND_URL` | Yes | Loopback `http://` (`127.0.0.1`, `localhost`, `::1`) or strict `https://` off loopback, ports `1–65535`, without whitespace, credentials, query, fragment, redirects, or `--insecure`. |
+| `BACKEND_TOKEN` | Yes | Non-empty ASCII operator or paired device bearer without whitespace, never logged. Cooperation tokens are rejected. |
 | `BACKEND_CA_FILE` | No | Optional readable pinned CA file for private HTTPS offices. |
 | `BACKEND_KIND` | No | Optional; when set must be `mesh` (any other value exits `2`). |
 | `H_UI_SCOPE` | No | Optional `<pod>/<tenant>` office scope. When set, validated against `GET /whoami` `office` at startup and on refresh (fails closed with exit `2` on mismatch). |
-| `TELEGRAM_BOT_TOKEN` | Yes | `<bot_id>:<secret>` where `<secret>` matches `[A-Za-z0-9_-]{8,128}` (never logged). Enforces a local exclusive single-poller file lease keyed by non-secret bot ID. |
-| `TELEGRAM_ALLOWED_CHAT_IDS` | Yes | Exactly one positive private chat ID (`[1-9][0-9]{0,19}`; falls back to `TELEGRAM_CHAT_ID` if `TELEGRAM_ALLOWED_CHAT_IDS` is absent). CSV lists, group/negative IDs, zero, bots, and edited messages are rejected/ignored silently. |
-| `H_UI_OFFICE_ALERT_PUSH` | No | `'1'` or `'0'` (default `'1'` when unset; any other value exits `2`). `'0'` suppresses proactive live alert pushes while keeping `/alerts` on demand. |
+| `TELEGRAM_BOT_TOKEN` | Yes | `<bot_id>:<secret>` where `<secret>` matches `[A-Za-z0-9_-]{8,128}` without padding (never logged). Enforces a local exclusive single-poller file lease keyed by non-secret bot ID. |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | Yes | Exactly one positive private chat ID (`[1-9][0-9]{0,19}`, no padding; falls back to `TELEGRAM_CHAT_ID` if `TELEGRAM_ALLOWED_CHAT_IDS` is absent). CSV lists, padding, group/negative IDs, zero, bots, and edited messages are rejected/ignored silently. |
+| `H_UI_OFFICE_ALERT_PUSH` | No | Exactly `'1'` or `'0'` (default `'1'` when unset; any other value exits `2`). `'0'` suppresses proactive live alert pushes while keeping `/alerts` on demand. `TELEGRAM_ALERT_CHAT_IDS` is ignored. |
 | `XDG_STATE_HOME` / `HOME` | No | Private `0700` state directory root (`$XDG_STATE_HOME/h-ui/telegram-office/`). Files are written atomically with `0600` permissions; symlinks and corrupt checkpoints fail closed. |
-| `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub (`127.0.0.1`, `localhost`, `::1`; refuses `https://` and non-loopback hosts; defaults to `https://api.telegram.org`). |
-| `TELEGRAM_VOICE_HELPER` | No | Absolute, symlink-free path to a regular executable local Python renderer. Must be set together with `TELEGRAM_VOICE_DIR` (partial, non-executable, symlinked, or invalid paths exit `2`). |
-| `TELEGRAM_VOICE_DIR` | No | Absolute, symlink-free path to the renderer's existing working directory. Set together with `TELEGRAM_VOICE_HELPER`. |
-| `H_UI_OFFICE_PARTICIPANT` | No | Default `api`. An operator can name a pre-enrolled API mailbox on a private door. Devices require the default identity. Published doors requiring a signature cannot use the override. |
+| `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub (`127.0.0.1`, `localhost`, `::1`, ports `1–65535`; refuses `https://` and non-loopback hosts; defaults to `https://api.telegram.org`). |
+| `TELEGRAM_VOICE_HELPER` | No | Absolute, printable, symlink-free path to a readable regular local Python renderer (no `+x` needed; re-validated without following symlinks at use). Must be set together with `TELEGRAM_VOICE_DIR` (partial, unreadable, symlinked, or invalid paths exit `2`). |
+| `TELEGRAM_VOICE_DIR` | No | Absolute, printable, symlink-free path to the renderer's existing working directory (re-validated at use). Set together with `TELEGRAM_VOICE_HELPER`. |
+| `H_UI_OFFICE_PARTICIPANT` | No | Optional validated lowercase segment name when set; unset defaults to `api`. An operator can name a pre-enrolled API mailbox on a private door. Devices require the default identity. Published doors requiring a signature cannot use the override. |
 
 The first launch selects the sendable office lead from the roster. A saved
 selection takes precedence on restart. The name of a colleague alone conveys

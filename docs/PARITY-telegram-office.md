@@ -12,7 +12,7 @@
 **Can `h_ui.surfaces.telegram_office` replace both legacy clients, tmux included?**
 
 The client implements the agreed cutover features. See [live verification](OFFICE-V2-GAPS.md#live-verification) for the subset exercised on a real office. The launcher configuration changes, file transfers and paused sends have offline coverage. Verify the deployed launcher against §5 before switching the poller.
-1. **Target v0.9.0 launcher environment** `telegram_office` enforces single positive private chat ID (`TELEGRAM_ALLOWED_CHAT_IDS`, falling back to `TELEGRAM_CHAT_ID`; rejects CSVs/groups), honours `H_UI_OFFICE_ALERT_PUSH` (`'1'`/`'0'`, default `'1'`; `'0'` suppresses proactive alert pushes while keeping `/alerts`), enforces loopback `http://`-only `TELEGRAM_API_BASE` (refusing `https://`), validates `TELEGRAM_VOICE_HELPER` + `TELEGRAM_VOICE_DIR` as both-or-neither absolute symlink-free regular executable helper + existing dir, enforces `TELEGRAM_BOT_TOKEN` secret `[A-Za-z0-9_-]{8,128}`, accepts optional `H_UI_OFFICE_PARTICIPANT`, requires `BACKEND_KIND=mesh` when set, and validates `H_UI_SCOPE=<pod>/<tenant>` against `/whoami` `office` at startup (fail-closed exit `2` on mismatch).
+1. **Target v0.9.0 launcher environment** `telegram_office` enforces one positive private chat ID (`TELEGRAM_ALLOWED_CHAT_IDS`, falling back to `TELEGRAM_CHAT_ID`; rejects CSVs, padding, and groups), honours exact `H_UI_OFFICE_ALERT_PUSH` (`'1'`/`'0'`, default `'1'`; ignores `TELEGRAM_ALERT_CHAT_IDS`), enforces loopback `http://`-only `TELEGRAM_API_BASE` (`127.0.0.1`/`localhost`/`::1`, ports `1–65535`; refuses `https://`), validates `TELEGRAM_VOICE_HELPER` + `TELEGRAM_VOICE_DIR` as both-or-neither absolute printable symlink-free readable regular helper (no `+x` needed, re-validated without following symlinks at use) + existing dir, enforces `BACKEND_TOKEN` non-empty ASCII without whitespace and `TELEGRAM_BOT_TOKEN` secret `[A-Za-z0-9_-]{8,128}`, accepts optional validated `H_UI_OFFICE_PARTICIPANT`, requires `BACKEND_KIND=mesh` when set, and validates `H_UI_SCOPE=<pod>/<tenant>` against `/whoami` `office` at startup (fail-closed exit `2` on mismatch).
 2. **Bidirectional `Attachment` support over REST v2:** Inbound Telegram `photo`/`document` (with `@agent` caption support) and outbound agent `Attachment` envelopes (`sendDocument`) are implemented with 20 MiB Telegram / 10 MiB decoded caps, closed schema, basename/MIME validation, no auto-retry, clear refusal messages, and zero file content in logs/repr.
 3. **Paused-`tmux` queueing:** Sending prompts or attachments to a `paused` `tmux` agent queues into ingress with a visible `⏸ <agent> is paused — queued until resume.` notice alongside the `👀` receipt, preserving FIFO/supersession and live-overlap rules (paused `headless`/`openshell` agents remain refused).
 4. **Intentionally dropped tmux-only terminal powers (`/watch` WS pane tail and `/run` raw `Command` injection):** Kept dropped by design.
@@ -211,23 +211,23 @@ Ranked by operational impact on replacing both legacy clients (`P0` = cutover bl
 | `BACKEND_TOKEN` | From `API_TOKEN`/`H_MESH_API_TOKEN` | Required operator or device bearer | **Match.** |
 | `BACKEND_CA_FILE` | From `API_CA_CERT`/`H_MESH_CA_CERT` (HTTPS only, symlink-checked) | Optional readable file | **Match.** |
 | `TELEGRAM_BOT_TOKEN` | Validated `<id>:<secret>` | Secret must match `[A-Za-z0-9_-]{8,128}` | Use the v0.9.0 length limits for fixtures. |
-| `TELEGRAM_ALLOWED_CHAT_IDS` | Exactly one positive private ID (falls back to `TELEGRAM_CHAT_ID`; exits `2` on CSV) | Accepts single positive private numeric ID (falls back to `TELEGRAM_CHAT_ID` when absent; rejects CSVs/negative/zero) | **Match (v0.9.0).** |
-| `H_UI_OFFICE_ALERT_PUSH` | Always `'1'` or `'0'` (`'0'` when `NO_ALERT_PUSH=1`); `TELEGRAM_ALERT_CHAT_IDS` not sent | Honours `'0'` (no proactive alert pushes; `/alerts` still works) and `'1'` (default when unset); rejects other values | **Match (v0.9.0).** |
-| `TELEGRAM_VOICE_HELPER`, `TELEGRAM_VOICE_DIR` | Passed through when configured (both-or-neither, absolute, symlink-free, regular executable helper, existing dir) | Validated identically (both-or-neither, absolute, symlink-free, regular executable helper, existing dir) | **Match (v0.9.0).** |
-| `TELEGRAM_API_BASE` | Optional loopback `http://` only (refuses `https://`) | Optional loopback `http://` only (`127.0.0.1`, `localhost`, `::1`; refuses `https://`) | **Match (v0.9.0).** |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | Exactly one positive private ID (falls back to `TELEGRAM_CHAT_ID`; exits `2` on CSV or padding) | Accepts one positive private numeric ID without padding (falls back to `TELEGRAM_CHAT_ID` when absent; rejects CSVs/padding/negative/zero) | **Match (v0.9.0).** |
+| `H_UI_OFFICE_ALERT_PUSH` | Always `'1'` or `'0'` (`'0'` when `NO_ALERT_PUSH=1`); `TELEGRAM_ALERT_CHAT_IDS` not sent | Honours exact `'0'` (no proactive alert pushes; `/alerts` still works) and `'1'` (default when unset); rejects other values; ignores `TELEGRAM_ALERT_CHAT_IDS` | **Match (v0.9.0).** |
+| `TELEGRAM_VOICE_HELPER`, `TELEGRAM_VOICE_DIR` | Passed through when configured (both-or-neither, absolute, printable, symlink-free, readable regular helper, existing dir) | Validated identically at startup and re-validated without following symlinks at use (readable regular helper, no `+x` needed, existing dir) | **Match (v0.9.0).** |
+| `TELEGRAM_API_BASE` | Optional loopback `http://` only (`127.0.0.1`/`localhost`/`::1`, ports `1–65535`; refuses `https://`) | Optional loopback `http://` only (`127.0.0.1`, `localhost`, `::1`, ports `1–65535`; refuses `https://`) | **Match (v0.9.0).** |
 | `BACKEND_KIND`, `H_UI_SCOPE` | Sent (`mesh`, `<pod>/<tenant>`) | `BACKEND_KIND` validated as `mesh` when set; `H_UI_SCOPE` validated against `/whoami` `office` at startup (fail-closed exit `2`) | **Match (v0.9.0).** |
-| `H_UI_OFFICE_PARTICIPANT` | Passed only when set (validated segment name; unset = implicit `api`) | Optional validated segment name; unset = implicit `api` | **Match (v0.9.0).** |
+| `H_UI_OFFICE_PARTICIPANT` | Passed only when set (validated segment name; unset = implicit `api`) | Optional validated lowercase segment name when set; unset = implicit `api` | **Match (v0.9.0).** |
 
 ---
 
 ## 5. Aligned `h-mesh` v0.9.0 Launcher Contract (`services/telegram_hui.py`)
 
-The v0.9.0 launch contract requires the following values. The previous live check used `5034098`, whose launcher omitted the voice paths and the explicit alert switch.
+The final `h-mesh` `a370633` launch contract requires the following values. The previous live check used `5034098`, whose launcher omitted the voice paths and the explicit alert switch.
 
-1. `TELEGRAM_ALLOWED_CHAT_IDS`: exactly one positive private chat ID (falling back to `TELEGRAM_CHAT_ID`; CSVs exit `2`).
-2. `TELEGRAM_VOICE_HELPER` + `TELEGRAM_VOICE_DIR`: passed through when configured; both or neither; absolute, symlink-free, helper a regular executable file, dir existing.
-3. `H_UI_OFFICE_ALERT_PUSH`: always `'1'` or `'0'` (`'0'` when `NO_ALERT_PUSH=1`; `TELEGRAM_ALERT_CHAT_IDS` is no longer sent).
-4. `TELEGRAM_API_BASE`: loopback `http://` only (`https://` refused).
-5. `TELEGRAM_BOT_TOKEN`: secret part matches `[A-Za-z0-9_-]{8,128}`.
+1. `TELEGRAM_ALLOWED_CHAT_IDS`: exactly one positive private chat ID without padding (falling back to `TELEGRAM_CHAT_ID`; CSVs or padding exit `2`).
+2. `TELEGRAM_VOICE_HELPER` + `TELEGRAM_VOICE_DIR`: passed through when configured; both or neither; absolute, printable, symlink-free; helper is a readable regular file (no `+x` needed, run via Python, re-validated without following symlinks at use); dir is an existing directory.
+3. `H_UI_OFFICE_ALERT_PUSH`: exact `'1'` or `'0'` (`'0'` when `NO_ALERT_PUSH=1`; other values exit `2`; `TELEGRAM_ALERT_CHAT_IDS` is ignored).
+4. `TELEGRAM_API_BASE` and plain-http `BACKEND_URL`: only `127.0.0.1`, `localhost`, or `::1` with ports `1–65535`; `TELEGRAM_API_BASE` refuses `https://`; `BACKEND_URL` refuses query/fragment.
+5. `BACKEND_TOKEN`: non-empty ASCII without whitespace; `TELEGRAM_BOT_TOKEN` secret part matches `[A-Za-z0-9_-]{8,128}`.
 6. `H_UI_OFFICE_PARTICIPANT`: passed only when set (validated segment name; unset = implicit `api`).
 7. `BACKEND_KIND=mesh` and `H_UI_SCOPE=<pod>/<tenant>`: passed through and validated by `telegram_office` against `GET /whoami` `office` at startup (fail-closed exit `2` on mismatch).
