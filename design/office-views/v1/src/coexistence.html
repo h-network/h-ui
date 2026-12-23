@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1440, initial-scale=1" />
+  <title>h-ui Single Build Coexistence — h-agent vs h-mesh</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <link rel="stylesheet" href="./office.css" />
+</head>
+<body>
+  <div id="coex" class="coex-page">
+    <div class="coex-header">
+      <div>
+        <div class="hnet-brand-lockup" style="margin-bottom:6px;">
+          <span data-brand="hnet-pill"></span>
+          <span class="hnet-brand-sep">·</span>
+          <span class="hnet-brand-prod">h-ui web</span>
+        </div>
+        <div class="coex-title">One Web Build, Two Connection-Driven Modes</div>
+        <div class="coex-sub">The same static bundle in <code>h_ui/surfaces/web/static/</code> mounts either <strong>Single-Agent</strong> or <strong>Office</strong> automatically from the gateway connection metadata — never a manual toggle.</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span class="m-pill is-idle">Zero duplicate UI</span>
+        <span class="m-pill is-working">Same Hybrid Pill + Chat core</span>
+      </div>
+    </div>
+
+    <div class="coex-dispatch">
+      <div class="coex-node">
+        <div class="coex-node-title"><span>1. Static Web Bundle</span><span class="m-pill is-neutral" style="font-size:10px;">1 build</span></div>
+        <div class="coex-node-sub">h_ui/surfaces/web/static/{index.html,app.js,app.css}</div>
+      </div>
+      <div class="coex-arrow">→</div>
+      <div class="coex-node" style="border-color:var(--accent-border);">
+        <div class="coex-node-title"><span>2. Gateway Handshake</span><span class="m-pill is-working" style="font-size:10px;">auto-detect</span></div>
+        <div class="coex-node-sub">GET /api/connections → active.kind: "agent" | "office"</div>
+      </div>
+      <div class="coex-arrow">→</div>
+      <div class="coex-node">
+        <div class="coex-node-title"><span>3. Shell Root Mount</span><span class="m-pill is-idle" style="font-size:10px;">clean split</span></div>
+        <div class="coex-node-sub">kind === "office" ? &lt;OfficeShell/&gt; : &lt;SingleAgentShell/&gt;</div>
+      </div>
+    </div>
+
+    <div class="coex-compare">
+      <!-- LEFT: Single-Agent Mode -->
+      <div class="coex-col">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div>
+            <div style="font-size:15px;font-weight:720;">Mode A · Single-Agent (<code>h-agent</code>)</div>
+            <div style="font-size:12px;color:var(--text-muted);"><code>connection.kind === "agent"</code> · 100% today’s web UI, zero office chrome</div>
+          </div>
+          <span class="m-pill is-idle">Unchanged</span>
+        </div>
+
+        <div class="coex-mini-frame">
+          <div style="width:170px;background:var(--bg-rail);border-right:1px solid var(--border);padding:10px;display:flex;flex-direction:column;gap:8px;">
+            <div class="hnet-brand-lockup" style="transform:scale(0.82);transform-origin:left center;"><span data-brand="hnet-pill"></span></div>
+            <div class="insp-card" style="padding:8px;">
+              <div style="display:flex;align-items:center;gap:7px;">
+                <span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="28" data-face="0"></span>
+                <div><div style="font-size:11.5px;font-weight:700;">h-agent</div><div class="mono" style="font-size:10px;color:var(--text-muted);">opus-4 · high</div></div>
+              </div>
+            </div>
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text-dim);">Session Controls</div>
+            <div style="display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--text-secondary);">
+              <div class="m-pill is-neutral" style="justify-content:space-between;"><span>CLI</span><span>claude</span></div>
+              <div class="m-pill is-neutral" style="justify-content:space-between;"><span>Effort</span><span>high</span></div>
+              <div class="m-pill is-neutral" style="justify-content:space-between;"><span>Memory</span><span>enabled</span></div>
+            </div>
+            <div style="margin-top:auto;font-size:10px;color:var(--text-dim);">Bottle · Usage · Settings</div>
+          </div>
+          <div style="flex:1;display:flex;flex-direction:column;min-width:0;">
+            <div style="height:38px;border-bottom:1px solid var(--border);padding:0 12px;display:flex;align-items:center;justify-content:space-between;background:var(--bg-glass);">
+              <span style="font-size:12px;font-weight:680;">Solo Session</span>
+              <span class="gel-chip" style="height:22px;font-size:10.5px;padding:0 8px;"><span class="gel-dot"></span>Working · 4 pills</span>
+            </div>
+            <div style="flex:1;padding:12px;display:flex;flex-direction:column;gap:9px;">
+              <div class="msg-user-row"><div class="msg-user-bubble" style="font-size:11.5px;padding:7px 11px;">Add CSV export to scripts/report.py</div></div>
+              <div class="tool-group-card">
+                <div class="tool-group-head" style="padding:5px 9px;font-size:11px;"><span>4 tool steps · Grouped activity</span></div>
+              </div>
+              <div class="diff-card">
+                <div class="diff-head" style="padding:5px 9px;"><span class="mono" style="font-size:11px;">scripts/report.py</span><span class="m-pill is-idle" style="font-size:9.5px;padding:0 5px;">+5 / -1</span></div>
+              </div>
+            </div>
+            <div style="padding:8px 12px;border-top:1px solid var(--border);background:var(--bg-glass);">
+              <div class="composer-capsule" style="padding:4px 6px 4px 10px;border-radius:10px;"><span style="font-size:11.5px;color:var(--text-muted);flex:1;">Message agent…</span><span class="m-pill is-working" style="font-size:9.5px;">↑</span></div>
+              <div style="display:flex;gap:5px;margin-top:6px;">
+                <span class="m-pill is-neutral" style="font-size:10px;">+</span>
+                <span class="m-pill is-neutral" style="font-size:10px;">Claude ▾</span>
+                <span class="m-pill is-neutral" style="font-size:10px;">High ▾</span>
+                <span class="m-pill is-neutral" style="font-size:10px;">History</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="font-size:11.5px;color:var(--text-secondary);display:flex;justify-content:space-between;">
+          <span><strong>Editable controls:</strong> CLI, Model, Effort, Memory, Activity</span>
+          <span class="mono" style="color:var(--text-dim);">/api/events</span>
+        </div>
+      </div>
+
+      <!-- RIGHT: Office Mode -->
+      <div class="coex-col" style="border-color:var(--accent-border);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div>
+            <div style="font-size:15px;font-weight:720;">Mode B · Office (<code>h-mesh</code>)</div>
+            <div style="font-size:12px;color:var(--text-muted);"><code>connection.kind === "office"</code> · Landing = persistent <strong>lead</strong> direct chat</div>
+          </div>
+          <span class="m-pill is-working">Office shell</span>
+        </div>
+
+        <div class="coex-mini-frame">
+          <div style="width:170px;background:var(--bg-rail);border-right:1px solid var(--border);padding:10px;display:flex;flex-direction:column;gap:7px;">
+            <div class="hnet-brand-lockup" style="transform:scale(0.82);transform-origin:left center;"><span data-brand="hnet-pill"></span></div>
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text-dim);">Office</div>
+            <div style="display:flex;flex-direction:column;gap:3px;font-size:11px;">
+              <div style="padding:3px 6px;border-radius:6px;color:var(--text-secondary);">Overview</div>
+              <div style="padding:3px 6px;border-radius:6px;color:var(--text-secondary);">Conversations · 4</div>
+              <div style="padding:3px 6px;border-radius:6px;color:var(--text-secondary);">Ticket Board · 6</div>
+              <div style="padding:3px 6px;border-radius:6px;color:var(--warn-text);">Alerts · 2</div>
+            </div>
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text-dim);margin-top:2px;">Agents (3)</div>
+            <div style="display:flex;flex-direction:column;gap:4px;font-size:11px;">
+              <div style="display:flex;align-items:center;gap:5px;padding:4px 6px;border-radius:6px;background:var(--accent-soft);border:1px solid var(--accent-border);"><span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="18" data-face="0"></span><strong>lead</strong><span class="roster-lead-tag" style="margin-left:auto;">Lead</span></div>
+              <div style="display:flex;align-items:center;gap:5px;padding:3px 6px;"><span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="18" data-face="0"></span><span>coder</span></div>
+              <div style="display:flex;align-items:center;gap:5px;padding:3px 6px;"><span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="18" data-face="0"></span><span>reviewer</span></div>
+            </div>
+          </div>
+          <div style="flex:1;display:flex;flex-direction:column;min-width:0;">
+            <div style="height:38px;border-bottom:1px solid var(--border);padding:0 12px;display:flex;align-items:center;justify-content:space-between;background:var(--bg-glass);">
+              <span style="font-size:12px;font-weight:680;">lead <span class="roster-lead-tag">Lead</span></span>
+              <span class="gel-chip" style="height:22px;font-size:10.5px;padding:0 8px;"><span class="gel-dot"></span>Working · 4 pills</span>
+            </div>
+            <div style="flex:1;padding:12px;display:flex;flex-direction:column;gap:9px;">
+              <div class="msg-user-row"><div class="msg-user-bubble" style="font-size:11.5px;padding:7px 11px;">Check coder’s CSV patch (#t-41a9)</div></div>
+              <div class="tool-group-card">
+                <div class="tool-group-head" style="padding:5px 9px;font-size:11px;"><span>Same Transcript + Tool Card + Diff Card</span></div>
+              </div>
+              <div class="diff-card">
+                <div class="diff-head" style="padding:5px 9px;"><span class="mono" style="font-size:11px;">scripts/report.py</span><span class="m-pill is-idle" style="font-size:9.5px;padding:0 5px;">+5 / -1</span></div>
+              </div>
+            </div>
+            <div style="padding:8px 12px;border-top:1px solid var(--border);background:var(--bg-glass);">
+              <div class="composer-capsule" style="padding:4px 6px 4px 10px;border-radius:10px;"><span style="font-size:11.5px;color:var(--text-muted);flex:1;">Message lead…</span><span class="m-pill is-working" style="font-size:9.5px;">↑</span></div>
+              <div style="display:flex;gap:5px;margin-top:6px;">
+                <span class="m-pill is-neutral" style="font-size:10px;">+</span>
+                <span class="m-pill is-neutral" style="font-size:10px;">Claude 🔒</span>
+                <span class="m-pill is-neutral" style="font-size:10px;">High 🔒</span>
+                <span class="m-pill is-neutral" style="font-size:10px;">History</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="font-size:11.5px;color:var(--text-secondary);display:flex;justify-content:space-between;">
+          <span><strong>Capability-gated Admin:</strong> Hire/Retire/Pause/Coops if granted · Offices/audit CLI-only</span>
+          <span class="mono" style="color:var(--text-dim);">/api/connections/office/</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="coex-shared-bar">
+      <div style="font-size:12.5px;font-weight:700;">100% Shared Core Modules</div>
+      <div class="coex-chip-row">
+        <span class="m-pill is-working">ChatStage &amp; Transcript</span>
+        <span class="m-pill is-working">GroupedToolCard</span>
+        <span class="m-pill is-working">UnifiedDiffCard</span>
+        <span class="m-pill is-working">ActivityBottle (12 pills)</span>
+        <span class="m-pill is-working">Hybrid Pills (.gel / .matte)</span>
+        <span class="m-pill is-working">Composer + QuickRow</span>
+        <span class="m-pill is-working">Date-Grouped History</span>
+        <span class="m-pill is-idle">H-Network BrandMarks</span>
+      </div>
+    </div>
+  </div>
+  <script src="./pills.js"></script>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      document.documentElement.setAttribute("data-theme", params.get("theme") || "dark");
+      window.OfficePills.hydrate();
+    })();
+  </script>
+</body>
+</html>

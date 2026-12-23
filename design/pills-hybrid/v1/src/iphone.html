@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>h-ui Pill Hybrid — iPhone Chat + Status Sheet (Before / After)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-dark mode-after">
+  <div id="mount"></div>
+  <script src="hybrid-pills.js"></script>
+  <script>
+  (function () {
+    var p = new URLSearchParams(window.location.search);
+    var theme = p.get("theme") || "dark";
+    var mode = p.get("mode") || "after";
+    document.body.className = (theme === "light" ? "theme-light" : "theme-dark") + " mode-" + mode;
+    var HP = window.HybridPill;
+    var gMode = mode === "after" ? "gel" : "flat";
+
+    var recallSegs = "";
+    for (var i = 0; i < 16; i++) recallSegs += '<span class="rm-seg' + (i < 6 ? ' is-on' : '') + '"></span>';
+
+    document.getElementById("mount").innerHTML =
+      '<div class="pair-canvas">' +
+        /* LEFT PHONE: iPhone Chat */
+        '<div class="iphone-frame">' +
+          '<div class="ios-sb"><span>9:41</span><div class="island"></div><span style="font-size:12px">5G · 98%</span></div>' +
+          '<header class="ios-nav">' +
+            '<span class="ios-circ">☰</span>' +
+            '<div style="text-align:center;line-height:1.15">' +
+              '<div style="display:inline-flex;align-items:center;gap:6px;font-size:14.5px;font-weight:700">' + HP.pill({ mode: gMode, cli: "claude", state: "working", width: 26 }) + '<span>h-agent</span></div>' +
+              '<div style="font-size:10.5px;color:var(--accent-text);font-weight:600">Working · 4 pills</div>' +
+            '</div>' +
+            '<span class="ios-circ">◷</span>' +
+          '</header>' +
+          '<div class="ios-body">' +
+            '<div class="user-bubble" style="max-width:288px;font-size:13px">Audit CSP headers and check SwiftUI pill tokens.</div>' +
+            '<div style="display:flex;align-items:center;gap:7px">' +
+              HP.pill({ mode: gMode, cli: "claude", state: "working", width: 26 }) +
+              '<strong style="font-size:13px">h-agent · Claude</strong>' +
+              '<span class="matte-pill t-blue">4 pills ›</span>' +
+            '</div>' +
+            '<p style="margin:0;font-size:13px;line-height:1.48;color:var(--text-1)">All gates pass under <span class="mono" style="font-size:11.5px">default-src \'self\'</span>. Hero pills use <strong>Gel</strong>; table &amp; list pills use <strong>Matte</strong>.</p>' +
+            '<article class="native-card">' +
+              '<div class="native-card-h"><span class="mono" style="font-size:11px">swift · Pill.swift</span><span class="matte-pill t-neutral">Copy</span></div>' +
+              '<pre class="native-pre" style="font-size:10.5px"><span style="color:var(--syn-kw)">enum</span> <span style="color:var(--syn-type)">PillMaterial</span> { <span style="color:var(--syn-kw)">case</span> gel, matte }</pre>' +
+            '</article>' +
+            '<article class="native-card">' +
+              '<div class="native-card-h"><span>Readiness</span><span class="matte-pill t-green">In chat</span></div>' +
+              '<table class="ntbl" style="font-size:11.5px"><tbody>' +
+                '<tr><td>Strict CSP</td><td style="text-align:right"><span class="matte-pill t-green"><span class="matte-dot" style="--dc:var(--green)"></span>Ready</span></td></tr>' +
+                '<tr><td>Activity Bottle</td><td style="text-align:right"><span class="matte-pill t-blue"><span class="matte-dot" style="--dc:var(--accent)"></span>4 / 12</span></td></tr>' +
+                '<tr><td>Lint tool</td><td style="text-align:right"><span class="matte-pill t-red"><span class="matte-dot" style="--dc:var(--red)"></span>Failed</span></td></tr>' +
+              '</tbody></table>' +
+            '</article>' +
+          '</div>' +
+          '<footer class="mac-composer" style="padding:8px 12px 16px">' +
+            '<div class="comp-strip" style="font-size:11px">' +
+              '<span class="comp-strip-pills">' +
+                HP.pill({ mode: gMode, cli: "claude", state: "done", width: 16 }) +
+                HP.pill({ mode: gMode, cli: "claude", state: "failed", width: 16 }) +
+                HP.pill({ mode: gMode, cli: "claude", state: "working", width: 16 }) +
+                '<span style="margin-left:5px">Working · 4/12</span>' +
+              '</span>' +
+              '<span style="color:var(--red);font-weight:600">Stop</span>' +
+            '</div>' +
+            '<div class="comp-row"><div class="comp-field" style="border-radius:18px;height:36px"><span>Ask h-agent…</span></div><span class="send-btn" style="width:34px;height:34px">↑</span></div>' +
+          '</footer>' +
+        '</div>' +
+
+        /* RIGHT PHONE: iPhone Status Sheet (Gel Mascot + Bottle, Matte Recall & Controls) */
+        '<div class="iphone-frame">' +
+          '<div class="ios-sb"><span>9:41</span><div class="island"></div><span style="font-size:12px">5G · 98%</span></div>' +
+          '<div class="ios-sheet-shell">' +
+            '<div class="grabber"></div>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;padding:2px 2px 4px">' +
+              '<span style="font-size:12px;color:var(--text-3)">' + (mode === "after" ? "Hybrid Gel + Matte" : "Baseline") + '</span>' +
+              '<strong style="font-size:15.5px">h-agent · demo</strong>' +
+              '<span style="color:var(--accent);font-weight:600;font-size:14.5px">Done</span>' +
+            '</div>' +
+
+            /* Gel Hero Card */
+            '<div class="sb-card" style="background:var(--card-bg);flex-direction:row;align-items:center;gap:12px;padding:12px">' +
+              HP.pill({ mode: gMode, cli: "claude", state: "working", width: 58 }) +
+              '<div><div style="font-size:15px;font-weight:700">h-agent</div><div style="font-size:11.5px;color:var(--text-2)">Single session · demo</div><div style="margin-top:5px"><span class="working-chip" style="height:24px;font-size:11px">' + HP.pill({ mode: gMode, cli: "claude", state: "working", width: 18 }) + '<span>Working · 4 pills</span></span></div></div>' +
+            '</div>' +
+
+            /* Gel Activity Bottle */
+            '<div class="sb-card" style="background:var(--card-bg)">' +
+              '<div class="sb-kicker"><span>ACTIVITY BOTTLE (GEL)</span><span class="tabular">4 / 12</span></div>' +
+              '<div class="bottle-chamber">' +
+                '<div class="bottle-step-row is-falling">' + HP.pill({ mode: gMode, cli: "claude", state: "working", width: 22, dampedShadow: true }) + '<span style="flex:1;font-weight:500">04 · Verify CSP headers</span><span style="color:var(--accent-text);font-size:10px">falling</span></div>' +
+                '<div class="bottle-step-row is-failed">' + HP.pill({ mode: gMode, cli: "claude", state: "failed", width: 22, dampedShadow: true }) + '<span style="flex:1;font-weight:500">03 · Lint timeout</span><span style="color:var(--red);font-size:10px">failed</span></div>' +
+                '<div class="bottle-step-row">' + HP.pill({ mode: gMode, cli: "claude", state: "done", width: 22, dampedShadow: true }) + '<span style="flex:1">02 · Read gateway.py</span><span style="color:var(--text-3);font-size:10px">✓</span></div>' +
+                '<div class="bottle-step-row">' + HP.pill({ mode: gMode, cli: "claude", state: "done", width: 22, dampedShadow: true }) + '<span style="flex:1">01 · Input received</span><span style="color:var(--text-3);font-size:10px">✓</span></div>' +
+              '</div>' +
+            '</div>' +
+
+            /* Matte Usage & Recall Segments */
+            '<div class="sb-card" style="background:var(--card-bg)">' +
+              '<div class="sb-kicker"><span>USAGE &amp; RECALL (MATTE)</span><span class="tabular">6 / 64 pills</span></div>' +
+              '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">' +
+                '<div style="padding:7px 9px;border-radius:8px;background:var(--card-inset);border:0.5px solid var(--border)"><div style="font-size:10px;color:var(--text-3)">Last run</div><div style="font-size:12.5px;font-weight:650">9.4k / 2.3k</div></div>' +
+                '<div style="padding:7px 9px;border-radius:8px;background:var(--card-inset);border:0.5px solid var(--border)"><div style="font-size:10px;color:var(--text-3)">Duration</div><div style="font-size:12.5px;font-weight:650">1.12 s</div></div>' +
+              '</div>' +
+              '<div class="recall-meter">' + recallSegs + '</div>' +
+            '</div>' +
+
+            /* Matte Settings Rows */
+            '<div class="sb-card" style="background:var(--card-bg)">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;font-size:13px"><span>CLI</span><span style="display:inline-flex;align-items:center;gap:6px"><span class="matte-dot" style="--dc:var(--claude)"></span>Claude ›</span></div>' +
+              '<div style="height:0.5px;background:var(--border)"></div>' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;font-size:13px"><span>Effort</span><span class="matte-pill t-neutral">High</span></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  })();
+  </script>
+</body>
+</html>

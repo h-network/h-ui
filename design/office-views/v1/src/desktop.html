@@ -1,0 +1,1086 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>h-ui Web Office — Desktop Mockup</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <link rel="stylesheet" href="./office.css" />
+</head>
+<body>
+  <div id="app" class="office-shell"></div>
+  <script src="./pills.js"></script>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      // Views:
+      //   overview | chat | conversations | board | alerts
+      //   admin-roster | admin-hire | admin-coops-showonce | admin-coops-dialogs | nonadmin-settings
+      var view = params.get("view") || "overview";
+      var theme = params.get("theme") || "dark";
+      var compact = params.get("compact") === "1" || window.innerWidth <= 1080;
+      var hasAdmin = params.get("admin") !== "0" && view !== "nonadmin-settings";
+
+      document.documentElement.setAttribute("data-theme", theme);
+      var root = document.getElementById("app");
+      if (compact) root.classList.add("is-compact-1024");
+
+      var ICONS = {
+        overview: '<svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></svg>',
+        feed: '<svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4h11M2.5 8h8.5M2.5 12h6" stroke-linecap="round"/></svg>',
+        board: '<svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="3.5" height="11" rx="1"/><rect x="6.4" y="2.5" width="3.5" height="7.5" rx="1"/><rect x="10.8" y="2.5" width="3.2" height="9.5" rx="1"/></svg>',
+        alerts: '<svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.4 14 13H2L8 2.4Z" stroke-linejoin="round"/><path d="M8 6.4v3M8 11.1h.01" stroke-linecap="round"/></svg>',
+        shield: '<svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2 13 4v3.8c0 3.1-2.1 5.3-5 6.2-2.9-.9-5-3.1-5-6.2V4l5-2Z" stroke-linejoin="round"/></svg>',
+        key: '<svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5.6" cy="8" r="2.8"/><path d="M8.4 8H14M11.6 8v2.2M13.6 8v1.6" stroke-linecap="round"/></svg>',
+        gear: '<svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.4"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9 11 5M5 11l-1.1 1.1" stroke-linecap="round"/></svg>',
+        refresh: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v3h-3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        panel: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10.2 2.5v11"/></svg>',
+        search: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7.2" cy="7.2" r="4.6"/><path d="m10.8 10.8 3 3" stroke-linecap="round"/></svg>',
+        lock: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="7.2" width="9" height="6.8" rx="1.6"/><path d="M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9"/></svg>',
+        send: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        plus: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round"/></svg>',
+        clock: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4" stroke-linecap="round"/></svg>',
+        copy: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6"/></svg>',
+        check: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m3.5 8.2 3 3 6-6.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      };
+
+      function sidebarHTML() {
+        var adminSection = hasAdmin ? (
+          '<div>' +
+            '<div class="nav-section-label"><span>Admin</span><span class="m-pill is-neutral" style="font-size:9px;padding:0 5px;">granted</span></div>' +
+            '<div class="nav-list">' +
+              '<div class="nav-item ' + ((view === "admin-roster" || view === "admin-hire") ? "is-active" : "") + '">' + ICONS.shield + '<span>Agents &amp; Hire</span></div>' +
+              '<div class="nav-item ' + ((view === "admin-coops-showonce" || view === "admin-coops-dialogs") ? "is-active" : "") + '">' + ICONS.key + '<span>Coops</span><span class="nav-count">2</span></div>' +
+            '</div>' +
+          '</div>'
+        ) : '';
+
+        return '' +
+          '<aside class="office-sidebar">' +
+            '<div class="sidebar-top">' +
+              '<div class="hnet-brand-lockup">' +
+                '<span data-brand="hnet-pill"></span>' +
+                '<span class="hnet-brand-sep">·</span>' +
+                '<span class="hnet-brand-prod">h-ui</span>' +
+              '</div>' +
+              '<span class="m-pill is-neutral" style="font-size:10px;padding:1px 6px;">office</span>' +
+            '</div>' +
+            '<div class="office-badge-row">' +
+              '<div class="office-ident">' +
+                '<div class="office-name">lab-office</div>' +
+                '<div class="office-sub"><span class="sse-dot"></span>SSE live · 3 agents</div>' +
+              '</div>' +
+              '<span class="m-pill is-working"><span class="dot-sm dot-working"></span>2 active</span>' +
+            '</div>' +
+            '<div class="sidebar-scroll">' +
+              '<div>' +
+                '<div class="nav-section-label"><span>Office</span></div>' +
+                '<div class="nav-list">' +
+                  '<div class="nav-item ' + (view === "overview" ? "is-active" : "") + '">' + ICONS.overview + '<span>Overview</span></div>' +
+                  '<div class="nav-item ' + (view === "conversations" ? "is-active" : "") + '">' + ICONS.feed + '<span>Conversations</span><span class="nav-count">4</span></div>' +
+                  '<div class="nav-item ' + (view === "board" ? "is-active" : "") + '">' + ICONS.board + '<span>Ticket Board</span><span class="nav-count">6</span></div>' +
+                  '<div class="nav-item ' + (view === "alerts" ? "is-active" : "") + '">' + ICONS.alerts + '<span>Alerts</span><span class="nav-count is-danger">2</span></div>' +
+                '</div>' +
+              '</div>' +
+              '<div>' +
+                '<div class="nav-section-label"><span>Agents</span>' + (hasAdmin ? '<span style="color:var(--accent-text);font-weight:700;text-transform:none;letter-spacing:0;">+ Hire</span>' : '<span>3</span>') + '</div>' +
+                '<div class="nav-list">' +
+                  '<div class="roster-item ' + (view === "chat" ? "is-active" : "") + '">' +
+                    '<span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="28" data-face="0"></span>' +
+                    '<div class="roster-meta">' +
+                      '<div class="roster-head"><span class="roster-name">lead</span><span class="roster-lead-tag">Lead</span></div>' +
+                      '<div class="roster-sub">claude · working · 4 pills</div>' +
+                    '</div>' +
+                    '<span class="m-pill is-working" style="font-size:10px;padding:1px 6px;">working</span>' +
+                  '</div>' +
+                  '<div class="roster-item">' +
+                    '<span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="28" data-face="0"></span>' +
+                    '<div class="roster-meta">' +
+                      '<div class="roster-head"><span class="roster-name">coder</span></div>' +
+                      '<div class="roster-sub">codex · CSV export script</div>' +
+                    '</div>' +
+                    '<span class="m-pill is-working" style="font-size:10px;padding:1px 6px;">working</span>' +
+                  '</div>' +
+                  '<div class="roster-item">' +
+                    '<span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="28" data-face="0"></span>' +
+                    '<div class="roster-meta">' +
+                      '<div class="roster-head"><span class="roster-name">reviewer</span></div>' +
+                      '<div class="roster-sub">agy · stalled 14m</div>' +
+                    '</div>' +
+                    '<span class="m-pill is-stalled" style="font-size:10px;padding:1px 6px;">stalled</span>' +
+                  '</div>' +
+                  (view === "admin-hire" ? (
+                    '<div class="roster-item" style="border-style:dashed;border-color:var(--accent-border);background:var(--accent-soft);">' +
+                      '<span data-pill data-cli="codex" data-state="paused" data-mode="matte" data-w="28" data-face="0"></span>' +
+                      '<div class="roster-meta">' +
+                        '<div class="roster-head"><span class="roster-name">qa-runner</span></div>' +
+                        '<div class="roster-sub">Queued: waiting for host…</div>' +
+                      '</div>' +
+                      '<span class="m-pill is-queued" style="font-size:10px;padding:1px 6px;">queued</span>' +
+                    '</div>'
+                  ) : '') +
+                '</div>' +
+              '</div>' +
+              adminSection +
+              '<div style="margin-top:auto;">' +
+                '<div class="nav-list">' +
+                  '<div class="nav-item ' + (view === "nonadmin-settings" ? "is-active" : "") + '">' + ICONS.gear + '<span>Settings</span></div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="sidebar-footer">' +
+              '<span class="sidebar-footer-note"><span data-brand="hnet-glyph" style="width:18px;height:18px;display:inline-flex;"></span><span>h-mesh · ' + (hasAdmin ? 'admin token' : 'operator token') + '</span></span>' +
+              '<span class="mono" style="font-size:10.5px;">' + (theme === "dark" ? "Dark" : "Light") + '</span>' +
+            '</div>' +
+          '</aside>';
+      }
+
+      function overviewStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Office Overview <span class="m-pill is-idle"><span class="dot-sm dot-idle"></span>Stream synced</span></div>' +
+                '<div class="tb-subtitle">lab-office · Default landing opens direct chat with persistent lead</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<button class="tb-btn">Broadcast to all</button>' +
+              '<button class="tb-btn is-primary">Open lead chat</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body">' +
+            '<div class="stage-scroll">' +
+              '<div class="overview-wrap">' +
+                '<div class="kpi-strip">' +
+                  '<div class="kpi-card">' +
+                    '<div class="kpi-label">Colleagues</div>' +
+                    '<div class="kpi-val">3 <span class="m-pill is-working">2 working</span></div>' +
+                    '<div class="kpi-foot">lead (persistent), coder, reviewer</div>' +
+                  '</div>' +
+                  '<div class="kpi-card">' +
+                    '<div class="kpi-label">Active Tickets</div>' +
+                    '<div class="kpi-val">3 <span class="m-pill is-hold">1 on hold</span></div>' +
+                    '<div class="kpi-foot">Per-agent boards · polled 6s ago</div>' +
+                  '</div>' +
+                  '<div class="kpi-card">' +
+                    '<div class="kpi-label">Watchdog Alerts</div>' +
+                    '<div class="kpi-val" style="color:var(--warn-text);">1 <span class="m-pill is-stalled">stalled</span></div>' +
+                    '<div class="kpi-foot">reviewer · 14m without output</div>' +
+                  '</div>' +
+                  '<div class="kpi-card">' +
+                    '<div class="kpi-label">Deliveries (1h)</div>' +
+                    '<div class="kpi-val">26 <span class="m-pill is-failed">1 failed</span></div>' +
+                    '<div class="kpi-foot">Journaled custody · read-only</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="section-bar">' +
+                  '<div class="section-h">Colleagues</div>' +
+                  '<span style="font-size:11.5px;color:var(--text-muted);">Click any colleague to open direct chat · Config is read-only in h-mesh</span>' +
+                '</div>' +
+                '<div class="agent-grid">' +
+                  '<div class="agent-card">' +
+                    '<div class="agent-card-top">' +
+                      '<span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="44"></span>' +
+                      '<div>' +
+                        '<div class="agent-card-title">lead <span class="roster-lead-tag">Lead</span></div>' +
+                        '<div class="agent-card-sub">claude · opus-4 · high</div>' +
+                      '</div>' +
+                      '<span class="m-pill is-working" style="margin-left:auto;">working</span>' +
+                    '</div>' +
+                    '<div class="agent-ticket-box">' +
+                      '<div class="agent-ticket-label"><span>Doing · #t-40f1</span><span class="m-pill is-doing" style="font-size:10px;padding:0 6px;">doing</span></div>' +
+                      '<div class="agent-ticket-title">Review CSV export PR &amp; coordinate release</div>' +
+                    '</div>' +
+                    '<div class="agent-live-line"><span class="gel-dot"></span>Running 4 tool steps · inspecting <code>report.py</code> diff</div>' +
+                    '<div class="agent-card-actions">' +
+                      '<span class="mono" style="font-size:11px;color:var(--text-dim);">last activity 4s ago</span>' +
+                      '<button class="tb-btn is-active">Open chat →</button>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="agent-card">' +
+                    '<div class="agent-card-top">' +
+                      '<span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="44"></span>' +
+                      '<div>' +
+                        '<div class="agent-card-title">coder</div>' +
+                        '<div class="agent-card-sub">codex · gpt-5-codex · med</div>' +
+                      '</div>' +
+                      '<span class="m-pill is-working" style="margin-left:auto;">working</span>' +
+                    '</div>' +
+                    '<div class="agent-ticket-box">' +
+                      '<div class="agent-ticket-label"><span>Doing · #t-41a9</span><span class="m-pill is-doing" style="font-size:10px;padding:0 6px;">doing</span></div>' +
+                      '<div class="agent-ticket-title">Add CSV export to the report script</div>' +
+                    '</div>' +
+                    '<div class="agent-live-line"><span class="dot-sm dot-working"></span>Running pytest on <code>tests/test_report_csv.py</code></div>' +
+                    '<div class="agent-card-actions">' +
+                      '<span class="mono" style="font-size:11px;color:var(--text-dim);">1 hold · 1 todo</span>' +
+                      '<button class="tb-btn">Open chat →</button>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="agent-card is-stalled">' +
+                    '<div class="agent-card-top">' +
+                      '<span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="44"></span>' +
+                      '<div>' +
+                        '<div class="agent-card-title">reviewer</div>' +
+                        '<div class="agent-card-sub">agy · gemini-2.5-pro · high</div>' +
+                      '</div>' +
+                      '<span class="m-pill is-stalled" style="margin-left:auto;">stalled</span>' +
+                    '</div>' +
+                    '<div class="agent-ticket-box">' +
+                      '<div class="agent-ticket-label"><span>Doing · #t-42d0</span><span class="m-pill is-stalled" style="font-size:10px;padding:0 6px;">stalled 14m</span></div>' +
+                      '<div class="agent-ticket-title">Verify RFC 4180 quoting edge cases</div>' +
+                    '</div>' +
+                    '<div class="agent-live-line"><span class="dot-sm dot-stalled"></span>Watchdog #wd-8841 · no output since 14:12 UTC</div>' +
+                    '<div class="agent-card-actions">' +
+                      '<span class="mono" style="font-size:11px;color:var(--warn-text);">alert active</span>' +
+                      '<button class="tb-btn">Inspect →</button>' +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="overview-two-col">' +
+                  '<div class="panel-card">' +
+                    '<div class="section-bar" style="margin-bottom:6px;">' +
+                      '<div class="section-h">Recent Handoffs</div>' +
+                      '<span class="m-pill is-neutral" style="font-size:10px;">Loaded messages only</span>' +
+                    '</div>' +
+                    '<div class="feed-mini-row">' +
+                      '<span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="26" data-face="0"></span>' +
+                      '<div style="flex:1;min-width:0;">' +
+                        '<div class="feed-mini-head"><span>coder → lead</span><span class="m-pill is-delivered" style="font-size:10px;padding:0 6px;">delivered</span><span class="msg-ts" style="margin-left:auto;">2m ago</span></div>' +
+                        '<div class="feed-mini-text">Pushed CSV writer with <code>csv.QUOTE_MINIMAL</code> + 9 unit tests. Ready for review on #t-41a9.</div>' +
+                      '</div>' +
+                    '</div>' +
+                    '<div class="feed-mini-row">' +
+                      '<span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="26" data-face="0"></span>' +
+                      '<div style="flex:1;min-width:0;">' +
+                        '<div class="feed-mini-head"><span>lead → reviewer</span><span class="m-pill is-failed" style="font-size:10px;padding:0 6px;">failed</span><span class="msg-ts" style="margin-left:auto;">14m ago</span></div>' +
+                        '<div class="feed-mini-text">Please verify embedded newlines &amp; doubled quotes against RFC 4180 fixtures.</div>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="panel-card">' +
+                    '<div class="section-bar" style="margin-bottom:6px;">' +
+                      '<div class="section-h">Watchdog &amp; Custody</div>' +
+                      '<span class="m-pill is-alert" style="font-size:10px;">2 items</span>' +
+                    '</div>' +
+                    '<div class="feed-mini-row">' +
+                      '<div style="flex:1;min-width:0;">' +
+                        '<div class="feed-mini-head"><span class="m-pill is-stalled" style="font-size:10px;padding:0 6px;">wd-8841</span><span>reviewer stalled 14m</span></div>' +
+                        '<div class="feed-mini-text">No tool or text delta received while ticket #t-42d0 is doing.</div>' +
+                      '</div>' +
+                    '</div>' +
+                    '<div class="feed-mini-row">' +
+                      '<div style="flex:1;min-width:0;">' +
+                        '<div class="feed-mini-head"><span class="m-pill is-failed" style="font-size:10px;padding:0 6px;">dlv-9012</span><span>lead → reviewer failed</span></div>' +
+                        '<div class="feed-mini-text">Read-only dead letter · resend from chat if needed.</div>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      function chatStage() {
+        var showInspector = !compact;
+        var bottleHTML = '';
+        for (var i = 0; i < 12; i++) {
+          if (i < 3) {
+            bottleHTML += '<div class="bottle-slot is-filled"><span data-pill data-cli="claude" data-state="done" data-mode="gel" data-w="28" data-face="0"></span></div>';
+          } else if (i === 3) {
+            bottleHTML += '<div class="bottle-slot is-filled"><span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="28" data-face="0"></span></div>';
+          } else {
+            bottleHTML += '<div class="bottle-slot"></div>';
+          }
+        }
+
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="34"></span>' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">lead <span class="roster-lead-tag">Lead</span> <span class="gel-chip"><span class="gel-dot"></span>Working · 4 pills</span></div>' +
+                '<div class="tb-subtitle">Direct chat · default landing view · claude / opus-4 (read-only)</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<button class="tb-btn">Pause</button>' +
+              '<button class="tb-btn" style="color:var(--danger-text);border-color:var(--danger-border);background:var(--danger-soft);">Stop run</button>' +
+              '<button class="tb-btn tb-icon-btn ' + (showInspector ? "is-active" : "") + '" title="Toggle Inspector">' + ICONS.panel + '</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body">' +
+            '<div class="chat-stage-wrap">' +
+              '<div class="transcript-scroll">' +
+                '<div class="transcript-measure">' +
+                  '<div class="msg-user-row">' +
+                    '<div class="msg-user-bubble">Check coder’s CSV export patch on <strong>#t-41a9</strong> and let me know if BOM handling should stay on hold.</div>' +
+                  '</div>' +
+                  '<div class="msg-agent-row">' +
+                    '<span data-pill data-cli="claude" data-state="working" data-mode="gel" data-w="34"></span>' +
+                    '<div class="msg-agent-body">' +
+                      '<div class="msg-agent-head">' +
+                        '<span class="msg-agent-name">lead</span>' +
+                        '<span class="m-pill is-delivered" style="font-size:10px;padding:1px 6px;">delivered</span>' +
+                        '<span class="msg-ts">14:26 UTC · #m-918a</span>' +
+                      '</div>' +
+                      '<div class="tool-group-card">' +
+                        '<div class="tool-group-head">' +
+                          '<span>4 tool steps · 3 settled, 1 running</span>' +
+                          '<span class="m-pill is-working" style="font-size:10px;padding:1px 7px;">Grouped activity</span>' +
+                        '</div>' +
+                        '<div class="tool-group-list">' +
+                          '<div class="tool-step-row"><span class="dot-sm dot-idle"></span><span class="tool-step-cmd">read scripts/report.py</span><span class="tool-step-dur">180ms</span></div>' +
+                          '<div class="tool-step-row"><span class="dot-sm dot-idle"></span><span class="tool-step-cmd">git diff coder/csv-export -- scripts/report.py</span><span class="tool-step-dur">240ms</span></div>' +
+                          '<div class="tool-step-row"><span class="dot-sm dot-idle"></span><span class="tool-step-cmd">pytest tests/test_report_csv.py -q</span><span class="tool-step-dur">1.4s</span></div>' +
+                          '<div class="tool-step-row"><span class="dot-sm dot-working"></span><span class="tool-step-cmd">checking reviewer stall (#wd-8841)…</span><span class="tool-step-dur">live</span></div>' +
+                        '</div>' +
+                      '</div>' +
+                      '<div class="msg-prose"><strong>coder</strong>’s patch for <code>Add CSV export to the report script</code> passes all 9 tests cleanly and streams rows without loading full reports into RAM. Keep <strong>#t-3e02</strong> (UTF-8 BOM for Excel) on <code>hold</code> until we confirm whether downstream cron parsers reject a leading BOM.</div>' +
+                      '<div class="diff-card">' +
+                        '<div class="diff-head">' +
+                          '<div class="diff-file"><span>scripts/report.py</span><span class="m-pill is-neutral" style="font-size:10px;">diff</span></div>' +
+                          '<div style="display:flex;align-items:center;gap:6px;">' +
+                            '<span class="m-pill is-idle" style="font-size:10px;">+5</span>' +
+                            '<span class="m-pill is-failed" style="font-size:10px;">-1</span>' +
+                            '<span class="tb-btn" style="height:23px;font-size:11px;">Copy Patch</span>' +
+                          '</div>' +
+                        '</div>' +
+                        '<div class="diff-lines">' +
+                          '<div class="diff-line is-ctx"><span class="diff-ln">41</span><span class="diff-ln">41</span><span class="diff-sig"> </span><span>def write_report(rows, out_path, fmt="json"):</span></div>' +
+                          '<div class="diff-line is-del"><span class="diff-ln">42</span><span class="diff-ln"></span><span class="diff-sig">-</span><span>    return write_json(rows, out_path)</span></div>' +
+                          '<div class="diff-line is-add"><span class="diff-ln"></span><span class="diff-ln">42</span><span class="diff-sig">+</span><span>    if fmt == "csv":</span></div>' +
+                          '<div class="diff-line is-add"><span class="diff-ln"></span><span class="diff-ln">43</span><span class="diff-sig">+</span><span>        with open(out_path, "w", newline="", encoding="utf-8") as fh:</span></div>' +
+                          '<div class="diff-line is-add"><span class="diff-ln"></span><span class="diff-ln">44</span><span class="diff-sig">+</span><span>            writer = csv.DictWriter(fh, fieldnames=FIELDS)</span></div>' +
+                          '<div class="diff-line is-add"><span class="diff-ln"></span><span class="diff-ln">45</span><span class="diff-sig">+</span><span>            writer.writeheader(); writer.writerows(rows)</span></div>' +
+                          '<div class="diff-line is-add"><span class="diff-ln"></span><span class="diff-ln">46</span><span class="diff-sig">+</span><span>        return out_path</span></div>' +
+                        '</div>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="composer-dock">' +
+                '<div class="composer-measure">' +
+                  '<div class="composer-strip">' +
+                    '<span style="display:inline-flex;align-items:center;gap:7px;"><span class="gel-dot"></span>lead is running step 4/12 · <code>check reviewer status</code></span>' +
+                    '<span class="mono" style="font-size:11px;color:var(--text-muted);">4 pills</span>' +
+                  '</div>' +
+                  '<div class="composer-capsule">' +
+                    '<div class="composer-input-placeholder">Message lead… (Enter to send, Shift+Enter for newline)</div>' +
+                    '<button class="composer-send-btn">' + ICONS.send + '</button>' +
+                  '</div>' +
+                  '<div class="composer-quick-row">' +
+                    '<span class="cq-chip is-icon-only" title="Attachments coming soon">' + ICONS.plus + '</span>' +
+                    '<span class="cq-chip is-readonly"><span class="cq-cli-dot"></span>Claude ' + ICONS.lock + '</span>' +
+                    '<span class="cq-chip is-readonly">Effort: High ' + ICONS.lock + '</span>' +
+                    '<span class="cq-chip">' + ICONS.clock + ' History</span>' +
+                    '<span class="cq-hint-right">Agent config is read-only in h-mesh · same composer row as single-agent</span>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            (showInspector ? (
+              '<aside class="inspector-col">' +
+                '<div class="insp-tabs">' +
+                  '<div class="insp-tab is-active">Agent</div>' +
+                  '<div class="insp-tab">History</div>' +
+                  '<div class="insp-tab">Tickets (2)</div>' +
+                '</div>' +
+                '<div class="insp-scroll">' +
+                  '<div class="insp-card">' +
+                    '<div class="insp-card-head"><span>Activity Bottle</span><span class="mono">4 / 12</span></div>' +
+                    '<div class="bottle-grid">' + bottleHTML + '</div>' +
+                  '</div>' +
+                  '<div class="insp-card">' +
+                    '<div class="insp-card-head"><span>Colleague Config</span><span class="m-pill is-neutral" style="font-size:9.5px;">read-only</span></div>' +
+                    '<div class="kv-list">' +
+                      '<div class="kv-row"><span class="kv-k">Role</span><span class="kv-v">persistent lead</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">CLI / Provider</span><span class="kv-v">claude / anthropic</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">Model / Effort</span><span class="kv-v">opus-4 · high</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">Since</span><span class="kv-v">13:40 UTC (46m)</span></div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="insp-card">' +
+                    '<div class="insp-card-head"><span>Active Ticket</span><span class="m-pill is-doing" style="font-size:9.5px;">doing</span></div>' +
+                    '<div style="font-size:12.5px;font-weight:640;margin-bottom:5px;">Review CSV export PR &amp; coordinate release</div>' +
+                    '<div style="font-size:11.5px;color:var(--text-muted);line-height:1.45;">#t-40f1 · Linked to coder #t-41a9. Waiting on RFC 4180 quoting check.</div>' +
+                  '</div>' +
+                '</div>' +
+              '</aside>'
+            ) : '') +
+          '</div>';
+      }
+
+      function conversationsStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Conversations <span class="m-pill is-neutral">Agent-to-agent · client-grouped</span></div>' +
+                '<div class="tb-subtitle">Grouped by participant pair + in_reply_to / correlation_id · No named rooms or read receipts</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<span class="m-pill is-hold">Loaded messages only (last 200)</span>' +
+              '<button class="tb-btn">Load older</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body">' +
+            '<div class="stage-scroll">' +
+              '<div class="scope-banner">' +
+                '<div class="search-box">' + ICONS.search + '<span>Filter loaded messages (e.g. CSV, #t-41a9, coder)…</span></div>' +
+                '<div style="display:flex;align-items:center;gap:6px;">' +
+                  '<span class="m-pill is-working">All (4)</span>' +
+                  '<span class="m-pill is-neutral">Agent-to-agent (3)</span>' +
+                  '<span class="m-pill is-failed">Failed custody (1)</span>' +
+                '</div>' +
+              '</div>' +
+
+              '<div class="thread-card is-selected">' +
+                '<div class="thread-head">' +
+                  '<div class="thread-participants">' +
+                    '<span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="24" data-face="0"></span>' +
+                    '<span>lead ↔ coder</span>' +
+                    '<span class="m-pill is-neutral" style="font-size:10px;">3 msgs</span>' +
+                  '</div>' +
+                  '<div style="display:flex;align-items:center;gap:6px;">' +
+                    '<span class="m-pill is-delivered">delivered</span>' +
+                    '<span class="msg-ts">14:24 UTC</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="thread-meta-row"><span>corr: csv-export-41a9</span><span>·</span><span>in_reply_to: #m-914c</span><span>·</span><span>stream: s-04</span></div>' +
+                '<div class="thread-excerpt"><strong>coder:</strong> Implemented <code>--format csv</code> in <code>scripts/report.py</code> with <code>csv.DictWriter</code> and 9 unit tests. Leaving UTF-8 BOM ticket <code>#t-3e02</code> on <code>hold</code> pending your schema decision.</div>' +
+                '<div class="thread-reply-indent"><strong>lead:</strong> Diff looks clean and streaming memory stays flat. Hold BOM until reviewer confirms RFC 4180 fixtures. <span class="m-pill is-delivered" style="font-size:10px;padding:0 6px;margin-left:4px;">delivered</span></div>' +
+              '</div>' +
+
+              '<div class="thread-card">' +
+                '<div class="thread-head">' +
+                  '<div class="thread-participants">' +
+                    '<span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="24" data-face="0"></span>' +
+                    '<span>lead → reviewer</span>' +
+                    '<span class="m-pill is-neutral" style="font-size:10px;">2 msgs</span>' +
+                  '</div>' +
+                  '<div style="display:flex;align-items:center;gap:6px;">' +
+                    '<span class="m-pill is-failed">failed</span>' +
+                    '<span class="msg-ts">14:12 UTC</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="thread-meta-row"><span>corr: csv-export-41a9</span><span>·</span><span>in_reply_to: #m-908e</span><span>·</span><span>dlv-9012</span></div>' +
+                '<div class="thread-excerpt"><strong>lead:</strong> Can you run the quoting &amp; multiline CSV test matrix on branch <code>coder/csv-export</code>?</div>' +
+              '</div>' +
+
+              '<div class="thread-card">' +
+                '<div class="thread-head">' +
+                  '<div class="thread-participants">' +
+                    '<span class="m-pill is-lead" style="font-size:10px;">Broadcast</span>' +
+                    '<span>operator → all</span>' +
+                    '<span class="m-pill is-neutral" style="font-size:10px;">3 recipients</span>' +
+                  '</div>' +
+                  '<div style="display:flex;align-items:center;gap:6px;">' +
+                    '<span class="m-pill is-queued">2 delivered · 1 queued</span>' +
+                    '<span class="msg-ts">14:05 UTC</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="thread-meta-row"><span>corr: rel-cut-2026</span><span>·</span><span>fan-out: lead, coder, reviewer</span></div>' +
+                '<div class="thread-excerpt"><strong>operator:</strong> Prioritize the CSV export report script before starting new refactors today.</div>' +
+              '</div>' +
+
+              '<div style="display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 0 4px;">' +
+                '<button class="tb-btn">Load older messages (before 13:55 UTC)</button>' +
+                '<span class="mono" style="font-size:11px;color:var(--text-dim);">GET /api/connections/office/conversations?before=184</span>' +
+              '</div>' +
+            '</div>' +
+            (!compact ? (
+              '<aside class="inspector-col">' +
+                '<div class="insp-tabs"><div class="insp-tab is-active">Delivery Lookup</div><div class="insp-tab">Thread Meta</div></div>' +
+                '<div class="insp-scroll">' +
+                  '<div class="insp-card">' +
+                    '<div class="insp-card-head"><span>Delivery Custody Lookup</span><span class="m-pill is-neutral" style="font-size:9.5px;">read-only</span></div>' +
+                    '<div class="form-input is-focus" style="height:30px;font-size:12px;margin-bottom:9px;">' +
+                      '<span class="mono">dlv-9012</span>' +
+                      '<span class="m-pill is-working" style="font-size:10px;padding:0 6px;">Lookup</span>' +
+                    '</div>' +
+                    '<div class="kv-list">' +
+                      '<div class="kv-row"><span class="kv-k">State</span><span class="m-pill is-failed" style="font-size:10px;padding:0 6px;">failed · dead letter</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">Route</span><span class="kv-v">lead → reviewer</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">Queued</span><span class="kv-v">14:12:01 UTC</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">Failed</span><span class="kv-v">14:12:45 UTC</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">Reason</span><span class="kv-v">target stalled</span></div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="insp-card">' +
+                    '<div class="insp-card-head"><span>Selected Thread</span><span class="m-pill is-delivered" style="font-size:9.5px;">delivered</span></div>' +
+                    '<div class="kv-list">' +
+                      '<div class="kv-row"><span class="kv-k">Participants</span><span class="kv-v">lead ↔ coder</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">correlation_id</span><span class="kv-v">csv-export-41a9</span></div>' +
+                      '<div class="kv-row"><span class="kv-k">in_reply_to</span><span class="kv-v">#m-914c</span></div>' +
+                    '</div>' +
+                    '<div style="font-size:11px;color:var(--text-dim);margin-top:8px;">Custody reflects journaled switch delivery only — no read receipts.</div>' +
+                  '</div>' +
+                '</div>' +
+              '</aside>'
+            ) : '') +
+          '</div>';
+      }
+
+      function boardStage() {
+        var detailPanel = '' +
+          '<aside class="inspector-col">' +
+            '<div class="insp-tabs"><div class="insp-tab is-active">Ticket Detail</div><div class="insp-tab">Notes (2)</div></div>' +
+            '<div class="insp-scroll">' +
+              '<div class="insp-card">' +
+                '<div class="insp-card-head"><span class="mono">#t-41a9</span><span class="m-pill is-doing">doing</span></div>' +
+                '<div style="font-size:14px;font-weight:700;margin-bottom:7px;line-height:1.35;">Add CSV export to the report script</div>' +
+                '<div style="font-size:12px;color:var(--text-secondary);line-height:1.48;margin-bottom:10px;">Add <code>--format csv</code> to <code>scripts/report.py</code> using streaming <code>csv.DictWriter</code> with RFC 4180 escaping and unit tests.</div>' +
+                '<div class="kv-list">' +
+                  '<div class="kv-row"><span class="kv-k">Board owner</span><span class="kv-v">coder (per-agent)</span></div>' +
+                  '<div class="kv-row"><span class="kv-k">Created by</span><span class="kv-v">lead</span></div>' +
+                  '<div class="kv-row"><span class="kv-k">Priority</span><span class="kv-v">P1 · high</span></div>' +
+                  '<div class="kv-row"><span class="kv-k">Started</span><span class="kv-v">13:52 UTC</span></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="insp-card">' +
+                '<div class="insp-card-head"><span>Progress Notes</span><span>2</span></div>' +
+                '<div style="font-size:11.8px;color:var(--text-secondary);line-height:1.45;padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:8px;">' +
+                  '<div class="mono" style="font-size:10px;color:var(--text-dim);margin-bottom:2px;">14:22 UTC · coder</div>' +
+                  'Implemented streaming writer &amp; 9 pytest cases. Handed off to lead for review.' +
+                '</div>' +
+                '<div style="font-size:11.8px;color:var(--text-secondary);line-height:1.45;">' +
+                  '<div class="mono" style="font-size:10px;color:var(--text-dim);margin-bottom:2px;">14:04 UTC · coder</div>' +
+                  'Split Excel UTF-8 BOM handling into #t-3e02 (hold) to avoid breaking cron consumers.' +
+                '</div>' +
+              '</div>' +
+              '<div class="insp-card">' +
+                '<div class="insp-card-head"><span>Board Actions</span></div>' +
+                '<div style="display:flex;gap:7px;">' +
+                  '<button class="tb-btn" style="flex:1;justify-content:center;">Hold</button>' +
+                  '<button class="tb-btn is-primary" style="flex:1;justify-content:center;">Mark done</button>' +
+                '</div>' +
+                '<div style="font-size:11px;color:var(--text-dim);margin-top:8px;">Per-agent board only · h-mesh has no cross-agent reassign.</div>' +
+              '</div>' +
+            '</div>' +
+          '</aside>';
+
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Ticket Board <span class="m-pill is-neutral">Per-agent board</span></div>' +
+                '<div class="tb-subtitle">No board SSE events in h-mesh · use manual Refresh (shortcut R) or 20s poll</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<span class="m-pill is-neutral">' + ICONS.clock + ' Polled 6s ago</span>' +
+              '<button class="tb-btn">' + ICONS.refresh + ' Refresh</button>' +
+              '<button class="tb-btn is-primary">+ New ticket</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body" style="position:relative;">' +
+            '<div class="stage-scroll">' +
+              '<div class="board-controls">' +
+                '<div class="agent-switcher">' +
+                  '<div class="agent-sw-btn is-active"><span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="22" data-face="0"></span>coder <span class="m-pill is-neutral" style="font-size:10px;padding:0 6px;">4</span></div>' +
+                  '<div class="agent-sw-btn"><span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="22" data-face="0"></span>lead <span class="m-pill is-neutral" style="font-size:10px;padding:0 6px;">2</span></div>' +
+                  '<div class="agent-sw-btn"><span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="22" data-face="0"></span>reviewer <span class="m-pill is-stalled" style="font-size:10px;padding:0 6px;">1</span></div>' +
+                '</div>' +
+                '<span style="font-size:11.5px;color:var(--text-muted);">Viewing <strong>coder</strong>’s board · No shared backlog</span>' +
+              '</div>' +
+              '<div class="board-lanes">' +
+                '<div class="lane-col">' +
+                  '<div class="lane-head"><span class="m-pill is-todo">todo</span><span class="mono" style="font-size:11px;color:var(--text-dim);">1</span></div>' +
+                  '<div class="ticket-card">' +
+                    '<div class="ticket-id-row"><span>#t-44c1</span><span>P2</span></div>' +
+                    '<div class="ticket-title">Add CLI --delimiter flag to report.py</div>' +
+                    '<div class="ticket-note-preview">Support semicolon &amp; tab output once base CSV PR merges.</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="lane-col">' +
+                  '<div class="lane-head"><span class="m-pill is-doing">doing</span><span class="mono" style="font-size:11px;color:var(--text-dim);">1</span></div>' +
+                  '<div class="ticket-card is-selected">' +
+                    '<div class="ticket-id-row"><span>#t-41a9</span><span>P1</span></div>' +
+                    '<div class="ticket-title">Add CSV export to the report script</div>' +
+                    '<div class="ticket-note-preview">9 pytest cases green · awaiting lead review &amp; quoting verify.</div>' +
+                    '<div style="display:flex;gap:5px;margin-top:2px;"><span class="m-pill is-working" style="font-size:10px;padding:0 6px;">active</span><span class="m-pill is-neutral" style="font-size:10px;padding:0 6px;">2 notes</span></div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="lane-col">' +
+                  '<div class="lane-head"><span class="m-pill is-hold">hold</span><span class="mono" style="font-size:11px;color:var(--text-dim);">1</span></div>' +
+                  '<div class="ticket-card is-hold">' +
+                    '<div class="ticket-id-row"><span>#t-3e02</span><span>P2</span></div>' +
+                    '<div class="ticket-title">Normalize UTF-8 BOM for Excel imports</div>' +
+                    '<div class="ticket-note-preview">Held awaiting lead check on downstream cron CSV parsers.</div>' +
+                    '<div style="display:flex;gap:5px;margin-top:2px;"><span class="m-pill is-hold" style="font-size:10px;padding:0 6px;">held 22m</span></div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="lane-col">' +
+                  '<div class="lane-head"><span class="m-pill is-done">done</span><span class="mono" style="font-size:11px;color:var(--text-dim);">1</span></div>' +
+                  '<div class="ticket-card">' +
+                    '<div class="ticket-id-row"><span>#t-3b18</span><span class="m-pill is-completed" style="font-size:9.5px;padding:0 6px;">completed</span></div>' +
+                    '<div class="ticket-title">Refactor JSON summary serializer</div>' +
+                    '<div class="ticket-note-preview">Extracted shared row iterator reused by CSV exporter.</div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            (compact ? '<div class="inspector-overlay-backdrop">' + detailPanel + '</div>' : detailPanel) +
+          '</div>';
+      }
+
+      function alertsStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Alerts &amp; Deliveries <span class="m-pill is-alert">2 attention items</span></div>' +
+                '<div class="tb-subtitle">Live watchdog alerts via SSE + read-only delivery custody lookup &amp; dead letters</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<div class="search-box" style="width:220px;">' + ICONS.search + '<span>Lookup delivery_id…</span></div>' +
+              '<span class="m-pill is-neutral">Tab badge: (2)</span>' +
+              '<button class="tb-btn">' + ICONS.refresh + ' Resync</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body">' +
+            '<div class="stage-scroll">' +
+              '<div class="overview-wrap">' +
+                '<div class="section-bar">' +
+                  '<div class="section-h">Watchdog Alerts</div>' +
+                  '<span style="font-size:11.5px;color:var(--text-muted);">Stable alert_id · streamed live while tab is open</span>' +
+                '</div>' +
+                '<div class="alert-card">' +
+                  '<div style="display:flex;gap:12px;align-items:flex-start;">' +
+                    '<span data-pill data-cli="agy" data-state="stalled" data-mode="matte" data-w="36"></span>' +
+                    '<div>' +
+                      '<div style="display:flex;align-items:center;gap:7px;margin-bottom:4px;">' +
+                        '<span style="font-weight:700;font-size:13.5px;">reviewer stalled on #t-42d0</span>' +
+                        '<span class="m-pill is-stalled">stalled · 14m</span>' +
+                        '<span class="mono" style="font-size:11px;color:var(--text-dim);">alert_id: wd-8841</span>' +
+                      '</div>' +
+                      '<div style="font-size:12.5px;color:var(--text-secondary);">No run delta or tool output since 14:12 UTC while ticket <em>Verify RFC 4180 quoting edge cases</em> is marked <code>doing</code>.</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div style="display:flex;gap:7px;flex-shrink:0;">' +
+                    '<button class="tb-btn is-active">Open reviewer chat →</button>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="alert-card is-critical">' +
+                  '<div style="display:flex;gap:12px;align-items:flex-start;">' +
+                    '<span data-pill data-cli="claude" data-state="failed" data-mode="matte" data-w="36"></span>' +
+                    '<div>' +
+                      '<div style="display:flex;align-items:center;gap:7px;margin-bottom:4px;">' +
+                        '<span style="font-weight:700;font-size:13.5px;">Delivery failed: lead → reviewer</span>' +
+                        '<span class="m-pill is-failed">dead letter</span>' +
+                        '<span class="mono" style="font-size:11px;color:var(--text-dim);">alert_id: wd-8842</span>' +
+                      '</div>' +
+                      '<div style="font-size:12.5px;color:var(--text-secondary);">Message <code>#m-908e</code> expired after reviewer inbox paused. Dead letters cannot be replayed — send a fresh prompt in chat.</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div style="display:flex;gap:7px;flex-shrink:0;">' +
+                    '<button class="tb-btn">View thread</button>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="section-bar" style="margin-top:6px;">' +
+                  '<div class="section-h">Deliveries &amp; Dead Letters</div>' +
+                  '<span class="m-pill is-neutral">Read-only metadata · No replay</span>' +
+                '</div>' +
+                '<div class="panel-card" style="padding:4px 6px;">' +
+                  '<table class="delivery-table">' +
+                    '<thead><tr><th>Delivery ID</th><th>Route</th><th>State</th><th>Correlation</th><th>Updated</th><th>Note</th></tr></thead>' +
+                    '<tbody>' +
+                      '<tr><td class="mono">dlv-9012</td><td><strong>lead → reviewer</strong></td><td><span class="m-pill is-failed">failed</span></td><td class="mono">csv-export-41a9</td><td class="mono">14:12 UTC</td><td style="color:var(--text-muted);">Dead letter · target stalled</td></tr>' +
+                      '<tr><td class="mono">dlv-9015</td><td><strong>operator → reviewer</strong></td><td><span class="m-pill is-queued">queued</span></td><td class="mono">rel-cut-2026</td><td class="mono">14:05 UTC</td><td style="color:var(--text-muted);">Broadcast fan-out awaiting wake</td></tr>' +
+                      '<tr><td class="mono">dlv-9018</td><td><strong>coder → lead</strong></td><td><span class="m-pill is-delivered">delivered</span></td><td class="mono">csv-export-41a9</td><td class="mono">14:24 UTC</td><td style="color:var(--text-muted);">Accepted into lead inbox</td></tr>' +
+                      '<tr><td class="mono">dlv-9004</td><td><strong>coder → reviewer</strong></td><td><span class="m-pill is-unresolved">unresolved</span></td><td class="mono">fixtures-42d0</td><td class="mono">13:58 UTC</td><td style="color:var(--text-muted);">Relay outcome unknown · inspect before resend</td></tr>' +
+                    '</tbody>' +
+                  '</table>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      /* ---- ADMIN VIEW 1: Roster Row Actions (Pause / Resume / Retire) + Typed-Name Retire Dialog ---- */
+      function adminRosterStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Agents &amp; Lifecycle <span class="m-pill is-lead">Admin granted</span></div>' +
+                '<div class="tb-subtitle">Capability-gated roster lifecycle · lead &amp; infrastructure rows cannot be retired</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<button class="tb-btn is-primary">' + ICONS.plus + ' Hire agent</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body" style="position:relative;">' +
+            '<div class="stage-scroll">' +
+              '<div class="overview-wrap">' +
+                '<div class="section-bar"><div class="section-h">Colleagues</div><span style="font-size:11.5px;color:var(--text-muted);">Pause / Resume / Retire (typed confirmation)</span></div>' +
+                '<div class="panel-card" style="padding:0;">' +
+                  '<div class="admin-table-row">' +
+                    '<div style="display:flex;align-items:center;gap:11px;">' +
+                      '<span data-pill data-cli="claude" data-state="working" data-mode="matte" data-w="34" data-face="0"></span>' +
+                      '<div><div style="font-weight:700;display:flex;align-items:center;gap:6px;">lead <span class="roster-lead-tag">Lead</span> <span class="m-pill is-working" style="font-size:10px;">working</span></div><div class="mono" style="font-size:11px;color:var(--text-muted);">claude · opus-4 · headless · persistent</div></div>' +
+                    '</div>' +
+                    '<div style="display:flex;align-items:center;gap:8px;">' +
+                      '<button class="tb-btn">Pause</button>' +
+                      '<span class="m-pill is-neutral" style="font-size:10.5px;">' + ICONS.lock + ' Protected (no retire)</span>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="admin-table-row">' +
+                    '<div style="display:flex;align-items:center;gap:11px;">' +
+                      '<span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="34" data-face="0"></span>' +
+                      '<div><div style="font-weight:700;display:flex;align-items:center;gap:6px;">coder <span class="m-pill is-working" style="font-size:10px;">working</span></div><div class="mono" style="font-size:11px;color:var(--text-muted);">codex · gpt-5-codex · tmux · effort: medium</div></div>' +
+                    '</div>' +
+                    '<div style="display:flex;align-items:center;gap:8px;">' +
+                      '<button class="tb-btn">Pause</button>' +
+                      '<button class="btn-danger-soft">Retire…</button>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="admin-table-row" style="background:var(--danger-soft);">' +
+                    '<div style="display:flex;align-items:center;gap:11px;">' +
+                      '<span data-pill data-cli="agy" data-state="paused" data-mode="matte" data-w="34" data-face="0"></span>' +
+                      '<div><div style="font-weight:700;display:flex;align-items:center;gap:6px;">reviewer <span class="m-pill is-paused" style="font-size:10px;">paused</span></div><div class="mono" style="font-size:11px;color:var(--text-muted);">agy · gemini-2.5-pro · headless · stalled 14m</div></div>' +
+                    '</div>' +
+                    '<div style="display:flex;align-items:center;gap:8px;">' +
+                      '<button class="tb-btn is-active">Resume</button>' +
+                      '<button class="btn-danger-soft" style="border-width:1.5px;">Retire…</button>' +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="section-bar" style="margin-top:6px;"><div class="section-h">Infrastructure Participants</div><span style="font-size:11.5px;color:var(--text-muted);">System endpoints — never retirable from UI</span></div>' +
+                '<div class="panel-card" style="padding:0;">' +
+                  '<div class="admin-table-row">' +
+                    '<div><div style="font-weight:680;">api <span class="m-pill is-neutral" style="font-size:10px;margin-left:4px;">infrastructure</span></div><div class="mono" style="font-size:11px;color:var(--text-muted);">REST &amp; SSE gateway endpoint</div></div>' +
+                    '<span class="m-pill is-neutral" style="font-size:10.5px;">' + ICONS.lock + ' No retire</span>' +
+                  '</div>' +
+                  '<div class="admin-table-row">' +
+                    '<div><div style="font-weight:680;">telegram <span class="m-pill is-neutral" style="font-size:10px;margin-left:4px;">infrastructure</span></div><div class="mono" style="font-size:11px;color:var(--text-muted);">Operator relay bridge</div></div>' +
+                    '<span class="m-pill is-neutral" style="font-size:10.5px;">' + ICONS.lock + ' No retire</span>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            /* Typed-name Retire Confirmation Modal */
+            '<div class="modal-backdrop">' +
+              '<div class="modal-card">' +
+                '<div class="modal-head">' +
+                  '<div class="modal-title"><span data-pill data-cli="agy" data-state="failed" data-mode="matte" data-w="28" data-face="0"></span>Retire agent “reviewer”?</div>' +
+                  '<span class="m-pill is-failed" style="font-size:10px;">Destructive</span>' +
+                '</div>' +
+                '<div class="modal-body">' +
+                  '<div class="callout-danger">Retiring <strong>reviewer</strong> stops its runtime, archives its inbox, and removes it from the active roster. Open ticket <code>#t-42d0</code> remains on its archived board.</div>' +
+                  '<div class="form-field">' +
+                    '<div class="form-label"><span>Type <code class="mono">reviewer</code> to confirm</span><span class="form-hint" style="color:var(--ok-text);">Exact match</span></div>' +
+                    '<div class="form-input is-danger"><span class="mono">reviewer</span><span style="color:var(--ok-text);">' + ICONS.check + '</span></div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="modal-foot">' +
+                  '<button class="tb-btn">Cancel</button>' +
+                  '<button class="btn-danger">Retire reviewer</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      /* ---- ADMIN VIEW 2: Hire Agent Sheet + Queued Result State ---- */
+      function adminHireStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Agents &amp; Lifecycle <span class="m-pill is-lead">Admin granted</span></div>' +
+                '<div class="tb-subtitle">POST /api/connections/office/admin/hire · No cwd, provider, or account fields</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<button class="tb-btn is-primary">' + ICONS.plus + ' Hire agent</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body" style="position:relative;">' +
+            '<div class="stage-scroll">' +
+              '<div class="overview-wrap">' +
+                '<div class="queue-banner">' +
+                  '<div style="display:flex;align-items:center;gap:10px;">' +
+                    '<span data-pill data-cli="codex" data-state="paused" data-mode="matte" data-w="28" data-face="0"></span>' +
+                    '<div><strong>qa-runner</strong> — <span style="color:var(--accent-text);font-weight:700;">Queued: waiting for the host</span><div style="font-size:11px;color:var(--text-muted);">Will appear live in the roster as soon as host provisioning confirms.</div></div>' +
+                  '</div>' +
+                  '<span class="m-pill is-queued">queued</span>' +
+                '</div>' +
+                '<div class="panel-card" style="padding:0;opacity:0.55;">' +
+                  '<div class="admin-table-row"><div><strong>lead</strong> · claude · headless</div><span class="m-pill is-working">working</span></div>' +
+                  '<div class="admin-table-row"><div><strong>coder</strong> · codex · tmux</div><span class="m-pill is-working">working</span></div>' +
+                  '<div class="admin-table-row"><div><strong>reviewer</strong> · agy · headless</div><span class="m-pill is-stalled">stalled</span></div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            /* Hire Agent Sheet */
+            '<div class="modal-backdrop">' +
+              '<div class="modal-card is-wide">' +
+                '<div class="modal-head">' +
+                  '<div class="modal-title">' + ICONS.plus + ' Hire agent</div>' +
+                  '<span class="m-pill is-neutral" style="font-size:10px;">lab-office</span>' +
+                '</div>' +
+                '<div class="modal-body">' +
+                  '<div class="form-field">' +
+                    '<div class="form-label"><span>Agent name</span><span class="form-hint">lowercase letters, digits, hyphens</span></div>' +
+                    '<div class="form-input is-focus"><span class="mono">qa-runner</span><span class="m-pill is-idle" style="font-size:10px;padding:0 6px;">available</span></div>' +
+                  '</div>' +
+                  '<div class="form-field">' +
+                    '<div class="form-label"><span>CLI</span><span class="form-hint">Installed on host</span></div>' +
+                    '<div class="seg-row">' +
+                      '<div class="seg-pill"><span data-pill data-cli="claude" data-state="idle" data-mode="matte" data-w="18" data-face="0"></span>claude</div>' +
+                      '<div class="seg-pill is-selected"><span data-pill data-cli="codex" data-state="working" data-mode="matte" data-w="18" data-face="0"></span>codex</div>' +
+                      '<div class="seg-pill"><span data-pill data-cli="agy" data-state="idle" data-mode="matte" data-w="18" data-face="0"></span>agy</div>' +
+                      '<div class="seg-pill"><span data-pill data-cli="grok" data-state="idle" data-mode="matte" data-w="18" data-face="0"></span>grok</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="form-field">' +
+                    '<div class="form-label"><span>Port type</span><span class="form-hint">headless is default</span></div>' +
+                    '<div class="seg-row">' +
+                      '<div class="seg-pill is-selected">headless (default)</div>' +
+                      '<div class="seg-pill">tmux</div>' +
+                      '<div class="seg-pill">openshell</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div style="display:grid;grid-template-columns:1.2fr 1fr;gap:11px;">' +
+                    '<div class="form-field">' +
+                      '<div class="form-label"><span>Model</span><span class="form-hint">Advertised only</span></div>' +
+                      '<div class="form-input"><span class="mono">gpt-5-codex</span><span style="color:var(--text-dim);">▾</span></div>' +
+                    '</div>' +
+                    '<div class="form-field">' +
+                      '<div class="form-label"><span>Effort</span><span class="form-hint">Live ports (tmux / openshell)</span></div>' +
+                      '<div class="seg-row" style="gap:4px;opacity:0.55;">' +
+                        '<div class="seg-pill" style="min-width:0;padding:0 6px;font-size:11px;">low</div>' +
+                        '<div class="seg-pill is-selected" style="min-width:0;padding:0 6px;font-size:11px;">medium</div>' +
+                        '<div class="seg-pill" style="min-width:0;padding:0 6px;font-size:11px;">high</div>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="callout-info" style="font-size:11.5px;">Workspace directory, provider credentials, and accounts are managed by the host policy — never entered in the web form. After submitting, the agent enters <strong>Queued: waiting for the host</strong> until confirmed in the roster.</div>' +
+                '</div>' +
+                '<div class="modal-foot">' +
+                  '<button class="tb-btn">Cancel</button>' +
+                  '<button class="tb-btn is-primary">Queue hire</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      /* ---- ADMIN VIEW 3: Coops List + SHOW-ONCE Token Screen ---- */
+      function adminCoopsShowOnceStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Coops <span class="m-pill is-lead">Admin granted</span></div>' +
+                '<div class="tb-subtitle">Scoped external cooperation tokens · /api/connections/office/coops</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<button class="tb-btn is-primary">' + ICONS.plus + ' Create coop</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body" style="position:relative;">' +
+            '<div class="stage-scroll">' +
+              '<div class="overview-wrap">' +
+                '<div class="panel-card" style="padding:4px 6px;">' +
+                  '<table class="delivery-table">' +
+                    '<thead><tr><th>Name</th><th>Token ID</th><th>Allowed targets</th><th>Created</th><th>Action</th></tr></thead>' +
+                    '<tbody>' +
+                      '<tr><td><strong>ci-bridge</strong> <span class="m-pill is-idle" style="font-size:9.5px;margin-left:4px;">new</span></td><td class="mono">coop-9a41</td><td><span class="m-pill is-neutral" style="font-size:10px;">lead</span> <span class="m-pill is-neutral" style="font-size:10px;">coder</span></td><td class="mono">Just now</td><td><button class="btn-danger-soft">Revoke</button></td></tr>' +
+                      '<tr><td><strong>docs-sync</strong></td><td class="mono">coop-7c12</td><td><span class="m-pill is-neutral" style="font-size:10px;">lead</span></td><td class="mono">2026-12-20 09:14</td><td><button class="btn-danger-soft">Revoke</button></td></tr>' +
+                      '<tr><td><strong>qa-partner</strong></td><td class="mono">coop-5b08</td><td><span class="m-pill is-neutral" style="font-size:10px;">lead</span> <span class="m-pill is-neutral" style="font-size:10px;">reviewer</span></td><td class="mono">2026-12-18 16:42</td><td><button class="btn-danger-soft">Revoke</button></td></tr>' +
+                    '</tbody>' +
+                  '</table>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            /* SHOW-ONCE Token Modal */
+            '<div class="modal-backdrop">' +
+              '<div class="modal-card is-wide">' +
+                '<div class="modal-head">' +
+                  '<div class="modal-title">' + ICONS.key + ' Coop token created: <span class="mono">ci-bridge</span></div>' +
+                  '<span class="m-pill is-hold" style="font-size:10px;">Show once</span>' +
+                '</div>' +
+                '<div class="modal-body">' +
+                  '<div class="callout-warn"><strong>Copy now — it cannot be shown again.</strong> h-mesh stores only a hash of this secret. If you lose it, revoke <code>coop-9a41</code> and create a new token.</div>' +
+                  '<div class="token-secret-box">' +
+                    '<span class="token-secret-val">hmesh_coop_9a41_8f3a7c2e04b91d6a5e10c3f8b2a7d914</span>' +
+                    '<button class="tb-btn is-primary" style="flex-shrink:0;">' + ICONS.copy + ' Copy token</button>' +
+                  '</div>' +
+                  '<div class="kv-list" style="padding:2px 2px;">' +
+                    '<div class="kv-row"><span class="kv-k">Token ID</span><span class="kv-v">coop-9a41</span></div>' +
+                    '<div class="kv-row"><span class="kv-k">Allowed targets</span><span class="kv-v">lead, coder</span></div>' +
+                  '</div>' +
+                  '<div class="ack-row">' +
+                    '<div class="ack-box"></div>' +
+                    '<span>I have copied this token and stored it safely. I understand it will never be shown again.</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="modal-foot">' +
+                  '<span style="margin-right:auto;font-size:11px;color:var(--text-dim);">Check acknowledgement to enable Close</span>' +
+                  '<button class="tb-btn is-primary is-disabled">Done &amp; close</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      /* ---- ADMIN VIEW 4: Coops Create + Revoke Dialogs Side-by-Side Spec View ---- */
+      function adminCoopsDialogsStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Coops — Create &amp; Revoke Dialogs <span class="m-pill is-lead">Admin granted</span></div>' +
+                '<div class="tb-subtitle">POST /api/connections/office/admin/coop_create · coop_revoke</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<button class="tb-btn is-primary">' + ICONS.plus + ' Create coop</button>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body">' +
+            '<div class="stage-scroll">' +
+              '<div class="overview-wrap">' +
+                '<div class="panel-card" style="padding:4px 6px;">' +
+                  '<table class="delivery-table">' +
+                    '<thead><tr><th>Name</th><th>Token ID</th><th>Allowed targets</th><th>Created</th><th>Action</th></tr></thead>' +
+                    '<tbody>' +
+                      '<tr><td><strong>docs-sync</strong></td><td class="mono">coop-7c12</td><td><span class="m-pill is-neutral" style="font-size:10px;">lead</span></td><td class="mono">2026-12-20 09:14</td><td><button class="btn-danger-soft">Revoke</button></td></tr>' +
+                      '<tr><td><strong>qa-partner</strong></td><td class="mono">coop-5b08</td><td><span class="m-pill is-neutral" style="font-size:10px;">lead</span> <span class="m-pill is-neutral" style="font-size:10px;">reviewer</span></td><td class="mono">2026-12-18 16:42</td><td><button class="btn-danger-soft">Revoke</button></td></tr>' +
+                    '</tbody>' +
+                  '</table>' +
+                '</div>' +
+                '<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start;">' +
+                  '<div class="modal-card" style="max-width:none;">' +
+                    '<div class="modal-head"><div class="modal-title">' + ICONS.plus + ' Create coop token</div><span class="m-pill is-neutral" style="font-size:10px;">Step 1 of 2</span></div>' +
+                    '<div class="modal-body">' +
+                      '<div class="form-field">' +
+                        '<div class="form-label"><span>Coop name</span><span class="form-hint">Identifies caller in audit</span></div>' +
+                        '<div class="form-input is-focus"><span class="mono">ci-bridge</span></div>' +
+                      '</div>' +
+                      '<div class="form-field">' +
+                        '<div class="form-label"><span>Allowed targets</span><span class="form-hint">Colleagues this token may message</span></div>' +
+                        '<div class="seg-row">' +
+                          '<div class="seg-pill is-selected">' + ICONS.check + ' lead</div>' +
+                          '<div class="seg-pill is-selected">' + ICONS.check + ' coder</div>' +
+                          '<div class="seg-pill">reviewer</div>' +
+                        '</div>' +
+                      '</div>' +
+                      '<div class="callout-info" style="font-size:11.5px;">Next step shows the generated secret <strong>exactly once</strong> before closing.</div>' +
+                    '</div>' +
+                    '<div class="modal-foot">' +
+                      '<button class="tb-btn">Cancel</button>' +
+                      '<button class="tb-btn is-primary">Create token</button>' +
+                    '</div>' +
+                  '</div>' +
+
+                  '<div class="modal-card" style="max-width:none;">' +
+                    '<div class="modal-head"><div class="modal-title">Revoke coop “docs-sync”?</div><span class="m-pill is-failed" style="font-size:10px;">Immediate</span></div>' +
+                    '<div class="modal-body">' +
+                      '<div class="callout-danger">Revoking <code>coop-7c12</code> invalidates the secret immediately. Any external partner using <strong>docs-sync</strong> will receive HTTP 401 on future sends.</div>' +
+                      '<div class="kv-list">' +
+                        '<div class="kv-row"><span class="kv-k">Token ID</span><span class="kv-v">coop-7c12</span></div>' +
+                        '<div class="kv-row"><span class="kv-k">Allowed targets</span><span class="kv-v">lead</span></div>' +
+                        '<div class="kv-row"><span class="kv-k">Created</span><span class="kv-v">2026-12-20 09:14 UTC</span></div>' +
+                      '</div>' +
+                    '</div>' +
+                    '<div class="modal-foot">' +
+                      '<button class="tb-btn">Cancel</button>' +
+                      '<button class="btn-danger">Revoke token</button>' +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      /* ---- NON-ADMIN STATE: Admin section hidden, calm read-only note in Settings ---- */
+      function nonAdminSettingsStage() {
+        return '' +
+          '<header class="unified-toolbar">' +
+            '<div class="tb-left">' +
+              '<div class="tb-title-wrap">' +
+                '<div class="tb-title">Settings <span class="m-pill is-neutral">Standard operator token</span></div>' +
+                '<div class="tb-subtitle">Capability-gated UI · Admin section is hidden when admin grants are absent</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tb-right">' +
+              '<span class="m-pill is-idle"><span class="dot-sm dot-idle"></span>Connected</span>' +
+            '</div>' +
+          '</header>' +
+          '<div class="stage-body">' +
+            '<div class="stage-scroll">' +
+              '<div class="overview-wrap" style="max-width:760px;">' +
+                '<div class="panel-card">' +
+                  '<div class="section-bar" style="margin-bottom:10px;">' +
+                    '<div class="section-h">Connection &amp; Capabilities</div>' +
+                    '<span class="m-pill is-neutral">read-only</span>' +
+                  '</div>' +
+                  '<div class="kv-list">' +
+                    '<div class="kv-row"><span class="kv-k">Office</span><span class="kv-v">lab-office (kind: office)</span></div>' +
+                    '<div class="kv-row"><span class="kv-k">Gateway</span><span class="kv-v">/api/connections/office/</span></div>' +
+                    '<div class="kv-row"><span class="kv-k">Granted scopes</span><span class="kv-v">snapshot, events, send, stop, history, board, ticket, alerts, conversations, delivery</span></div>' +
+                    '<div class="kv-row"><span class="kv-k">Admin grants</span><span class="kv-v" style="color:var(--text-muted);">none</span></div>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="panel-card">' +
+                  '<div class="section-bar" style="margin-bottom:8px;">' +
+                    '<div class="section-h" style="display:flex;align-items:center;gap:7px;">' + ICONS.lock + ' Admin Actions</div>' +
+                    '<span class="m-pill is-neutral">Not available with this token</span>' +
+                  '</div>' +
+                  '<div class="callout-info">' +
+                    '<strong>Not available with this token.</strong> Agent lifecycle actions (Hire, Pause, Resume, Retire) and Coop token management are hidden because your current session token does not carry admin grants. All daily collaboration features — chat, conversations, per-agent ticket boards, alerts, and delivery lookups — work normally.' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="panel-card">' +
+                  '<div class="section-bar" style="margin-bottom:8px;">' +
+                    '<div class="section-h">Appearance</div>' +
+                    '<span class="m-pill is-neutral">Session preference</span>' +
+                  '</div>' +
+                  '<div class="seg-row" style="max-width:320px;">' +
+                    '<div class="seg-pill ' + (theme === "dark" ? "is-selected" : "") + '">Dark</div>' +
+                    '<div class="seg-pill ' + (theme === "light" ? "is-selected" : "") + '">Light</div>' +
+                    '<div class="seg-pill">System</div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      var stage = "";
+      if (view === "overview") stage = overviewStage();
+      else if (view === "chat") stage = chatStage();
+      else if (view === "conversations") stage = conversationsStage();
+      else if (view === "board") stage = boardStage();
+      else if (view === "alerts") stage = alertsStage();
+      else if (view === "admin-roster") stage = adminRosterStage();
+      else if (view === "admin-hire") stage = adminHireStage();
+      else if (view === "admin-coops-showonce") stage = adminCoopsShowOnceStage();
+      else if (view === "admin-coops-dialogs") stage = adminCoopsDialogsStage();
+      else stage = nonAdminSettingsStage();
+
+      root.innerHTML = sidebarHTML() + '<main class="stage-col">' + stage + '</main>';
+      window.OfficePills.hydrate();
+    })();
+  </script>
+</body>
+</html>
