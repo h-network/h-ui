@@ -107,7 +107,14 @@ struct OfficeRoster: View {
                 else { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
             }
             .padding(.vertical, 6)
+            .padding(.horizontal, 6)
             .frame(minHeight: 44)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Tokens.accent.opacity(0.12))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Tokens.accent.opacity(0.4), lineWidth: 0.8))
+                }
+            }
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(agent.name)\(agent.isLead ? ", lead" : ""), \(agent.presenceWord)\(selected ? ", open" : "")")

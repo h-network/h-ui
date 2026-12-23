@@ -26,6 +26,21 @@ enum Platform {
         #endif
     }
 
+    /// A colour that follows the appearance: `(red, green, blue, alpha)` for dark and for light.
+    static func dynamicColor(dark: (Double, Double, Double, Double), light: (Double, Double, Double, Double)) -> Color {
+        #if canImport(AppKit)
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let c = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: c.3)
+        })
+        #else
+        Color(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: c.3)
+        })
+        #endif
+    }
+
     static var groupedBackground: Color {
         #if canImport(AppKit)
         Color.clear

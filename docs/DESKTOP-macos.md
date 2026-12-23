@@ -14,10 +14,10 @@ Status: unsigned development build. Signing, notarisation and the iPad and iPhon
 | --- | --- |
 | Window | `NavigationSplitView` with the system sidebar material, unified toolbar |
 | Sidebar | Agent card with the pill mascot (left half the CLI colour, right half the live state), **Activity Bottle** (the 12 newest steps, falling / settled / failed), **Usage** (last run tokens, duration, 16-segment recall meter), **Session settings** (effort, memory recall, model, server) |
-| Toolbar | CLI menu, Quick Controls popover (model, effort, memory, activity), dictation, history toggle, Stop |
+| Toolbar | Quick Controls popover (model, effort, memory, activity) and dictation. CLI, History and Stop live in the composer |
 | Conversation | `ScrollView` with `LazyVStack`, follows the newest text unless scrolled up, text selection, system overlay scrollers |
 | Cards | Code card with copy and light syntax colouring; table card with status dots; Mermaid flowcharts drawn natively with a Preview / Code switch and Quick Look; cards sit side by side when there is room |
-| Composer | Bar-material composer, Return sends, Shift+Return adds a line, system dictation, Stop replaces Send while a run is active |
+| Composer | One integrated card (see Composer below) |
 | History | Trailing `.inspector` with search over the loaded pages, newest first, *Load older…* |
 | Connect | Native sheet: server URL, token (Keychain), notifications switch |
 | Menus | `File`, `Edit`, `View`, **Agent** (Send ⌘↩, Stop ⌘., CLI ⌘1–⌘9, memory recall, activity bottle, history ⇧⌘H, check status ⌘R, connect ⇧⌘K, disconnect ⌥⌘D), `Window`, `Help` |
@@ -60,6 +60,22 @@ Office views beside the chat (Mac/iPad sidebar section "Office", iPhone tabs Cha
 - **Conversations.** The office has no thread list, so the app groups `GET /messages` and the `message` frames of the same event stream by the pair of participants, newest first, and searches their text and names. Messages are deduplicated by `(stream_id, destination)` because a broadcast is one copy per recipient. The read is bounded: `/messages` only pages forward (`after`, oldest first) and the office retains about the newest 1000, so a read is one 1000-message page (at most three requests), after a gap it continues from the last cursor, and the app holds at most 1000. The view uses the newest 200 and says **Loaded messages only (last N)** with a **Load older** action that reveals 200 more of what is already held. The operator's own participant (`api`) reads as "You". For messages you sent, a custody chip comes from `GET /deliveries/{stream_id}` (queued, delivering, delivered, failed, unresolved, partial, unknown); *delivered* means delivered, not read or answered, and a chip that is not yet delivered or failed is asked again. Nothing here sends anything.
 
 - **Alerts.** Read-only. `GET /alerts` is read on every (re)connect and the `alert` frames of the event stream are added, deduplicated by `alert_id` (a legacy alert without one by stream and cursor; a duplicate across streams is tolerated). Records have no severity and no text, so the sentence is built here from the structured fields: *blocked* (agent, `unconsumed_s`: "message waiting 5 min"), *stalled* (agent, ticket, `no_activity_s` or `doing_age_s`, last tool: "ticket X has had no activity for 15 min (last tool: Bash)") and *credential* (account level, no agent: "Credential claude/default expiring at 01:00"; a later `present` record is the recovery). The office never clears blocked or stalled alerts, so each shows its age and the agent's current state from the roster. The sidebar row and the iPhone tab carry a badge for alerts that arrived after the app connected; opening the view clears it (in memory only). Delivery state is shown as the chips on sent messages in Conversations.
+
+## Composer
+
+One composer on the Mac, iPad and iPhone, the same as the other clients. A single rounded card (20 pt radius, 18 pt on the phone) holds the text and, inside its bottom edge, a slim toolbar:
+
+- **Text** grows upward from one line to about seven (15 pt type on the phone). No hint line.
+- **Left:** `+` (greyed, attachments are not available yet), then for one h-agent the CLI and Effort menus, and in an office the colleague's port type (locked, the office sets it) and **Tickets (N)**, which opens the board on that colleague.
+- **Right:** an icon-only History button and a round **Send** (36 pt, 32 pt on the phone) that becomes a red round **Stop** while a run is going.
+- **Working:** a Liquid Gel strip sits flush on top of the same card with the running step and "N pills".
+- **Geometry:** idle height 92 pt on the Mac and iPad, 78 pt on the phone; chips are 28 pt matte capsules with a hit area of at least 44 pt that does not add height. The card and the transcript share one 840 pt measure with a 24 pt inset (14 pt on the phone), so their edges line up with the sidebar or history open or closed.
+- **Keys:** Return sends and Shift+Return adds a line on the Mac and iPad; on the phone Return adds a line and the button sends. ⌘. stops and ⌥Space dictates through the menus.
+- Colours, radii and the type scale come from one token set in `UI/Kit/ComposerStyle.swift`. Office roster rows are at least 44 pt tall with a 10 pt selected tint, and the lead badge is the office's own flag.
+
+![](screenshots/macos-composer-idle.png) ![](screenshots/macos-composer-working.png)
+
+![](screenshots/iphone-composer-idle-dark.png) ![](screenshots/iphone-composer-working-light.png) ![](screenshots/ipad-office-composer-dark.png)
 
 ## Pairing (v1)
 

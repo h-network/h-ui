@@ -1,51 +1,21 @@
 import SwiftUI
 
-/// The quick-button row under the composer on iPhone and iPad:
-/// `+` (reserved), CLI, effort, and History. Native menus and buttons in a matte capsule
-/// look (flat fills, no blur) so the keyboard animation stays smooth.
+/// The left side of the composer toolbar: `+` (reserved, greyed), then for one h-agent the CLI and effort
+/// menus, and for an office colleague its port type and its open tickets.
 struct ComposerChips: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        // One row when it fits. At large Dynamic Type sizes the same row scrolls instead of truncating.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                leading
-                Spacer(minLength: 2)
-                HistoryChip(model: model)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) { leading; HistoryChip(model: model) }
+        HStack(spacing: 6) {
+            AttachChip()
+            if model.office != nil {
+                PortChip(model: model)
+                TicketsChip(model: model)
+            } else {
+                CLIChip(model: model)
+                EffortChip(model: model)
             }
         }
-        .frame(minHeight: 44)
-    }
-
-    @ViewBuilder
-    private var leading: some View {
-        AttachChip()
-        CLIChip(model: model)
-        EffortChip(model: model)
-    }
-}
-
-/// The flat capsule every chip shares: a 32 pt visual inside a 44 pt target.
-private struct ChipLabel<Content: View>: View {
-    var tinted = false
-    var dashed = false
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content
-            .font(.subheadline.weight(.medium))
-            .lineLimit(1)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .background(tinted ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.quaternary.opacity(0.7)), in: Capsule())
-            .overlay(Capsule().strokeBorder(tinted ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.12),
-                                            style: StrokeStyle(lineWidth: 0.8, dash: dashed ? [3, 3] : [])))
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
     }
 }
 
@@ -55,7 +25,7 @@ struct AttachChip: View {
 
     var body: some View {
         Button { showing = true } label: {
-            ChipLabel(dashed: true) { Image(systemName: "plus").opacity(0.62) }
+            MatteChip(circle: true, dashed: true) { Image(systemName: "plus").foregroundStyle(Tokens.textDim) }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Attach")
@@ -73,6 +43,45 @@ struct AttachChip: View {
     }
 }
 
+/// An office colleague's port type (tmux, headless, openshell). Fixed by the office, so it is shown, not changed.
+private struct PortChip: View {
+    let model: AppModel
+
+    var body: some View {
+        if let port = model.agentPortType {
+            MatteChip {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill").font(.system(size: 9))
+                    Text(port)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Port type \(port), set by the office")
+        }
+    }
+}
+
+/// The colleague's open tickets; opens the board on that colleague.
+private struct TicketsChip: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.offers(.board) {
+            Button { model.openTickets() } label: {
+                MatteChip {
+                    HStack(spacing: 5) {
+                        Text("Tickets")
+                        if let count = model.openTicketCount { Text("(\(count))").monospacedDigit() }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Tickets, \(model.openTicketCount.map(String.init) ?? "unknown") open")
+            .accessibilityHint("Opens the ticket board for \(model.agentName)")
+        }
+    }
+}
+
 private struct CLIChip: View {
     let model: AppModel
 
@@ -80,27 +89,29 @@ private struct CLIChip: View {
         if let snapshot = model.chat.snapshot {
             Menu {
                 Section("Applies on next prompt") {
-                ForEach(snapshot.providers, id: \.name) { provider in
-                    let usable = provider.installed && provider.available
-                    Button {
-                        model.change("cli", .string(provider.name))
-                    } label: {
-                        if snapshot.selectedProvider == provider.name { Label(Brand.displayName(provider.name), systemImage: "checkmark") }
-                        else { Text(Brand.displayName(provider.name)) }
-                        Text(subtitle(provider, usable: usable, selected: snapshot.selectedProvider == provider.name))
+                    ForEach(snapshot.providers, id: \.name) { provider in
+                        let usable = provider.installed && provider.available
+                        Button {
+                            model.change("cli", .string(provider.name))
+                        } label: {
+                            if snapshot.selectedProvider == provider.name { Label(Brand.displayName(provider.name), systemImage: "checkmark") }
+                            else { Text(Brand.displayName(provider.name)) }
+                            Text(subtitle(provider, usable: usable, selected: snapshot.selectedProvider == provider.name))
+                        }
+                        .disabled(!usable)
                     }
-                    .disabled(!usable)
-                }
                 }
             } label: {
-                ChipLabel {
+                MatteChip {
                     HStack(spacing: 6) {
                         Circle().fill(Brand.cli(snapshot.selectedProvider)).frame(width: 8, height: 8)
                         Text(snapshot.selectedProvider.map(Brand.displayName) ?? "No CLI")
-                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Tokens.textDim)
                     }
                 }
             }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .disabled(!model.actions.contains("cli"))
             .opacity(model.actions.contains("cli") ? 1 : 0.55)
@@ -135,14 +146,15 @@ private struct EffortChip: View {
                     }
                 }
             } label: {
-                ChipLabel {
+                MatteChip {
                     HStack(spacing: 6) {
-                        Image(systemName: "gauge.with.dots.needle.67percent")
                         Text(current.map(Self.short) ?? "Auto")
-                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Tokens.textDim)
                     }
                 }
             }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .disabled(levels.isEmpty || !model.actions.contains("effort"))
             .opacity(levels.isEmpty || !model.actions.contains("effort") ? 0.55 : 1)
@@ -163,19 +175,16 @@ private struct EffortChip: View {
     }
 }
 
-private struct HistoryChip: View {
+/// Icon-only History, at the right of the toolbar.
+struct HistoryChip: View {
     @Bindable var model: AppModel
 
     var body: some View {
         Button { model.showHistory.toggle() } label: {
-            ChipLabel(tinted: model.showHistory) {
-                HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                    Text("History")
-                }
-            }
+            MatteChip(circle: true, tinted: model.showHistory) { Image(systemName: "clock") }
         }
         .buttonStyle(.plain)
+        .help("History (⇧⌘H)")
         .accessibilityLabel("History")
     }
 }

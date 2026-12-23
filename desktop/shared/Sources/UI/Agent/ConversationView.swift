@@ -11,6 +11,12 @@ struct ConversationView: View {
     /// Streamed items counted when the reader scrolled away from the end.
     @State private var itemsAtLeave = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var phone: Bool { sizeClass == .compact }
+    #else
+    private var phone: Bool { false }
+    #endif
 
     private var newItems: Int { max(0, model.chat.streamedItems - itemsAtLeave) }
     private var showJump: Bool { !atEnd && (model.isWorking || newItems > 0) }
@@ -73,10 +79,8 @@ struct ConversationView: View {
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 20)
                 .padding(.vertical, 16)
-                .frame(maxWidth: 1000)
-                .frame(maxWidth: .infinity)
+                .readingMeasure(phone: phone)
             }
             // Following is decided when the reader's own scroll ends: at the end keeps following,
             // anywhere else stops. Growth of the content and programmatic scrolls never change it.
@@ -445,91 +449,128 @@ struct PhaseBadge: View {
 struct ComposerView: View {
     @Bindable var model: AppModel
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var phone: Bool { sizeClass == .compact }
+    #else
+    private var phone: Bool { false }
+    #endif
+
+    private var radius: CGFloat { phone ? 18 : 20 }
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                if let turn = model.chat.activeTurn {
-                    PillMascot(cli: turn.provider, state: .working, face: false).frame(width: 22)
-                    Text("Working · \(turn.steps.count)/\(ChatStore.maxSteps) pills").fontWeight(.medium)
-                    if let running = turn.steps.last(where: \.isRunning) ?? turn.steps.last {
-                        Text("— \(running.title)").foregroundStyle(.secondary).lineLimit(1)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        VStack(spacing: 0) {
+            if let turn = model.chat.activeTurn { WorkingStrip(turn: turn) }
+            VStack(alignment: .leading, spacing: phone ? 6 : 8) {
+                TextField(prompt, text: $model.draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: phone ? 15 : 14.5))
+                    .lineLimit(1...7)
+                    .frame(minHeight: phone ? 22 : 24, alignment: .topLeading)
+                    .focused($focused)
+                    .disabled(!model.actions.contains("submit") && !model.isWorking)
+                    .onKeyPress(.return, phases: .down) { press in
+                        // On the phone Return is a new line (Send is the button); elsewhere Return sends, Shift+Return adds a line.
+                        if phone { return .ignored }
+                        if press.modifiers.contains(.shift) { model.draft += "\n"; return .handled }
+                        model.send()
+                        return .handled
                     }
-                }
-                Spacer()
-                #if os(macOS)
-                Text("⌘↩ Send · ⌘. Stop" + (Dictation.available ? " · ⌥Space Voice" : ""))
-                    .font(.caption2).foregroundStyle(.tertiary)
-                #else
-                if model.isWorking {
-                    Button("Stop") { model.stop() }.font(.caption.weight(.semibold)).foregroundStyle(.red)
-                }
-                #endif
-            }
-            .font(.caption)
-            .padding(.horizontal, 4)
-
-            HStack(alignment: .bottom, spacing: 8) {
-                #if os(macOS)
-                AttachChip()
-                #endif
-                if Dictation.available {
-                    Button { Dictation.start() } label: { Image(systemName: "mic").font(.title3) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).padding(.bottom, 6)
-                        .help("Dictate (⌥Space)")
-                        .keyboardShortcut(.space, modifiers: .option)
-                }
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField(prompt, text: $model.draft, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...8)
-                        .focused($focused)
-                        .disabled(!model.actions.contains("submit") && !model.isWorking)
-                        .onKeyPress(.return, phases: .down) { press in
-                            if press.modifiers.contains(.shift) { model.draft += "\n"; return .handled }
-                            model.send()
-                            return .handled
-                        }
-                        .padding(.vertical, 7)
-                    #if os(macOS)
-                    if let snapshot = model.chat.snapshot {
-                        Text([snapshot.selectedProvider.map(Brand.displayName), snapshot.tuning.effort?.capitalized].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.tertiary).padding(.bottom, 9)
-                    }
-                    #endif
-                }
-                .padding(.horizontal, 12)
-                .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary))
-
-                if model.isWorking {
-                    Button { model.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 26)) }
-                        .buttonStyle(.plain).foregroundStyle(.red).help("Stop the run (⌘.)")
-                } else {
-                    Button { model.send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 26)) }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(model.canSend ? Color.accentColor : Color.secondary.opacity(0.5))
-                        .disabled(!model.canSend)
-                        .help("Send (Return)")
+                HStack(spacing: 6) {
+                    ComposerChips(model: model)
+                    Spacer(minLength: 4)
+                    HistoryChip(model: model)
+                    SendStopButton(model: model, size: phone ? 32 : 36)
                 }
             }
-            #if os(iOS)
-            ComposerChips(model: model)
-            #endif
+            .padding(.horizontal, phone ? 10 : 12)
+            .padding(.vertical, phone ? 9 : 12)
         }
-        .padding(.horizontal, 16)
+        .background(Tokens.composerSurface, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Tokens.borderStrong, lineWidth: 0.8))
+        .shadow(color: .black.opacity(scheme == .dark ? 0.28 : 0.08), radius: 10, y: 2)
+        .readingMeasure(phone: phone)
         .padding(.top, 8)
-        .padding(.bottom, 12)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(.bottom, phone ? 8 : 16)
         #if os(macOS)
         .onAppear { focused = true }
         #endif
+        .task(id: model.agentName) { if model.office != nil { await model.board?.refresh() } }
     }
 
     private var prompt: String {
         guard let snapshot = model.chat.snapshot else { return "Message" }
         if !model.actions.contains("submit") && !model.isWorking { return "No CLI is available to send to" }
         return "Ask \(model.agentName) in \(snapshot.startupSession)…"
+    }
+}
+
+/// The round primary button: Send when idle, Stop while a run is going.
+private struct SendStopButton: View {
+    let model: AppModel
+    let size: CGFloat
+
+    var body: some View {
+        Button { model.isWorking ? model.stop() : model.send() } label: {
+            ZStack {
+                Circle().fill(fill)
+                if model.isWorking {
+                    RoundedRectangle(cornerRadius: 2.5).fill(.white).frame(width: size * 0.32, height: size * 0.32)
+                } else {
+                    Image(systemName: "arrow.up").font(.system(size: size * 0.42, weight: .bold))
+                        .foregroundStyle(model.canSend ? Color.white : Tokens.textDim)
+                }
+            }
+            .frame(width: size, height: size)
+            .contentShape(Rectangle().inset(by: -6))
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.isWorking && !model.canSend)
+        .help(model.isWorking ? "Stop the run (⌘.)" : "Send (Return)")
+        .accessibilityLabel(model.isWorking ? "Stop" : "Send")
+    }
+
+    private var fill: Color {
+        if model.isWorking { return Tokens.danger }
+        return model.canSend ? Tokens.accent : Tokens.controlBg
+    }
+}
+
+/// The Liquid Gel strip flush on top of the composer while a run is going.
+private struct WorkingStrip: View {
+    let turn: AssistantTurn
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                ForEach(Array(turn.steps.suffix(3).enumerated()), id: \.offset) { _, step in
+                    Capsule().fill(step.failed ? Tokens.danger : (step.isRunning ? Tokens.accent : Color(red: 0.19, green: 0.82, blue: 0.35)))
+                        .frame(width: 14, height: 6)
+                }
+                if turn.steps.isEmpty { Capsule().fill(Tokens.accent).frame(width: 14, height: 6) }
+            }
+            Text((turn.steps.last(where: \.isRunning) ?? turn.steps.last)?.title ?? "Working")
+                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(turn.steps.count) \(turn.steps.count == 1 ? "pill" : "pills")")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Tokens.accent)
+                .padding(.horizontal, 8).padding(.vertical, 1)
+                .background(Capsule().strokeBorder(Tokens.accent.opacity(0.5), lineWidth: 0.8))
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(LinearGradient(colors: scheme == .dark
+            ? [Color(red: 0.48, green: 0.78, blue: 1).opacity(0.26), Color(red: 0.04, green: 0.52, blue: 1).opacity(0.16), Color(red: 0, green: 0.3, blue: 0.7).opacity(0.18)]
+            : [Color(red: 0.45, green: 0.76, blue: 1).opacity(0.30), Color(red: 0, green: 0.48, blue: 1).opacity(0.14), Color(red: 0, green: 0.35, blue: 0.82).opacity(0.10)],
+            startPoint: .top, endPoint: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(scheme == .dark ? 0.34 : 0.6)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color(red: 0.48, green: 0.78, blue: 1).opacity(0.52)).frame(height: 1) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Working, \(turn.steps.count) \(turn.steps.count == 1 ? "pill" : "pills")")
     }
 }

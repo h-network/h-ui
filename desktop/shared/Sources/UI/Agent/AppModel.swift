@@ -104,6 +104,17 @@ final class AppModel {
     /// A paired device has the office's least privilege: only what its grants allow is offered.
     var officeIsDevice: Bool { officeCapabilities?.isDevice == true }
 
+    /// The port type (tmux, headless, openshell) of the colleague this window talks to.
+    var agentPortType: String? { officeFeed?.roster.first { $0.name == agentName }?.portType }
+    /// Tickets of this colleague that are not done, once the board has been read.
+    var openTicketCount: Int? { board?.openCount(for: agentName) }
+
+    /// Shows the board filtered to this colleague.
+    func openTickets() {
+        board?.filter = agentName
+        section = .board
+    }
+
     /// Whether an office view is available to this token.
     func offers(_ section: OfficeSection) -> Bool {
         guard let capabilities = officeCapabilities else { return section == .chat }

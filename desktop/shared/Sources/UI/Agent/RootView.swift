@@ -85,6 +85,9 @@ struct MainView: View {
             }
             .navigationTitle(model.section == .chat || model.office == nil ? model.agentName : model.section.title)
             .subtitle(model.section == .chat || model.office == nil ? model.statusLine : (model.office?.name ?? ""))
+            #if os(iOS)
+            .toolbarTitleDisplayMode(.inline)
+            #endif
             .toolbar { if model.section == .chat || model.office == nil { toolbar } }
         }
         .inspector(isPresented: $model.showHistory) {
@@ -115,29 +118,6 @@ struct MainView: View {
         #endif
         ToolbarItemGroup(placement: .primaryAction) {
             if let snapshot = model.chat.snapshot {
-                #if os(macOS)
-                Menu {
-                    Section("Applies on next prompt") {
-                    ForEach(snapshot.providers, id: \.name) { provider in
-                        Toggle(isOn: Binding(
-                            get: { snapshot.selectedProvider == provider.name },
-                            set: { if $0 { model.change("cli", .string(provider.name)) } })) {
-                            Text(Brand.displayName(provider.name))
-                        }
-                        .disabled(!(provider.installed && provider.available))
-                    }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Circle().fill(Brand.cli(snapshot.selectedProvider)).frame(width: 8, height: 8)
-                        Text(snapshot.selectedProvider.map(Brand.displayName) ?? "No CLI")
-                    }
-                }
-                .disabled(!model.actions.contains("cli"))
-                .help("CLI for the next prompt")
-
-                #endif
-
                 Button { quickControls.toggle() } label: { Label("Quick Controls", systemImage: "slider.horizontal.3") }
                     .help("Model, effort, memory and activity")
                     .popover(isPresented: $quickControls, arrowEdge: .bottom) { QuickControls(model: model) }
@@ -145,17 +125,6 @@ struct MainView: View {
             if Dictation.available {
                 Button { Dictation.start() } label: { Label("Dictate", systemImage: "mic") }
                     .help("Dictate (⌥Space)")
-            }
-            #if os(macOS)
-            Button { model.showHistory.toggle() } label: { Label("History", systemImage: "clock") }
-                .help("Show or hide history (⇧⌘H)")
-            #endif
-            if model.isWorking {
-                Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
-                    .labelStyle(.titleAndIcon)
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .help("Stop the run (⌘.)")
             }
         }
     }

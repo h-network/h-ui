@@ -37,6 +37,11 @@ final class BoardModel {
 
     var agents: [String] { Array(Set(tickets.map(\.agent))).sorted() }
 
+    /// Open (not done) tickets of one agent; nil until the board has been read.
+    func openCount(for agent: String) -> Int? {
+        polledAt == nil ? nil : tickets.filter { $0.agent == agent && $0.lane != .done }.count
+    }
+
     func tickets(in lane: TicketLane) -> [MeshTicket] {
         tickets.filter { $0.lane == lane && (filter == nil || $0.agent == filter) }
             .sorted { ($0.laneDate ?? .distantPast) > ($1.laneDate ?? .distantPast) }
