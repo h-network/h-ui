@@ -6,6 +6,21 @@ Baseline is the deployed interface in h-ui `0bb5dc2` (before the separate usage 
 
 ## Live verification
 
+### Cutover checks on a370633
+
+On 2026-12-23 the team ran h-ui `e6ae2de` against the upgraded
+h-mesh `a370633` office over verified HTTPS. The Bot API ran on loopback.
+The file and queue checks used the enrolled `telegram` participant.
+
+| Case | Observed result |
+|---|---|
+| Inbound attachment | Passed. One receipt and one admission to `pane2`. Delivery reached `delivered`. Independent inspection found one file containing exactly 10,485,760 ASCII X bytes. The one-off target left the lead selected. |
+| Outbound attachment and next text | Passed. The enrolled `reviewer` sent a file and a separate message. The client made one document upload with the expected name, MIME type and all 10 MiB, then sent the expected text once. |
+| Paused tmux | Passed. Confirmed pause on `pane2`, two separate receipts and queue notices, supersession, two queued custody records and matching office feed order. After confirmed resume both records reached `delivered` and ingress was empty. The agent remained unpaused. |
+| Isolated launcher | Passed. The real host exported both alert settings, the chat fallback, scope, participant and voice paths. The isolated child loaded a mode 0400 helper, showed the voice setting and live overview, and exited cleanly on SIGTERM. Seven invalid configurations exited with status 2 before polling. No audio was synthesized. |
+
+### Original checks on 5034098
+
 On 2026-12-23 the client used h-mesh `5034098` over verified HTTPS with
 a simulated loopback Bot API. Each check used temporary client state.
 The operator used the enrolled `telegram` mailbox on a private door.
@@ -28,7 +43,7 @@ No signature was requested. The device and launcher used `api`.
 Still open for live verification are real Bot API delivery and rate limits,
 published-door signing, shared-mailbox isolation across other clients,
 `openshell`, blocked and stalled watchdog records,
-voice, attachments, ticket writes, hiring, retirement and broadcast. The
+voice synthesis, ticket writes, hiring, retirement and broadcast. The
 [opt-in harness](TELEGRAM-OFFICE.md#live-verification) targets a disposable
 office. No live retirement was attempted.
 
@@ -57,7 +72,7 @@ office. No live retirement was attempted.
 | Route or fields | PoC | Gate | Effect and Telegram UX | Decision |
 |---|---|---|---|---|
 | POST A/envelopes {text} or {kind,payload,as?} → 202 stream_id,correlation_id | Partial | T.submit + Message, messages_feed, deliveries | Explicit Send. Default to implicit api. Private operator mailboxes use as without kid/sig. Ordered tmux follow-ups. Live targets use Message.payload.{text,context} and reject overlap. Receipt only after 202. | Now |
-| Attachment payload.{filename,mime_type,content_base64,caption?} | Unused | T.attachments + kind + supports_attachments | Writes a workspace file, context unsupported. Validate file metadata, declared sizes and actual bytes before submission. Cap decoded files at 10 MiB. | Implemented and tested offline |
+| Attachment payload.{filename,mime_type,content_base64,caption?} | Unused | T.attachments + kind + supports_attachments | Writes a workspace file, context unsupported. Validate file metadata, declared sizes and actual bytes before submission. Cap decoded files at 10 MiB. | Verified live in both directions |
 | GET /deliveries/{stream_id} → stream_id,state,locations[].{agent,stage},confirmation | Used | deliveries | Read journaled custody only. queued/delivering/delivered/failed/unresolved/partial/unknown. Confirmation null/pending/unverified. No read or reply guarantee. | Now, include controls |
 | GET A/dead?limit → agent,depth,dead[].{position,valid,size_bytes,stream_id,kind,source,destination,correlation_id,in_reply_to,text,error,preview} | Unused | operator + agents_read (no dead grant) | Read /dead metadata only, including host diagnostics. Suppress text, errors and previews. | Now for inspection. Skip replay, no API |
 | GET A/messages?after&limit → agent,messages,next_cursor | Used | messages_feed | Read the configured participant mailbox only. Validate cursor, stream_id, l2.source/destination, kind, payload.text and in_reply_to. v, ts, l3, hops, ttl, correlation_id are not reply proof. | Now |

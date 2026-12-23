@@ -146,15 +146,13 @@ python3 -s tools/demo_telegram_office.py
 
 ## Live verification
 
-The [results and remaining gaps](OFFICE-V2-GAPS.md#live-verification) cover
-the real office at `5034098` with a simulated Bot API. The operator tests use
-a private, enrolled `telegram` mailbox. The launcher and device checks use
-`api`. No real bot or external polling is involved.
-
-The v0.9.0 launcher settings, file transfers and paused sends were checked
-offline. The earlier live launcher did not forward the voice paths or the
-explicit alert switch. See the [parity assessment](PARITY-telegram-office.md)
-for host requirements.
+The [live results](OFFICE-V2-GAPS.md#live-verification) cover the initial
+office at `5034098` and the cutover checks at `a370633`. Both runs used
+a simulated Bot API. The original pairing and device checks used `api`.
+The cutover used the enrolled `telegram` mailbox and verified both
+directions at 10 MiB, the next text, paused sends and the isolated launcher.
+Voice configuration was checked without generating audio. See the
+[parity assessment](PARITY-telegram-office.md) for host requirements.
 
 For a disposable office only, supply a private directory (0700) containing
 `api.crt`, `pin.txt` (leaf SHA-256 hex), and mode 0600 `operator.env` and
@@ -185,7 +183,7 @@ restart after the ready signal. The harness never restarts the server.
 Use a fresh operator bundle and one harness process at a time. Only
 `device` needs the additional device file. Use the launcher source at
 `a370633` for `launcher`. This checks the host export, startup refusals,
-private chat access, an isolated child and a mode 0400 voice helper. The
+the fallback chat ID, an isolated child and a mode 0400 voice helper. The
 helper is only used for configuration discovery.
 
 - `inbound` sends a synthetic 10 MiB document named `hui-inbound.bin` to

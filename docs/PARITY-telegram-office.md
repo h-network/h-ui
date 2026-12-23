@@ -11,7 +11,7 @@
 
 **Can `h_ui.surfaces.telegram_office` replace both legacy clients, tmux included?**
 
-The client implements the agreed cutover features. See [live verification](OFFICE-V2-GAPS.md#live-verification) for the subset exercised on a real office. The launcher configuration changes, file transfers and paused sends have offline coverage. Verify the deployed launcher against §5 before switching the poller.
+The client implements the agreed cutover features. See [live verification](OFFICE-V2-GAPS.md#live-verification) for the subset exercised on a real office. The isolated launcher, 10 MiB file transfers and paused sends passed live checks on `a370633` with a simulated Bot API.
 1. **Target v0.9.0 launcher environment** `telegram_office` enforces one positive private chat ID (`TELEGRAM_ALLOWED_CHAT_IDS`, falling back to `TELEGRAM_CHAT_ID`; rejects CSVs, padding, and groups), honours exact `H_UI_OFFICE_ALERT_PUSH` (`'1'`/`'0'`, default `'1'`; ignores `TELEGRAM_ALERT_CHAT_IDS`), enforces loopback `http://`-only `TELEGRAM_API_BASE` (`127.0.0.1`/`localhost`/`::1`, ports `1–65535`; refuses `https://`), validates `TELEGRAM_VOICE_HELPER` + `TELEGRAM_VOICE_DIR` as both-or-neither absolute printable symlink-free readable regular helper (no `+x` needed, re-validated without following symlinks at use) + existing dir, enforces `BACKEND_TOKEN` non-empty ASCII without whitespace and `TELEGRAM_BOT_TOKEN` secret `[A-Za-z0-9_-]{8,128}`, accepts optional validated `H_UI_OFFICE_PARTICIPANT`, requires `BACKEND_KIND=mesh` when set, and validates `H_UI_SCOPE=<pod>/<tenant>` against `/whoami` `office` at startup (fail-closed exit `2` on mismatch).
 2. **Bidirectional `Attachment` support over REST v2:** Inbound Telegram `photo`/`document` (with `@agent` caption support) and outbound agent `Attachment` envelopes (`sendDocument`) are implemented with 20 MiB Telegram / 10 MiB decoded caps, closed schema, basename/MIME validation, no auto-retry, clear refusal messages, and zero file content in logs/repr.
 3. **Paused-`tmux` queueing:** Sending prompts or attachments to a `paused` `tmux` agent queues into ingress with a visible `⏸ <agent> is paused — queued until resume.` notice alongside the `👀` receipt, preserving FIFO/supersession and live-overlap rules (paused `headless`/`openshell` agents remain refused).
@@ -163,7 +163,7 @@ Ranked by operational impact on replacing both legacy clients (`P0` = cutover bl
 
 | Rank | Gap | Effort | Risk | Owner / Exact API Ask | Recommendation |
 | --- | --- | --- | --- | --- | --- |
-| **P0-1** | Launcher configuration | **S** | **High** on older hosts | `h-mesh` v0.9.0 | Verify voice paths and the alert switch reach the client before switching the poller. |
+| **P0-1** | Launcher configuration | **S** | **High** on older hosts | `h-mesh` v0.9.0 | Verified on `a370633`. |
 | **P0-2** | **Inbound & outbound `Attachment` support** | **M** | — | **`h-ui` (closed on `h-ui-telegram/cutover`)** | **Closed.** |
 | **P1-3** | **Sending to a `paused` `tmux` agent queued with visible notice** | **S** | — | **`h-ui` (closed on `h-ui-telegram/cutover`)** | **Closed.** |
 | **P1-4** | **Richer `/alerts` detail rendering** (`blocked` unconsumed minutes, `stalled` ticket title + doing age, `credential` account/cli/status) | **S** | **Low** (`telegram_office` currently shows `kind · agent · ts` only, losing actionable context `L-Tmux` showed) | **`h-ui` only** — `GET /alerts` already returns those safe structured fields in `0aa1b120`; parse bounded safe scalars in `contract.py` + `keyboard.py`. | **Close now.** |
@@ -222,7 +222,7 @@ Ranked by operational impact on replacing both legacy clients (`P0` = cutover bl
 
 ## 5. Aligned `h-mesh` v0.9.0 Launcher Contract (`services/telegram_hui.py`)
 
-The final `h-mesh` `a370633` launch contract requires the following values. The previous live check used `5034098`, whose launcher omitted the voice paths and the explicit alert switch.
+The final `h-mesh` `a370633` launch contract requires the following values. The isolated launcher check on this revision verified the voice paths and the explicit alert switch.
 
 1. `TELEGRAM_ALLOWED_CHAT_IDS`: exactly one positive private chat ID without padding (falling back to `TELEGRAM_CHAT_ID`; CSVs or padding exit `2`).
 2. `TELEGRAM_VOICE_HELPER` + `TELEGRAM_VOICE_DIR`: passed through when configured; both or neither; absolute, printable, symlink-free; helper is a readable regular file (no `+x` needed, run via Python, re-validated without following symlinks at use); dir is an existing directory.
