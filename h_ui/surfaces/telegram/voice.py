@@ -12,10 +12,90 @@ import sys
 import threading
 import time
 from contextlib import ExitStack, contextmanager, suppress
+from typing import Iterator
 
 from .api import TelegramError
+from .config import (
+    DEFAULT_VOICE_MAX_CHARS,
+    MAX_VOICE_MAX_CHARS,
+    MIN_VOICE_MAX_CHARS,
+    load_voice_max_chars,
+)
 
 MAX_VOICE_BYTES = 50 * 1024 * 1024
+VOICE_MODES = ("on", "full", "off")
+VOICE_PACE_SECONDS = 0.5
+MAX_VOICE_RETRY_AFTER = 60
+
+_WESTERN_SENTENCE_END = frozenset(".!?")
+_STANDALONE_SENTENCE_END = frozenset("。！？۔।")
+_CLOSING_PUNCT = frozenset("\"'”’)]}」』】）")
+
+
+def split_voice_parts(text: str, max_chars: int = DEFAULT_VOICE_MAX_CHARS) -> Iterator[str]:
+    """Lazily split `text` into ordered parts each `<= max_chars` Unicode characters.
+
+    Preserves all non-whitespace content (including Unicode) while normalizing
+    whitespace. Prefers sentence boundaries, then word boundaries, then hard
+    splits unbroken text. Imposes no note-count or total-character cutoff.
+    """
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 1:
+        raise ValueError("max_chars must be a positive integer.")
+    if not isinstance(text, str):
+        return
+    normalized = " ".join(text.split())
+    if not normalized:
+        return
+
+    n = len(normalized)
+    pos = 0
+    while pos < n:
+        while pos < n and normalized[pos] == " ":
+            pos += 1
+        if pos >= n:
+            break
+        if n - pos <= max_chars:
+            yield normalized[pos:]
+            break
+
+        limit_end = pos + max_chars
+        end: int | None = None
+
+        # 1. Prefer a sentence boundary within [pos, limit_end].
+        for i in range(limit_end - 1, pos - 1, -1):
+            ch = normalized[i]
+            if ch in _STANDALONE_SENTENCE_END:
+                cand = i + 1
+                while cand < limit_end and normalized[cand] in _CLOSING_PUNCT:
+                    cand += 1
+                if cand > pos:
+                    end = cand
+                    break
+            elif ch in _WESTERN_SENTENCE_END:
+                cand = i + 1
+                while cand < limit_end and normalized[cand] in _CLOSING_PUNCT:
+                    cand += 1
+                if cand > pos and (cand == n or normalized[cand] == " "):
+                    end = cand
+                    break
+
+        # 2. Fall back to a word boundary.
+        if end is None:
+            if limit_end < n and normalized[limit_end] == " ":
+                end = limit_end
+            else:
+                ws = normalized.rfind(" ", pos, limit_end)
+                if ws > pos:
+                    end = ws
+
+        # 3. Hard-split unbroken text (URLs, tokens, CJK without punctuation/spaces).
+        if end is None:
+            end = limit_end
+
+        part = normalized[pos:end].strip()
+        if part:
+            yield part
+        pos = end
 
 
 def _open_voice_path(stack, raw, name, *, directory):
@@ -66,51 +146,140 @@ def validate_voice_paths(helper_raw: str, dir_raw: str) -> tuple[Path, Path]:
 class VoiceReplies:
     """One renderer at a time, independent of long polling and turn updates."""
 
-    def __init__(self, helper: str, directory: str, api, chat_id: int, stop: threading.Event):
+    def __init__(
+        self,
+        helper: str,
+        directory: str,
+        api,
+        chat_id: int,
+        stop: threading.Event,
+        *,
+        max_chars: int | None = None,
+        pace_s: float = VOICE_PACE_SECONDS,
+    ):
+        if max_chars is not None and (
+            isinstance(max_chars, bool)
+            or not isinstance(max_chars, int)
+            or not (MIN_VOICE_MAX_CHARS <= max_chars <= MAX_VOICE_MAX_CHARS)
+        ):
+            raise ValueError(f"max_chars must be between {MIN_VOICE_MAX_CHARS} and {MAX_VOICE_MAX_CHARS}.")
         self._helper = helper
         self._directory = directory
         self._api = api
         self._chat_id = chat_id
         self._stop = stop
+        self._max_chars: int | None = max_chars
+        self._pace_s = max(0.0, float(pace_s))
+        self._lock = threading.Lock()
+        self._mode = "on"
         self._mute = threading.Event()
-        self._pending = queue.Queue(maxsize=2)
+        self._pending: queue.Queue[tuple[str, str, threading.Event]] = queue.Queue(maxsize=2)
         self._thread = threading.Thread(target=self._run, name="tg-voice", daemon=True)
         self._thread.start()
 
     @property
+    def mode(self) -> str:
+        with self._lock:
+            return self._mode
+
+    @property
     def enabled(self) -> bool:
-        return not self._mute.is_set()
+        with self._lock:
+            return self._mode != "off"
+
+    def ensure_max_chars(self) -> int:
+        with self._lock:
+            if self._max_chars is None:
+                self._max_chars = load_voice_max_chars()
+            return self._max_chars
+
+    def set_mode(self, mode: str) -> str:
+        if mode not in VOICE_MODES:
+            raise ValueError(f"Unsupported voice mode: {mode!r}")
+        if mode == "full":
+            self.ensure_max_chars()
+        with self._lock:
+            if mode == "off":
+                self._mute.set()
+            elif self._mode == "off":
+                # Previously queued work stays muted even after a quick off/on or off/full.
+                self._mute = threading.Event()
+            self._mode = mode
+            return self._mode
 
     def enable(self, enabled: bool) -> None:
-        if not enabled:
-            self._mute.set()
-        elif not self.enabled:
-            # Previously queued work stays muted even after a quick off/on.
-            self._mute = threading.Event()
+        self.set_mode("on" if enabled else "off")
 
     def submit(self, text: str) -> None:
-        if self.enabled and not self._stop.is_set():
+        with self._lock:
+            mode = self._mode
+            mute = self._mute
+        if mode != "off" and not self._stop.is_set() and not mute.is_set():
             try:
-                self._pending.put_nowait((text, self._mute))
+                self._pending.put_nowait((text, mode, mute))
             except queue.Full:
                 print("telegram: voice busy, sent text only.", file=sys.stderr)
 
     def close(self) -> None:
-        self._stop.set()
+        with self._lock:
+            self._stop.set()
+            self._mute.set()
         self._thread.join(timeout=1)
+
+    def _wait_cancelable(self, seconds: float, mute: threading.Event) -> bool:
+        """Sleep up to `seconds`; return True immediately if muted or stopped."""
+        deadline = time.monotonic() + max(0.0, float(seconds))
+        while True:
+            if self._stop.is_set() or mute.is_set():
+                return True
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return False
+            if mute.wait(min(0.05, rem)):
+                return True
+
+    def _send_note(self, audio: bytes, mute: threading.Event) -> bool:
+        """Upload one note; retry at most once on explicit bounded 429 (interruptible)."""
+        try:
+            self._api.send_voice(self._chat_id, audio)
+            return True
+        except TelegramError as error:
+            if (
+                error.code != 429
+                or type(error.retry_after) is not int
+                or not (0 < error.retry_after <= MAX_VOICE_RETRY_AFTER)
+            ):
+                raise
+            if self._wait_cancelable(error.retry_after, mute):
+                return False
+            self._api.send_voice(self._chat_id, audio)
+            return True
 
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                text, mute = self._pending.get(timeout=0.2)
+                text, mode, mute = self._pending.get(timeout=0.2)
             except queue.Empty:
                 continue
             try:
-                if not mute.is_set():
-                    audio = self._render(text, mute)
-                    if audio and not self._stop.is_set() and not mute.is_set():
-                        self._api.send_voice(self._chat_id, audio)
-            except (OSError, ValueError, subprocess.SubprocessError, TelegramError):
+                if mute.is_set() or self._stop.is_set():
+                    continue
+                if mode == "full":
+                    parts = split_voice_parts(text, self.ensure_max_chars())
+                else:
+                    parts = iter((text,))
+                for idx, part in enumerate(parts):
+                    if self._stop.is_set() or mute.is_set():
+                        break
+                    audio = self._render(part, mute)
+                    if not audio or self._stop.is_set() or mute.is_set():
+                        break
+                    if idx > 0 and self._pace_s > 0:
+                        if self._wait_cancelable(self._pace_s, mute):
+                            break
+                    if not self._send_note(audio, mute):
+                        break
+            except (OSError, ValueError, TimeoutError, subprocess.SubprocessError, TelegramError):
                 print("telegram: voice unavailable, sent text only.", file=sys.stderr)
             finally:
                 self._pending.task_done()

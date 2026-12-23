@@ -16,7 +16,7 @@ from h_ui.core import Adapter, Controller, ControllerError
 from h_ui.surfaces.telegram_fixed.config import FixedConfigError, load_fixed_config
 
 from .api import TelegramApi, TelegramError
-from .config import load_voice_config
+from .config import load_voice_config, load_voice_max_chars
 from .surface import TelegramSurface, TurnStartGate
 
 
@@ -75,7 +75,8 @@ def main() -> int:
     voice = None
     if voice_config:
         from .voice import VoiceReplies
-        voice = VoiceReplies(*voice_config, api, config.allowed_chat_id, stop)
+        voice_max_chars = load_voice_max_chars()
+        voice = VoiceReplies(*voice_config, api, config.allowed_chat_id, stop, max_chars=voice_max_chars)
     surface = TelegramSurface(api, controller, config.allowed_chat_id, events, stop, start_gate=gate, voice=voice)
 
     def _on_signal(_signum, _frame) -> None:

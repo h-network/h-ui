@@ -31,6 +31,7 @@ python3 -s -m h_ui.surfaces.telegram
 | `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub for offline demos/tests. Defaults to `https://api.telegram.org`. |
 | `TELEGRAM_VOICE_HELPER` | No | Absolute path to a trusted local Python renderer. Set together with `TELEGRAM_VOICE_DIR`. |
 | `TELEGRAM_VOICE_DIR` | No | Absolute path to the renderer’s existing working directory. |
+| `TELEGRAM_VOICE_MAX_CHARS` | No | Maximum Unicode characters per `/voice full` note (`1`–`3000` decimal; default `600` when unset). Invalid values warn once on stderr without echoing the value and fall back to `600`. Ignored by the office client. |
 
 Exit codes: `0` normal shutdown (`SIGINT`/`SIGTERM`), `2` invalid environment or
 backend startup/auth/capability failure (`401`/`403`/unreachable), `1` Telegram
@@ -49,20 +50,57 @@ API startup or fatal polling error.
 
 The host opts in by supplying `TELEGRAM_VOICE_HELPER` (an absolute path to
 a trusted Python script) and `TELEGRAM_VOICE_DIR` (its absolute working
-directory). The client launches the script with the same Python interpreter
-and `-I -B -S`. It supplies the working directory and locale in the environment,
-the final UTF-8 reply on stdin and expects Ogg Opus bytes on stdout.
-Keep installation and model selection on the host. Supplying the pair enables
-voice at startup. Omitting both gives text only. Partial or invalid paths
-exit with status 2. Output above 50 MiB stops the renderer without an upload.
+directory), and may optionally set `TELEGRAM_VOICE_MAX_CHARS` (decimal `1`–`3000`,
+default `600`; invalid values warn once without echoing the value and fall back
+to `600`). The client launches the script with the same Python interpreter
+and `-I -B -S`. It supplies only the working directory and `LANG=C.UTF-8` in the
+environment, the UTF-8 text on stdin, and expects Ogg Opus bytes on stdout.
+Keep installation and model selection on the host. Supplying the helper pair
+starts voice in `on` mode (reset at restart). Omitting both gives text only.
+Partial or invalid helper paths exit with status `2`. Output above 50 MiB stops
+the renderer without an upload.
 
-After a completed text reply, the client uploads one note via `sendVoice`
-to the same authorized chat. Use `/voice` to check the setting or
-`/voice on` and `/voice off` to change it until restart. Muting discards
-pending speech. A single worker handles one note at a time with room for
-two waiting. A full queue, a 40-second render timeout or an upload failure
-leaves the text reply in place. Uploads are never retried. Commands,
-progress, empty answers and unsuccessful turns stay silent.
+After a completed text reply is delivered, speech runs on one background worker
+with a bounded two-reply queue:
+
+- **`/voice on` (default at startup):** Sends the full reply to the host
+  renderer as one note. The host renderer owns the ordinary excerpt length
+  (up to 3,000 characters on newer renderers, or 600 on older renderers) and
+  any spoken reminder for longer replies.
+- **`/voice full`:** Lazily splits the whole reply into ordered parts within
+  `TELEGRAM_VOICE_MAX_CHARS` Unicode characters (normalizing whitespace and
+  preserving all content, preferring sentence boundaries, then word boundaries,
+  then hard splits on unbroken text). There is no 6-note or 12,000-character
+  cutoff and no excerpt reminders on full-mode parts. Each note uses a fresh
+  helper invocation with its own 40-second timeout and 50 MiB cap, without
+  putting individual notes through the two-reply queue. Consecutive sends are
+  paced (`0.5 s`), with at most one interruptible retry on an explicit Telegram
+  `429` with `1 <= retry_after <= 60` (never blind retries on uncertain
+  delivery). If rendering or uploading a note fails, that reply's series stops
+  while keeping the text intact and letting the next queued reply proceed.
+  **Privacy note:** Edge sends all spoken text to Microsoft; offline Bryce
+  stays local.
+- **`/voice off`:** Mutes speech immediately and cancels any in-flight
+  synthesis, remaining full-mode parts, pacing/429 backoff sleep, and queued
+  replies. Re-enabling later never resurrects earlier muted work.
+
+Modes are captured when a reply is submitted. Follow-up prompts do not discard
+the rest of an active voice series, and `/cancel` continues to cancel agent
+work only. Commands, progress, empty answers, and unsuccessful turns stay
+silent.
+
+### Exact `/voice` Messages & Hints (when configured)
+
+- Command hint (`setMyCommands`): `Voice replies · /voice on, full, or off`
+- Help line: `/voice [on|full|off] — voice replies (excerpt, whole answer, or off)`
+- `/voice` (report):
+  - `on`: `Voice replies are on (normal excerpt). Use /voice on, /voice full, or /voice off.`
+  - `full`: `Voice replies are full (whole answer as ordered notes). Use /voice on, /voice full, or /voice off.`
+  - `off`: `Voice replies are off. Use /voice on, /voice full, or /voice off.`
+- `/voice on`: `Voice replies set to on (normal excerpt). Use /voice full for whole answers or /voice off to mute.`
+- `/voice full`: `Voice replies set to full (whole answer as ordered notes). Edge sends all spoken text to Microsoft; offline Bryce stays local. Use /voice on for excerpts or /voice off to mute.`
+- `/voice off`: `Voice replies set to off. Pending speech cancelled. Use /voice on or /voice full to resume.`
+- `/voice <invalid>`: `Unknown voice mode. Voice replies are <mode>. Use /voice on, /voice full, or /voice off.`
 
 ## Persistent 4-Row Keyboard & Commands
 
@@ -84,6 +122,7 @@ and empty rows are hidden automatically):
 - `/usage` — last run's raw numeric counters (`(partial)` when incomplete) + per-CLI session totals since startup
 - `/history` — read-only paginated view of saved exchanges in the served session (`GET /api/v1/sessions/{session}/history`)
 - `/activity [on|off]` — toggle persisted rolling 12-step HTML Activity (`M1`, tool names and states only) + separate plain answer (`M2`)
+- `/voice [on|full|off]` — inspect or switch spoken voice replies when configured (`on` excerpt, `full` whole answer, `off` mute + cancel)
 - `/status` — concise active CLI, run state (`Idle`/`Working`), served session, tuning, and Activity state
 - `/settings` — read-only view of tuning, host settings (`capabilities.settings`), and discovered profiles & accounts (`GET /profiles`, `GET /accounts`; privileged `--manage` ops are deferred)
 - `/cancel` — non-blocking cancellation (or tap inline `⏹ Stop`; preserves streamed partial output with `⏹ Stopped.`)

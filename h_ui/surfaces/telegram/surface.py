@@ -213,6 +213,11 @@ class TelegramSurface:
         self._stop = stop_event if stop_event is not None else threading.Event()
         self._start_gate = start_gate
         self._voice = voice
+        self._voice_epoch = 0
+        if voice is not None:
+            from .voice import VoiceReplies
+            if isinstance(voice, VoiceReplies):
+                voice.ensure_max_chars()
         self._edit_interval = edit_interval
         self._typing_interval = typing_interval
 
@@ -389,7 +394,10 @@ class TelegramSurface:
 
         if cmd in ("start", "help"):
             snap = self._fresh_snapshot()
-            self._send_text(format_help(snap), reply_markup=build_keyboard(snap))
+            self._send_text(
+                format_help(snap, voice_enabled=self._voice is not None),
+                reply_markup=build_keyboard(snap),
+            )
             return
 
         if cmd == "menu":
@@ -415,10 +423,7 @@ class TelegramSurface:
             return
 
         if cmd == "voice" and self._voice is not None:
-            if arg.lower() in ("on", "off"):
-                self._voice.enable(arg.lower() == "on")
-            state = "on" if self._voice.enabled else "off"
-            self._send_text(f"Voice replies are {state}. Use /voice on or /voice off.")
+            self._handle_voice(arg)
             return
 
         if cmd == "usage":
@@ -463,6 +468,54 @@ class TelegramSurface:
             return
 
         self._send_text("Unknown command. Send /help to see available commands.")
+
+    def _voice_mode(self) -> str:
+        mode = getattr(self._voice, "mode", None)
+        if mode in ("on", "full", "off"):
+            return mode
+        return "on" if getattr(self._voice, "enabled", False) else "off"
+
+    def _handle_voice(self, arg: str) -> None:
+        norm = arg.strip().lower()
+        if not norm:
+            mode = self._voice_mode()
+            if mode == "on":
+                self._send_text("Voice replies are on (normal excerpt). Use /voice on, /voice full, or /voice off.")
+            elif mode == "full":
+                self._send_text("Voice replies are full (whole answer as ordered notes). Use /voice on, /voice full, or /voice off.")
+            else:
+                self._send_text("Voice replies are off. Use /voice on, /voice full, or /voice off.")
+            return
+
+        if norm in ("on", "full", "off"):
+            with self._lock:
+                if norm == "off":
+                    self._voice_epoch += 1
+                setter = getattr(self._voice, "set_mode", None)
+                if callable(setter):
+                    setter(norm)
+                else:
+                    self._voice.enable(norm != "off")
+            if norm == "on":
+                self._send_text(
+                    "Voice replies set to on (normal excerpt). "
+                    "Use /voice full for whole answers or /voice off to mute."
+                )
+            elif norm == "full":
+                self._send_text(
+                    "Voice replies set to full (whole answer as ordered notes). "
+                    "Edge sends all spoken text to Microsoft; offline Bryce stays local. "
+                    "Use /voice on for excerpts or /voice off to mute."
+                )
+            else:
+                self._send_text(
+                    "Voice replies set to off. Pending speech cancelled. "
+                    "Use /voice on or /voice full to resume."
+                )
+            return
+
+        mode = self._voice_mode()
+        self._send_text(f"Unknown voice mode. Voice replies are {mode}. Use /voice on, /voice full, or /voice off.")
 
     def _submit_prompt(self, auth: AuthorizedUpdate, text: str, dedup_key: str) -> None:
         if self._is_dup(dedup_key):
@@ -984,6 +1037,9 @@ class TelegramSurface:
             return
 
         if isinstance(event, TurnTerminal):
+            with self._lock:
+                voice_epoch = self._voice_epoch
+                voice_active = self._voice is not None and bool(self._voice.enabled)
             view = self._pop_turn(event.turn_id)
             bubble = view.bubble if view is not None else None
             text, has_output = self._format_terminal(event, bubble)
@@ -994,8 +1050,10 @@ class TelegramSurface:
                     delivered = True
             else:
                 delivered = self._send_text(text) is not None
-            if delivered and self._voice is not None and event.outcome == "completed" and has_output:
-                self._voice.submit(text)
+            if delivered and voice_active and event.outcome == "completed" and has_output:
+                with self._lock:
+                    if self._voice_epoch == voice_epoch:
+                        self._voice.submit(text)
             if event.can_check_status:
                 cb = f"check:{nonce()}"
                 markup = {"inline_keyboard": [[{"text": "🔍 Check status", "callback_data": cb}]]}
@@ -1068,7 +1126,7 @@ class TelegramSurface:
         snap = self._fresh_snapshot()
         commands = build_commands(snap)
         if self._voice is not None:
-            commands.append({"command": "voice", "description": "Voice replies · /voice on or /voice off"})
+            commands.append({"command": "voice", "description": "Voice replies · /voice on, full, or off"})
         self._api.set_my_commands(commands)
         recovery = getattr(self._controller, "recovery", None)
         if recovery is not None:

@@ -265,6 +265,49 @@ class WebOffice(unittest.TestCase):
             self.assertEqual(result["ticket"]["notes"][0]["text"], "note")
         self.change("cancel", "ticket", 409, **args)
 
+    def test_ticket_projection_allowlists_bounded_metadata_in_all_lanes_and_write(self):
+        outcomes = ("completed", "passed", "failed", "cancelled")
+        stamp = "2026-12-23T00:10:00.000Z"
+        board = self.o.boards["bob"]
+        for lane, outcome in zip(("todo", "doing", "hold", "done"), outcomes):
+            item = dict(id=key(), status=lane, title=lane, description="detail", priority="normal",
+                        outcome=outcome, created_ts=stamp, started_ts=stamp, held_ts=stamp,
+                        done_ts=stamp, created_by="operator", related=["r" * 140] * 10,
+                        authority="private", internal="secret", notes=[])
+            board[lane].append(item)
+        projected = self.b.call(C + "board?agent=bob")["agents"][0]
+        for lane, outcome in zip(("todo", "doing", "hold", "done"), outcomes):
+            item = projected[lane][0]
+            self.assertEqual(item["outcome"], outcome)
+            self.assertEqual([item[k] for k in ("created_ts", "started_ts", "held_ts", "done_ts")], [stamp] * 4)
+            self.assertEqual(item["created_by"], "operator")
+            self.assertEqual(len(item["related"]), 8)
+            self.assertTrue(all(len(value) == 120 for value in item["related"]))
+            self.assertNotIn("authority", item)
+            self.assertNotIn("internal", item)
+
+        legacy = dict(id=key(), status="done", title="legacy", description="", notes=[],
+                      outcome="unknown", created_ts="not a date", started_ts="2026-02-31T00:00:00Z",
+                      held_ts=stamp, done_ts="2026-12-23T00:10:00", created_by={"name": "x"},
+                      related=["ok", 7, None, "x" * 121])
+        board["done"].append(legacy)
+        got = self.b.call(C + "board?agent=bob")["agents"][0]["done"][-1]
+        self.assertIsNone(got["outcome"])
+        self.assertEqual([got[k] for k in ("created_ts", "started_ts", "held_ts", "done_ts")],
+                         [None, None, stamp, None])
+        self.assertIsNone(got["created_by"])
+        self.assertEqual(got["related"], ["ok", "x" * 120])
+
+        created = self.change("create", "ticket", agent="bob", title="write", description="detail")
+        self.o.materialize_tickets()
+        ticket = self.o.boards["bob"]["todo"][-1]
+        ticket.update(outcome="passed", created_ts=stamp, started_ts=stamp, held_ts=stamp,
+                      done_ts=stamp, created_by="writer", related=["one"], authority="hidden")
+        result = self.change("note", "ticket", 200, agent="bob", ticket_id=created["ticket_id"], text="checked")
+        self.assertEqual(result["ticket"]["outcome"], "passed")
+        self.assertEqual(result["ticket"]["created_by"], "writer")
+        self.assertNotIn("authority", result["ticket"])
+
     def test_lost_create_does_not_duplicate_unmaterialized_ticket(self):
         data = self.payload(action="create", confirmed=True, agent="alice", title="Task", description="Test")
         self.o.faults.append("lost_202")
