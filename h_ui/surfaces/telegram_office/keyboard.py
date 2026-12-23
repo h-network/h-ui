@@ -160,6 +160,8 @@ def agent_badge(agent: Any) -> str:
     if ptype:
         tags.append(str(ptype))
     tags.append(state)
+    if getattr(agent, "lead", False):
+        tags.append("lead")
     if getattr(agent, "paused", False):
         tags.append("paused")
     if getattr(agent, "delivery_unverified", False):
@@ -247,14 +249,15 @@ def build_office_commands(snapshot: Any, *, voice_enabled: bool = False) -> list
         cmds.append(("usage", "Show office usage totals and tokens"))
     if has_grant(snapshot, "deliveries"):
         cmds.append(("delivery", "Check latest delivery status"))
-    if has_grant(snapshot, "agents_read"):
+    if snapshot.role == "operator" and has_grant(snapshot, "agents_read"):
         cmds.append(("dead", "Inspect dead-letter metadata (/dead [agent|host])"))
     if sel_obj is not None and getattr(sel_obj, "can_new", False):
         cmds.append(("new", "Rotate local conversation context (confirmed)"))
         cmds.append(("forget", "Alias for /new (local context rotation only)"))
     if sel_obj is not None and getattr(sel_obj, "can_history", False):
         cmds.append(("history", "Show recent turns for this pairing's context"))
-    cmds.append(("accounts", "Show host and agent CLI account names (read-only)"))
+    if snapshot.role == "operator":
+        cmds.append(("accounts", "Show host and agent CLI account names (read-only)"))
     if voice_enabled:
         cmds.append(("voice", "Voice replies · /voice on or /voice off"))
     cmds.extend([

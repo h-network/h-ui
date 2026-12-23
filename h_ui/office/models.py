@@ -32,6 +32,7 @@ class Agent:
     can_new: bool = False
     can_cancel: bool = False
     can_history: bool = False
+    lead: bool = False
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,8 @@ class Snapshot:
     can_cancel: bool = False
     retirable: tuple[str, ...] = ()
     can_pause: bool = False
+    lead: str | None = None
+    role: str = "operator"
 
 
 @dataclass(frozen=True)

@@ -51,7 +51,9 @@ class Controller(OfficeControls):
         if self.first_snapshot:
             d["events"] = self.info.watermark
             choices = [a.name for a in self.info.agents if a.can_send]
-            if len(choices) == 1:
+            if self.info.lead in choices:
+                d["selected"] = self.info.lead
+            elif len(choices) == 1:
                 d["selected"] = choices[0]
         if not self._find(d["selected"]):
             d["selected"] = None
@@ -134,7 +136,7 @@ class Controller(OfficeControls):
         with self.discovery_lock:
             info = self.api.discover()
             with self.lock:
-                if info.office != self.info.office:
+                if info.office != self.info.office or info.role != self.info.role:
                     raise OfficeError("identity", "Office identity changed.")
                 changed = info.permissions() != self.info.permissions()
                 self.info = info
@@ -164,7 +166,7 @@ class Controller(OfficeControls):
                             self.info.grants, d["activity"], self.active and self.active["turn"],
                             d["sends"][-1]["turn"] if d["sends"] else None,
                             dict(self.info.accounts), self.info.can_broadcast, active, cancel, self._retirable(),
-                            self.info.can_pause)
+                            self.info.can_pause, self.info.lead, self.info.role)
 
     def is_duplicate(self, dedup_key):
         with self.lock:
@@ -365,7 +367,7 @@ class Controller(OfficeControls):
             if target.can_new:
                 context = self.data["contexts"].setdefault(target.name, "hui-" + secrets.token_hex(16))
                 body = {"kind": "Message", "payload": {"text": text, "context": context}}
-            raw = self.api.encode(body, self.info.limit)
+            raw = self.api.envelope(body, self.info.limit)
             row = dict(turn=secrets.token_hex(16), agent=target.name, prompt=prompt_ref,
                        port=target.port_type, context=context,
                        created=time.time(), key=secrets.token_hex(16), digest=hashlib.sha256(raw).hexdigest())

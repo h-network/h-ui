@@ -27,7 +27,7 @@ class OfficeControls:
     def _retirable(self):
         if "agents_admin" not in self.info.grants:
             return ()
-        excluded = {self.data["selected"], self.retiring}
+        excluded = {self.data["selected"], self.retiring, self.info.lead}
         if self.active:
             excluded.add(self.active["agent"])
         excluded.update(row["agent"] for row in self.data["sends"]
@@ -48,7 +48,7 @@ class OfficeControls:
 
     def dead(self, agent, limit=10):
         self._require("agents_read")
-        if not self._find(agent) and not (agent == "host" and agent in self.info.registry):
+        if self.info.role != "operator" or not (self._find(agent) or agent == "host" and agent in self.info.registry):
             raise denied()
         return self.api.dead(agent, _limit(limit))
 
@@ -181,7 +181,7 @@ class OfficeControls:
             self.retiring = agent
         try:
             current = self.api.agent(agent)
-            if current.get("port_type") != getattr(self._find(agent), "port_type", None):
+            if current.get("lead") or current.get("port_type") != getattr(self._find(agent), "port_type", None):
                 raise denied()
             return self._write(revision, "retire", agent, lambda key: self.api.retire(agent, key),
                                verify=lambda: agent not in self._refresh().registry)
@@ -213,7 +213,7 @@ class OfficeControls:
             return None
         if not self.info.can_broadcast:
             raise denied()
-        raw = self.api.encode({"text": text}, self.info.limit)
+        raw = self.api.envelope({"text": text}, self.info.limit)
         return self._write(revision, "broadcast", "all", lambda key: self.api.submit("all", raw, key)[0])
 
     def set_paused(self, agent, paused, dedup_key, *, confirmed=False, revision=None):
@@ -225,7 +225,7 @@ class OfficeControls:
         if not self.info.can_pause or not target or target.paused == paused:
             raise denied()
         kind = "PauseAgent" if paused else "ResumeAgent"
-        raw = self.api.encode({"kind": kind, "payload": {"agent": agent}}, self.info.limit)
+        raw = self.api.envelope({"kind": kind, "payload": {"agent": agent}}, self.info.limit)
         def verified():
             return any(a.name == agent and a.paused == paused for a in self._refresh().agents)
         return self._write(revision, "pause" if paused else "resume", agent,

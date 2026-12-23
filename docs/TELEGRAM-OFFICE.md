@@ -38,7 +38,7 @@ absolute root into `sys.path` before calling `runpy.run_module`. Isolated mode
 | `TELEGRAM_API_BASE` | No | Optional loopback `http://` Bot API stub for offline tests/demos (defaults to `https://api.telegram.org`). |
 | `TELEGRAM_VOICE_HELPER` | No | Absolute path to a trusted local Python renderer. Must be set together with `TELEGRAM_VOICE_DIR` (partial or invalid paths exit `2`). |
 | `TELEGRAM_VOICE_DIR` | No | Absolute path to the renderer's existing working directory. Set together with `TELEGRAM_VOICE_HELPER`. |
-| `H_UI_OFFICE_PARTICIPANT` | No | Leave unset or set to `api`. Dedicated signed participant mailboxes are outside this client. |
+| `H_UI_OFFICE_PARTICIPANT` | No | Default `api`. An operator can name a pre-enrolled API mailbox on a private door. Devices require the default identity. Published doors requiring a signature cannot use the override. |
 
 ### Exit Codes & Lifecycle
 
@@ -74,7 +74,7 @@ omitted automatically.
 | `/board [all\|agent]` | `board_read` | Read-only `doing`, `todo` (up to 10), `hold`, and `done` count for the selected agent or whole office. |
 | `/ticket [agent]` (`/addticket`) | `board_write` | Multi-step wizard (agent → title → nonblank description, `-` copies title → optional single-line priority) → **single-use confirmation** bound to revision. |
 | `/lifecycle` | `agents_admin` | Pick colleague → **Pause / Resume** (single-use confirm; `↩ Undo` opens a fresh confirm) or **Retire** (eligible colleagues only; excludes infrastructure, selected, and in-flight targets; requires exact case-sensitive typed name + separate single-use confirm). |
-| `/hire` | `agents_admin` + `providers` | Multi-step wizard: validated name (rejects reserved/duplicate names) → CLI (`claude`/`codex`/`agy`/`grok`) → port type (`headless`/`openshell`/`tmux`) → discovered provider from `GET /providers` (names/models only; no free-text URLs/secrets) → optional model/effort (`headless`/`openshell` only) → **single-use confirmation**. |
+| `/hire` | `agents_admin` + `providers` | Multi-step wizard: validated name (rejects reserved/duplicate names) → supported CLI → port type (`headless`/`openshell`/`tmux`) → discovered provider from `GET /providers` (names/models only; no free-text URLs/secrets) → optional model/effort (`headless`/`openshell` only) → **single-use confirmation**. |
 | `/broadcast [text]` | `broadcast` + `Message` | Exact message + explicit full-audience warning (every registered participant except sender receives a copy, including `host` which dead-letters plain messages; delivery may be `partial`; server cannot limit fan-out to a reviewed roster) → **single-use confirmation**. |
 | `/alerts` | `alerts` | Show recent watchdog alerts (`blocked`, `stalled`, `credential`); live alerts also push automatically. |
 | `/usage` | `usage` | Show office cost, per-agent input/output token counts and run counts when present, and `cost unknown` instead of `$0.0000` when price is missing or zero for an unpriced model (e.g. local vLLM / headless). |

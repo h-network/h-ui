@@ -440,6 +440,9 @@ class OfficeTelegramSurface:
 
         if cmd == "accounts":
             snap = self._fresh_snapshot(refresh=True)
+            if snap.role != "operator":
+                self._send_text("Account discovery is unavailable.")
+                return
             self._send_text(format_accounts(snap), reply_markup=build_office_keyboard(snap))
             return
 
@@ -569,7 +572,7 @@ class OfficeTelegramSurface:
 
     def _handle_dead(self, arg: str) -> None:
         snap = self._cached_snapshot()
-        if not has_grant(snap, "agents_read"):
+        if snap.role != "operator" or not has_grant(snap, "agents_read"):
             self._send_text("Inspecting dead letters is not permitted by this token.")
             return
         target = arg.strip().lower() or snap.selected_agent

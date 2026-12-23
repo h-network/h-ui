@@ -62,12 +62,13 @@ class Adapter:
                     or any(ch.isspace() for ch in url)
                     or not self.tls and (target.scheme != "http" or self.host not in ("127.0.0.1", "::1"))
                     or not token or not token.isascii() or not token.isprintable() or " " in token
-                    or participant != "api" or (ca_file and not self.tls)):
+                    or not isinstance(participant, str) or not contract.NAME.fullmatch(participant)
+                    or participant.isdigit() or participant in contract.INFRA - {"api"} or (ca_file and not self.tls)):
                 raise ValueError
             self.context = ssl.create_default_context(cafile=ca_file) if self.tls else None
         except (ValueError, TypeError, AttributeError, OSError):
             raise OfficeError("configuration", "Invalid office connection configuration.") from None
-        # Built-in api only. A dedicated sender requires host signing support.
+        # Explicit participants must be enrolled API mailboxes in this office.
         self.participant = participant
         self.mailbox = f"/agents/{participant}/messages"
         self._token = token
@@ -145,10 +146,18 @@ class Adapter:
         caller = caps.get("caller")
         if not isinstance(caller, dict):
             raise invalid()
-        if (caller.get("role") != "operator" or caller.get("participant") is not None
+        role = caller.get("role")
+        if (role not in ("operator", "device") or identity.get("kind", "operator") != role
+                or caller.get("participant") is not None or role == "device" and self.participant != "api"
                 or identity.get("participant") is not None or identity.get("kinds") != caller.get("kinds")):
             raise _http_error(403)
-        return contract.parse(self._json("/agents"), kind="roster", caps=caps)
+        data = self._json("/agents")
+        info = contract.parse(data, kind="roster", caps=caps)
+        if self.participant != "api" and not any(
+                a.get("agent") == self.participant and a.get("port_type") == "api"
+                for a in data["agent_details"]):
+            raise _http_error(403)
+        return info
 
     def agent(self, name):
         data = self._json(f"/agents/{name}")
@@ -164,6 +173,11 @@ class Adapter:
         if len(raw) > limit:
             raise _http_error(413)
         return raw
+
+    def envelope(self, body, limit):
+        if self.participant != "api":
+            body = {**body, "as": self.participant}
+        return self.encode(body, limit)
 
     def submit(self, agent, raw, key):
         data = self._json(f"/agents/{agent}/envelopes", raw=raw, key=key)

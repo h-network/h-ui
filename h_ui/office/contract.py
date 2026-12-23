@@ -44,6 +44,8 @@ class Discovery:
     registry: frozenset[str]
     accounts: dict[str, tuple[str, ...]]
     kinds: frozenset[str]
+    role: str
+    lead: str | None
 
     @property
     def can_pause(self):
@@ -54,7 +56,7 @@ class Discovery:
         return "broadcast" in self.grants and bool(self.kinds & {"*", "Message"})
 
     def permissions(self):
-        return self.grants, self.registry, self.accounts, self.kinds, self.limit, self.agents
+        return self.grants, self.registry, self.accounts, self.kinds, self.limit, self.agents, self.role, self.lead
 
 
 def safe_label(value):
@@ -106,21 +108,29 @@ def parse(data, *, kind, caps=None):
         caller = caps["caller"]
         if (not isinstance(office, str) or not office or caps["office"] != office
                 or caps["backend"] != "mesh" or caps["api_version"] != "2.0"
-                or caller["role"] != "operator"):
+                or caller["role"] not in ("operator", "device")):
             raise invalid()
         kinds = _names(caller["kinds"])
         grants = _names(caps["grants"]["office_grants"])
+        device = caller["role"] == "device"
+        if device:
+            grants &= {"agents_read", "overview", "board_read", "board_write", "alerts", "messages_feed",
+                       "events_stream", "deliveries", "usage", "documents", "terminal_watch"}
         if "agents_read" not in grants:
             raise OfficeError("forbidden", "Office roster permission required.", 403)
         registry = _names(data["agents"])
         if caps.get("session_scope") != "target":
             raise invalid()
-        accounts = {cli: account_names(names) for cli, names in caps.get("accounts", {}).items() if cli in CLIS}
+        accounts = {} if device else {cli: account_names(names) for cli, names in caps.get("accounts", {}).items() if cli in CLIS}
         targets = caps["grants"]["target_grants_by_port_type"]
         limit = caps["limits"]["envelope_bytes"]
         if type(limit) is not int or limit <= 0:
             raise invalid()
         mark = watermark(data)
+        lead = data.get("lead")
+        flags = [r["agent"] for r in data["agent_details"] if r.get("lead") is True]
+        if flags and flags != [lead]:
+            raise invalid()
         agents = {}
         for row in data["agent_details"]:
             name, port = row["agent"], row["port_type"]
@@ -148,11 +158,13 @@ def parse(data, *, kind, caps=None):
                 name, port, state, row["paused"], bool(row.get("delivery_unverified")), send, activity,
                 safe_label(row.get("cli")), safe_label(row.get("provider")),
                 safe_label(row.get("model")) or safe_label((tuning.get("model") or {}).get("fixed")),
-                safe_label(row.get("effort")), account_names(tuning.get("accounts")),
+                safe_label(row.get("effort")), () if device else account_names(tuning.get("accounts")),
                 can_new=send and context and target.get("supports_new_session") is True,
                 can_cancel=live and send and "cancel" in actions and envelope.get("supports_cancel") is True,
-                can_history=context and target.get("supports_history") is True)
+                can_history=context and target.get("supports_history") is True, lead=name == lead)
+        if lead is not None and lead not in agents:
+            raise invalid()
         return Discovery(office, grants, tuple(agents.values()), min(limit, 1048576), mark,
-                         registry, accounts, kinds)
+                         registry, accounts, kinds, caller["role"], lead)
     except (KeyError, TypeError, AttributeError):
         raise invalid() from None
