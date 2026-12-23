@@ -2,7 +2,7 @@
 
 A native SwiftUI app for one remote h-agent. It talks to the agent's `/api/v1` directly over `URLSession` and draws replies with native views. There is no gateway process, no Python, no listener on the Mac and no web view. The Swift sources in `desktop/shared` carry the iPad and iPhone apps later; `desktop/macos` is the thin macOS shell.
 
-Visual design follows the approved mockups in [`mockups/mac-native`](mockups/mac-native/README.md): system materials, system controls and SF type, with the pill mascot, the Activity Bottle and the recall meter drawn as SwiftUI shapes.
+Visual design uses system materials, system controls and SF type, with the pill mascot, the Activity Bottle and the recall meter drawn as SwiftUI shapes.
 
 Status: unsigned development build. Signing, notarisation and the iPad and iPhone shells wait for the architect's confirmation.
 
