@@ -87,7 +87,7 @@ The status sheet (iPhone), the iPad/Mac sidebar and the menus all reach the same
 
 ## Pills: gel and matte
 
-`HUIPill` (`UI/Kit/Pill.swift`) is the one pill component, with the two materials from the pill-hybrid spec and shared hue tokens (CLI: claude, codex, agy, grok; state: idle, working, done, stalled, failed). **Gel** is glossy (four-stop gradient, seam, specular gloss, bounce light, rim, a coloured halo and a contact shadow) and is used for identity and live motion: the mascot, the Activity Bottle steps and the menu-bar pill. **Matte** is flat satin with an embossed seam and no blur or filter, for dense lists; the recall meter uses its look. Below 34 pt a gel pill drops the glint, the halo and the face. The mascot's face follows the state (smile, squint when done, cross eyes when failed, dashes and a `?` badge when the outcome is uncertain).
+`HUIPill` (`UI/Kit/Pill.swift`) is the one pill component, with two materials (gel and matte) and shared hue tokens (CLI: claude, codex, agy, grok; state: idle, working, done, stalled, failed). **Gel** is glossy (four-stop gradient, seam, specular gloss, bounce light, rim, a coloured halo and a contact shadow) and is used for identity and live motion: the mascot, the Activity Bottle steps and the menu-bar pill. **Matte** is flat satin with an embossed seam and no blur or filter, for dense lists; the recall meter uses its look. Below 34 pt a gel pill drops the glint, the halo and the face. The mascot's face follows the state (smile, squint when done, cross eyes when failed, dashes and a `?` badge when the outcome is uncertain).
 
 ## Security properties
 
