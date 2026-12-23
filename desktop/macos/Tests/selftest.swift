@@ -512,6 +512,31 @@ do {
     expect(single.count == 1 && single[0].lane == .todo, "one agent's board has the same shape")
 }
 
+// MARK: Office conversations
+
+do {
+    func msg(_ stream: String, _ source: String, _ destination: String, _ ts: String, _ text: String, cursor: String) throws -> MeshMessage? {
+        MeshMessage(try JSON.parse(Data(#"{"cursor":"\#(cursor)","ts":"\#(ts)","stream_id":"\#(stream)","source":"\#(source)","destination":"\#(destination)","text":"\#(text)"}"#.utf8)))
+    }
+    let all = try [
+        msg("s1", "api", "lead", "2026-12-23T10:00:00Z", "plan it", cursor: "1-0"),
+        msg("s2", "lead", "api", "2026-12-23T10:01:00Z", "planned", cursor: "2-0"),
+        msg("s3", "lead", "coder", "2026-12-23T10:02:00Z", "fix the Bug", cursor: "3-0"),
+        msg("s3", "lead", "reviewer", "2026-12-23T10:02:00Z", "fix the Bug", cursor: "4-0"),
+        msg("s4", "coder", "lead", "2026-12-23T10:03:00Z", "done", cursor: "5-0"),
+    ].compactMap { $0 }
+    expect(all.count == 5, "five messages parse")
+    expect(Set(all.map(\.id)).count == 5, "a broadcast keeps one identity per recipient")
+    let threads = MeshThreads.group(all)
+    expect(threads.count == 3, "three participant pairs: \(threads.count)")
+    expect(threads.first?.participants == ["coder", "lead"], "newest conversation first")
+    expect(threads.first { $0.participants == ["api", "lead"] }?.messages.map(\.text) == ["plan it", "planned"], "both directions in one thread, oldest first")
+    expect(threads.first { $0.participants == ["api", "lead"] }?.title == "You ↔ lead", "operator participant reads as You")
+    expect(MeshThreads.group(all, matching: "bug").count == 2, "search matches message text, any case")
+    expect(MeshThreads.group(all, matching: "reviewer").count == 1, "search matches a participant")
+    expect(MeshMessage(try JSON.parse(Data(#"{"cursor":"1","source":"a"}"#.utf8))) == nil, "a record without a stream id is skipped")
+}
+
 // MARK: Connection rows
 
 expect(CertificatePin.short(String(repeating: "ab", count: 32)) == "abababab…abab", "short fingerprint")

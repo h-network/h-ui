@@ -119,6 +119,12 @@ final class SnapshotDriver {
         case "section":
             model.section = OfficeSection(rawValue: argument) ?? .chat
             finish(after: 2.5)
+        case "thread":
+            if let feed = model.officeFeed {
+                let threads = MeshThreads.group(feed.messages)
+                feed.selectedThread = Int(argument).flatMap { threads.indices.contains($0) ? threads[$0].id : nil }
+            }
+            finish(after: 2.5)
         case "steps":
             for entry in model.chat.entries.reversed() { if case .assistant(let turn) = entry { model.chat.toggleSteps(turn.turnID); break } }
             finish(after: 0.6)

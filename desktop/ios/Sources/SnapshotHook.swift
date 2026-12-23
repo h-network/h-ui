@@ -68,6 +68,12 @@ final class SnapshotDriver {
         case "chat":
             model.openChat(with: argument)
             finish(after: 3)
+        case "thread":
+            if let feed = model.officeFeed {
+                let threads = MeshThreads.group(feed.messages)
+                feed.selectedThread = Int(argument).flatMap { threads.indices.contains($0) ? threads[$0].id : nil }
+            }
+            finish(after: 2.5)
         case "section":
             model.section = OfficeSection(rawValue: argument) ?? .chat
             finish(after: 2.5)

@@ -25,18 +25,22 @@ struct RootView: View {
 #if os(iOS)
 /// iPhone gets the stack shell; iPad (regular width) the split view.
 struct AdaptiveMain: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         if sizeClass == .compact {
             if model.office != nil, let board = model.board {
-                TabView {
-                    PhoneMainView(model: model).tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                TabView(selection: $model.section) {
+                    PhoneMainView(model: model).tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }.tag(OfficeSection.chat)
+                    if let feed = model.officeFeed {
+                        ConversationsView(feed: feed)
+                            .tabItem { Label("Feed", systemImage: "text.bubble") }.tag(OfficeSection.conversations)
+                    }
                     NavigationStack {
                         BoardView(board: board).navigationTitle("Ticket Board").navigationBarTitleDisplayMode(.inline)
                     }
-                    .tabItem { Label("Board", systemImage: "rectangle.split.3x1") }
+                    .tabItem { Label("Board", systemImage: "rectangle.split.3x1") }.tag(OfficeSection.board)
                 }
             } else {
                 PhoneMainView(model: model)
@@ -64,6 +68,8 @@ struct MainView: View {
             Group {
                 if model.office != nil, model.section == .board, let board = model.board {
                     BoardView(board: board)
+                } else if model.office != nil, model.section == .conversations, let feed = model.officeFeed {
+                    ConversationsView(feed: feed)
                 } else {
                     ConversationView(model: model)
                 }
