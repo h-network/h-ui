@@ -1052,9 +1052,8 @@ class TelegramSurface:
                 delivered = self._send_text(text) is not None
             if delivered and voice_active and event.outcome == "completed" and has_output:
                 with self._lock:
-                    same_epoch = self._voice_epoch == voice_epoch
-                if same_epoch:
-                    self._voice.submit(text)
+                    if self._voice_epoch == voice_epoch:
+                        self._voice.submit(text)
             if event.can_check_status:
                 cb = f"check:{nonce()}"
                 markup = {"inline_keyboard": [[{"text": "🔍 Check status", "callback_data": cb}]]}

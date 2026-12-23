@@ -40,7 +40,7 @@ def load_voice_max_chars(environ: Mapping[str, str] | None = None) -> int:
     raw = env.get("TELEGRAM_VOICE_MAX_CHARS")
     if raw is None:
         return DEFAULT_VOICE_MAX_CHARS
-    if isinstance(raw, str) and raw and raw.isascii() and raw.isdigit():
+    if isinstance(raw, str) and 1 <= len(raw) <= 16 and raw.isascii() and raw.isdigit():
         value = int(raw)
         if MIN_VOICE_MAX_CHARS <= value <= MAX_VOICE_MAX_CHARS:
             return value

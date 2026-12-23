@@ -135,7 +135,7 @@ time.sleep(30)
             patch.object(tg_voice_config, "_warned_invalid_max_chars", False),
             patch("sys.stderr", err),
         ):
-            for bad in ("SECRET_BAD_9999", "", "0", "3001", "-5", " 600", "６００"):
+            for bad in ("SECRET_BAD_9999", "8" * 5000, "", "0", "3001", "-5", " 600", "６００"):
                 self.assertEqual(load_voice_max_chars({"TELEGRAM_VOICE_MAX_CHARS": bad}), 600)
         warnings = [line for line in err.getvalue().splitlines() if line.strip()]
         self.assertEqual(len(warnings), 1)
@@ -449,3 +449,41 @@ time.sleep(30)
             })
             self.assertEqual(cfg.voice_helper, self.helper)
         self.assertEqual(err.getvalue(), "")
+
+    def test_mute_then_unmute_during_delivery_cannot_revive_old_reply(self):
+        self.helper.write_text("import sys; sys.stdout.buffer.write(b'OggS---OpusHead:' + sys.stdin.buffer.read())\n", encoding="utf-8")
+        api = Mock()
+        stop = threading.Event()
+        voice = VoiceReplies(str(self.helper), str(self.root), api, 42, stop, max_chars=600, pace_s=0.0)
+        surface = TelegramSurface(api, Mock(), 42, queue.Queue(), stop, voice=voice)
+        self.addCleanup(surface.stop)
+
+        def deliver_with_fast_off_on(_chat, text, **_kw):
+            if text == "Must stay silent":
+                surface._handle_voice("off")
+                surface._handle_voice("on")
+            return {"message_id": 10}
+
+        api.send_message.side_effect = deliver_with_fast_off_on
+        surface._handle_event(TurnTerminal("42", "t1", "completed", final_text="Must stay silent"))
+        voice._pending.join()
+        api.send_voice.assert_not_called()
+
+        # Verify submit runs while surface._lock is held (no unlock gap between epoch check and submit).
+        lock_held: list[bool] = []
+        orig_submit = voice.submit
+
+        def spy_submit(text: str) -> None:
+            acquired_other = []
+            t = threading.Thread(target=lambda: acquired_other.append(surface._lock.acquire(blocking=False)))
+            t.start()
+            t.join()
+            lock_held.append(acquired_other == [False])
+            orig_submit(text)
+
+        voice.submit = spy_submit
+        api.send_message.side_effect = lambda *_a, **_kw: {"message_id": 11}
+        surface._handle_event(TurnTerminal("42", "t2", "completed", final_text="Spoken under lock"))
+        voice._pending.join()
+        self.assertEqual(lock_held, [True])
+        api.send_voice.assert_called_once()
