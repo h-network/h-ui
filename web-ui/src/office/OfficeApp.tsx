@@ -27,11 +27,13 @@ import {
   CommandPalette,
   type PaletteCommand,
 } from "../shared/CommandPalette";
+import { connectionModeLabel } from "../shared/ConnectionSwitcher";
 import { Pill } from "../shared/Pill";
 import { SidebarFrame } from "../shared/SidebarFrame";
 import { ToastStack, type SharedToastItem } from "../shared/ToastStack";
 import { nextThemeMode } from "../shared/UnifiedHeader";
 import { formatNowLocal } from "../lib/historyTime";
+import type { ConnectionItem } from "../lib/types";
 import { createOfficeApi, newDedupKey } from "./api";
 import { AdminAgentsView, AdminCoopsView } from "./OfficeAdminViews";
 import {
@@ -70,7 +72,12 @@ import type {
 
 export interface OfficeAppProps {
   initialCsrf: string;
+  connectionId?: string;
   connectionLabel?: string;
+  connections?: ConnectionItem[];
+  onSelectConnection?: (id: string) => void;
+  theme?: OfficeTheme;
+  onThemeChange?: (t: OfficeTheme) => void;
 }
 
 function nowTime(): string {
@@ -123,7 +130,15 @@ export function OfficeApp(props: OfficeAppProps) {
   const [selectedAgent, setSelectedAgent] = createSignal<string>("");
   const [boardAgent, setBoardAgent] = createSignal<string>(BOARD_ALL_TAB);
   const [boardTicketRef, setBoardTicketRef] = createSignal<{ agent: string; id: string } | null>(null);
-  const [theme, setTheme] = createSignal<OfficeTheme>("system");
+  const [localTheme, setLocalTheme] = createSignal<OfficeTheme>(
+    props.theme || "system",
+  );
+  const theme = () => props.theme ?? localTheme();
+  function setTheme(next: OfficeTheme | ((cur: OfficeTheme) => OfficeTheme)) {
+    const val = typeof next === "function" ? next(theme()) : next;
+    setLocalTheme(val);
+    props.onThemeChange?.(val);
+  }
   const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [winWidth, setWinWidth] = createSignal(window.innerWidth);
@@ -131,6 +146,12 @@ export function OfficeApp(props: OfficeAppProps) {
 
   function cycleTheme() {
     setTheme((t) => nextThemeMode(t));
+  }
+
+  function handleSelectConnection(id: string) {
+    if (id === (props.connectionId || "office")) return;
+    closeStream();
+    props.onSelectConnection?.(id);
   }
 
   // Per-agent direct chat messages, history cursors, and live tools (in memory only)
@@ -175,10 +196,14 @@ export function OfficeApp(props: OfficeAppProps) {
   }>(null);
   const [chatPauseBusy, setChatPauseBusy] = createSignal(false);
 
-  const api = createOfficeApi(props.initialCsrf, () => {
-    closeStream();
-    setExpired(true);
-  });
+  const api = createOfficeApi(
+    props.initialCsrf,
+    () => {
+      closeStream();
+      setExpired(true);
+    },
+    props.connectionId,
+  );
 
   let eventSource: EventSource | null = null;
   let initialLandingDone = false;
@@ -1036,7 +1061,26 @@ export function OfficeApp(props: OfficeAppProps) {
 
   const paletteCommands = createMemo<PaletteCommand[]>(() => {
     const s = snapshot();
-    const list: PaletteCommand[] = [
+    const list: PaletteCommand[] = [];
+    const conns = props.connections || [];
+    const curId = props.connectionId || "office";
+
+    if (conns.length > 1) {
+      for (const c of conns) {
+        const isAct = c.id === curId;
+        const mode = connectionModeLabel(c);
+        list.push({
+          id: `conn-${c.id}`,
+          group: "Connections",
+          label: isAct ? c.label : `Switch to ${c.label}`,
+          hint: isAct ? `Active · ${mode}` : mode,
+          active: isAct,
+          run: () => handleSelectConnection(c.id),
+        });
+      }
+    }
+
+    list.push(
       {
         id: "v-overview",
         group: "Office",
@@ -1077,7 +1121,7 @@ export function OfficeApp(props: OfficeAppProps) {
         active: view() === "settings",
         run: () => setView("settings"),
       },
-    ];
+    );
 
     if (s) {
       for (const ag of s.agents) {
@@ -1728,6 +1772,23 @@ export function OfficeApp(props: OfficeAppProps) {
                     return (
                       <OfficeChatView
                         officeName={snap().office}
+                        connections={
+                          props.connections && props.connections.length > 0
+                            ? props.connections
+                            : [
+                                {
+                                  id: props.connectionId || "office",
+                                  kind: "h-mesh",
+                                  label: snap().office,
+                                },
+                              ]
+                        }
+                        activeConnectionId={props.connectionId || "office"}
+                        onSelectConnection={
+                          props.onSelectConnection
+                            ? handleSelectConnection
+                            : undefined
+                        }
                         agent={ag()}
                         isLead={ag().name === leadName()}
                         isMobile={isMobile()}
@@ -1947,7 +2008,11 @@ export function OfficeApp(props: OfficeAppProps) {
 
                 <CommandPalette
                   open={paletteOpen()}
-                  placeholder="Search colleagues, views, admin, theme…"
+                  placeholder={
+                    (props.connections?.length || 0) > 1
+                      ? "Search connections, colleagues, views, commands…"
+                      : "Search colleagues, views, admin, theme…"
+                  }
                   onClose={() => setPaletteOpen(false)}
                   commands={paletteCommands()}
                 />

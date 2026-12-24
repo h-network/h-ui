@@ -21,9 +21,14 @@ import {
 import { AgentAvatar, type AvatarMood } from "../components/AgentAvatar";
 import { formatStepCount } from "../lib/activity";
 import { copyText } from "../lib/clipboard";
-import type { ActivityStep, ExpandedBlockState } from "../lib/types";
+import type {
+  ActivityStep,
+  ConnectionItem,
+  ExpandedBlockState,
+} from "../lib/types";
 import { ActivityBottle } from "../shared/ActivityBottle";
 import { ActivityTimeline } from "../shared/ActivityTimeline";
+import { ConnectionSwitcher } from "../shared/ConnectionSwitcher";
 import { ExpandedBlockModal } from "../shared/ExpandedBlockModal";
 import { OfficeHistoryList } from "../shared/HistoryList";
 import { InspectorPanel } from "../shared/InspectorPanel";
@@ -51,6 +56,9 @@ import type {
 
 export interface OfficeChatViewProps {
   officeName: string;
+  connections: ConnectionItem[];
+  activeConnectionId: string;
+  onSelectConnection?: (id: string) => void;
   agent: OfficeAgent;
   isLead: boolean;
   isMobile: boolean;
@@ -248,16 +256,13 @@ export function OfficeChatView(props: OfficeChatViewProps) {
               </button>
             </Show>
             <Show when={!props.isMobile}>
-              <div
-                class="hui-conn-pill"
-                title={`Office connection: ${props.officeName}`}
-              >
-                <span class="hui-conn-dot" aria-hidden="true" />
-                <span>{props.officeName}</span>
-                <Pill surface="matte" tone="vio" size="xs">
-                  Office
-                </Pill>
-              </div>
+              <ConnectionSwitcher
+                connections={props.connections}
+                activeId={props.activeConnectionId}
+                activeLabel={props.officeName}
+                activeKind="h-mesh"
+                onSelect={props.onSelectConnection}
+              />
             </Show>
             <AgentAvatar
               size="sm"

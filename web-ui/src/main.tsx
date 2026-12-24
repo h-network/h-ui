@@ -1,4 +1,4 @@
-import { Match, Switch, createSignal, onMount } from "solid-js";
+import { Match, Show, Switch, createMemo, createSignal, onMount } from "solid-js";
 import { render } from "solid-js/web";
 import "./styles/tokens.css";
 import "./styles/shared.css";
@@ -6,14 +6,17 @@ import "./styles/workspace.css";
 import "./styles/office.css";
 import "./styles/composer.css";
 import { App } from "./App";
+import type { ConnectionItem, ThemeMode } from "./lib/types";
 import { OfficeApp } from "./office/OfficeApp";
+import { isOfficeConnection } from "./shared/ConnectionSwitcher";
 
-type BootMode =
-  | { kind: "loading" }
-  | { kind: "agent" }
-  | { kind: "office"; csrf: string; label?: string };
+interface BootState {
+  ready: boolean;
+  csrf: string | null;
+  connections: ConnectionItem[];
+}
 
-async function detectMode(): Promise<BootMode> {
+async function bootstrapRoot(): Promise<BootState> {
   let launchToken: string | null = null;
   const hash = window.location.hash || "";
   if (hash.startsWith("#launch=")) {
@@ -58,12 +61,12 @@ async function detectMode(): Promise<BootMode> {
         csrf = j.csrf || null;
       }
     } catch {
-      return { kind: "agent" };
+      return { ready: true, csrf: null, connections: [] };
     }
   }
 
   if (!csrf) {
-    return { kind: "agent" };
+    return { ready: true, csrf: null, connections: [] };
   }
 
   try {
@@ -75,35 +78,92 @@ async function detectMode(): Promise<BootMode> {
       const cj = (await cr.json()) as {
         connections?: Array<{ id?: string; kind?: string; label?: string }>;
       };
-      const first = cj.connections?.[0];
-      if (first && (first.kind === "h-mesh" || first.kind === "office")) {
-        return { kind: "office", csrf, label: first.label };
-      }
+      const normalized: ConnectionItem[] = (cj.connections || [])
+        .filter((c) => Boolean(c && typeof c.id === "string" && c.id.length > 0))
+        .map((c) => ({
+          id: c.id!,
+          kind: c.kind || "h-agent",
+          label: c.label || c.id!,
+        }));
+      return { ready: true, csrf, connections: normalized };
     }
   } catch {
-    return { kind: "agent" };
+    return { ready: true, csrf, connections: [] };
   }
 
-  return { kind: "agent" };
+  return { ready: true, csrf, connections: [] };
 }
 
 function RootRouter() {
-  const [mode, setMode] = createSignal<BootMode>({ kind: "loading" });
+  const [boot, setBoot] = createSignal<BootState>({
+    ready: false,
+    csrf: null,
+    connections: [],
+  });
+  const [activeId, setActiveId] = createSignal<string | null>(null);
+  const [theme, setTheme] = createSignal<ThemeMode>("system");
 
   onMount(() => {
-    void detectMode().then(setMode);
+    void bootstrapRoot().then((state) => {
+      setBoot(state);
+      if (state.connections.length > 0) {
+        setActiveId(state.connections[0].id);
+      }
+    });
   });
 
+  const activeConnection = createMemo<ConnectionItem | null>(() => {
+    const list = boot().connections;
+    if (list.length === 0) return null;
+    const cur = activeId();
+    return list.find((c) => c.id === cur) || list[0];
+  });
+
+  function handleSelectConnection(id: string) {
+    if (!boot().connections.some((c) => c.id === id)) return;
+    setActiveId(id);
+  }
+
   return (
-    <Switch fallback={<App />}>
-      <Match when={mode().kind === "loading"}>
+    <Switch
+      fallback={
+        <App
+          theme={theme()}
+          onThemeChange={setTheme}
+        />
+      }
+    >
+      <Match when={!boot().ready}>
         <div class="off-expired-screen" />
       </Match>
-      <Match when={mode().kind === "office"}>
-        <OfficeApp
-          initialCsrf={(mode() as Extract<BootMode, { kind: "office" }>).csrf}
-          connectionLabel={(mode() as Extract<BootMode, { kind: "office" }>).label}
-        />
+      <Match when={boot().csrf && activeConnection()}>
+        <Show when={activeConnection()} keyed>
+          {(conn) => (
+            <Show
+              when={isOfficeConnection(conn)}
+              fallback={
+                <App
+                  initialCsrf={boot().csrf}
+                  initialConnections={boot().connections}
+                  activeConnectionId={conn.id}
+                  onSelectConnection={handleSelectConnection}
+                  theme={theme()}
+                  onThemeChange={setTheme}
+                />
+              }
+            >
+              <OfficeApp
+                initialCsrf={boot().csrf!}
+                connectionId={conn.id}
+                connectionLabel={conn.label}
+                connections={boot().connections}
+                onSelectConnection={handleSelectConnection}
+                theme={theme()}
+                onThemeChange={setTheme}
+              />
+            </Show>
+          )}
+        </Show>
       </Match>
     </Switch>
   );

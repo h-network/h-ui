@@ -39,6 +39,10 @@ import {
   CommandPalette,
   type PaletteCommand,
 } from "./shared/CommandPalette";
+import {
+  ConnectionSwitcher,
+  connectionModeLabel,
+} from "./shared/ConnectionSwitcher";
 import { ExpandedBlockModal } from "./shared/ExpandedBlockModal";
 import { RichContent } from "./shared/RichContent";
 import { ToastStack } from "./shared/ToastStack";
@@ -146,9 +150,22 @@ function nowStepClock(): string {
   });
 }
 
-export function App() {
-  const [connections, setConnections] = createSignal<ConnectionItem[]>([]);
-  const [activeConnId, setActiveConnId] = createSignal<string | null>(null);
+export interface AppProps {
+  initialCsrf?: string | null;
+  initialConnections?: ConnectionItem[];
+  activeConnectionId?: string | null;
+  onSelectConnection?: (id: string) => void;
+  theme?: ThemeMode;
+  onThemeChange?: (mode: ThemeMode) => void;
+}
+
+export function App(props: AppProps = {}) {
+  const [connections, setConnections] = createSignal<ConnectionItem[]>(
+    props.initialConnections || [],
+  );
+  const [activeConnId, setActiveConnId] = createSignal<string | null>(
+    props.activeConnectionId || props.initialConnections?.[0]?.id || null,
+  );
   const [snapshot, setSnapshot] = createSignal<ChatSnapshot | null>(null);
   const [statusLabel, setStatusLabel] = createSignal("Connecting…");
   const [statusTone, setStatusTone] = createSignal<
@@ -165,7 +182,14 @@ export function App() {
   const [draft, setDraft] = createSignal("");
   const [pinnedToBottom, setPinnedToBottom] = createSignal(true);
   const [unreadStreamCount, setUnreadStreamCount] = createSignal(0);
-  const [themeMode, setThemeMode] = createSignal<ThemeMode>("system");
+  const [localThemeMode, setLocalThemeMode] = createSignal<ThemeMode>(
+    props.theme || "system",
+  );
+  const themeMode = () => props.theme ?? localThemeMode();
+  function setThemeMode(m: ThemeMode) {
+    setLocalThemeMode(m);
+    props.onThemeChange?.(m);
+  }
   const [recentSuccess, setRecentSuccess] = createSignal(false);
   const [popoverOpen, setPopoverOpen] = createSignal(false);
   const [composerMenu, setComposerMenu] = createSignal<ComposerMenuKind>(null);
@@ -1811,11 +1835,37 @@ export function App() {
     handleSessionExpired();
   }
 
+  function handleSwitchConnection(id: string) {
+    if (id === activeConnId()) return;
+    if (props.onSelectConnection) {
+      closeEventSource();
+      props.onSelectConnection(id);
+      return;
+    }
+    setActiveConnId(id);
+    void loadSnapshotAndStream();
+  }
+
   const paletteCommands = createMemo<PaletteCommand[]>(() => {
     const snap = snapshot();
     const cmds: PaletteCommand[] = [];
     const busy = Boolean(activeTurnId());
     const actions = new Set(snap?.effective_actions || []);
+
+    if (connections().length > 1) {
+      connections().forEach((c) => {
+        const isAct = c.id === activeConnId();
+        const mode = connectionModeLabel(c);
+        cmds.push({
+          id: `conn-${c.id}`,
+          group: "Connections",
+          label: isAct ? c.label : `Switch to ${c.label}`,
+          hint: isAct ? `Active · ${mode}` : mode,
+          active: isAct,
+          run: () => handleSwitchConnection(c.id),
+        });
+      });
+    }
 
     if (snap && actions.has("cli")) {
       snap.providers
@@ -2024,6 +2074,20 @@ export function App() {
     });
 
     void (async () => {
+      if (
+        props.initialCsrf &&
+        props.initialConnections &&
+        props.initialConnections.length > 0
+      ) {
+        gateway.setCsrf(props.initialCsrf);
+        setConnections(props.initialConnections);
+        setActiveConnId(
+          props.activeConnectionId || props.initialConnections[0].id,
+        );
+        await loadSnapshotAndStream();
+        return;
+      }
+
       const auth = await gateway.bootstrapAuth();
       if (!auth.ok) {
         if (auth.offline) {
@@ -2170,29 +2234,40 @@ export function App() {
                     provider={snapshot()?.selected_provider}
                   />
                 </span>
-                <span id="conn-badge" class="conn-badge">
-                  {activeConnLabel()}
-                </span>
-                <Show when={snapshot()?.startup_session}>
-                  <span class="session-pill">
-                    {snapshot()!.startup_session}
-                  </span>
-                </Show>
-                <Show when={connections().length > 1}>
-                  <select
-                    id="conn-select"
-                    class="ctrl-select conn-select"
-                    aria-label="Backend connection"
-                    value={activeConnId() || ""}
-                    onChange={(e) => {
-                      setActiveConnId(e.currentTarget.value);
-                      void loadSnapshotAndStream();
-                    }}
-                  >
-                    <For each={connections()}>
-                      {(c) => <option value={c.id}>{c.label}</option>}
-                    </For>
-                  </select>
+                <Show
+                  when={connections().length > 1}
+                  fallback={
+                    <>
+                      <span id="conn-badge" class="conn-badge">
+                        {activeConnLabel()}
+                      </span>
+                      <Show when={snapshot()?.startup_session}>
+                        <span class="session-pill">
+                          {snapshot()!.startup_session}
+                        </span>
+                      </Show>
+                    </>
+                  }
+                >
+                  <ConnectionSwitcher
+                    connections={connections()}
+                    activeId={activeConnId() || ""}
+                    activeLabel={
+                      snapshot()?.startup_session
+                        ? `${activeConnLabel()} · ${snapshot()!.startup_session}`
+                        : activeConnLabel()
+                    }
+                    activeKind="h-agent"
+                    badgeId="conn-badge"
+                    dotTone={
+                      statusTone() === "ready"
+                        ? "ok"
+                        : statusTone() === "expired"
+                          ? "danger"
+                          : "warn"
+                    }
+                    onSelect={handleSwitchConnection}
+                  />
                 </Show>
               </div>
               <div class="toolbar-subtitle-row">

@@ -23,8 +23,6 @@ export interface OfficeApiResult<T = unknown> {
   error: ApiErrorInfo | null;
 }
 
-const BASE = "/api/connections/office";
-
 export function newDedupKey(): string {
   return randomHex32();
 }
@@ -32,7 +30,9 @@ export function newDedupKey(): string {
 export function createOfficeApi(
   initialCsrf: string,
   onExpired: () => void,
+  connectionId?: string | null,
 ) {
+  const BASE = "/api/connections/" + encodeURIComponent(connectionId || "office");
   // Closure-scoped CSRF secret; never persisted to browser storage.
   let csrfToken: string | null = initialCsrf;
 
