@@ -2,18 +2,17 @@ import { For, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import {
   Activity,
   BarChart3,
-  Command,
   HelpCircle,
   LogOut,
-  PanelLeft,
   RefreshCw,
   Search,
   Settings,
   X,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "./AgentAvatar";
-import { HNetworkDockGlyph, HNetworkPillLogo } from "./BrandMarks";
 import { ActivityBottle } from "../shared/ActivityBottle";
+import { SidebarFrame } from "../shared/SidebarFrame";
+import { nextThemeMode } from "../shared/UnifiedHeader";
 import { summarizeSteps } from "../lib/activity";
 import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
 import type {
@@ -224,41 +223,19 @@ export function ContextPanel(props: ContextPanelProps) {
   }
 
   return (
-    <aside
+    <SidebarFrame
       id="context-panel"
-      class={`context-panel mac-left-sidebar ${props.mobileOpen ? "is-mobile-open" : ""}`}
-      aria-hidden={props.desktopCollapsed && !props.mobileOpen ? "true" : undefined}
-      aria-label="Agent identity, activity bottle, usage and session settings"
+      ariaLabel="Agent identity, activity bottle, usage and session settings"
+      showGrabber={true}
+      collapsed={props.desktopCollapsed}
+      mobileOpen={props.mobileOpen}
+      themeMode={props.themeMode}
+      onCycleTheme={() => props.onThemeChange(nextThemeMode(props.themeMode))}
+      onToggleCollapse={props.onToggleDesktopSidebar}
+      onCloseMobile={props.onCloseMobile}
+      onOpenPalette={props.onOpenPalette}
     >
-      <div class="ios-sheet-grabber" aria-hidden="true" />
-      {/* Native macOS Sidebar Top Chrome (mirrors macos-main.png) */}
-      <div class="sidebar-top-chrome">
-        <div class="sidebar-brand-mini" aria-label="H-Network">
-          <HNetworkDockGlyph />
-        </div>
-        <div class="sidebar-top-actions">
-          <button
-            type="button"
-            class="icon-btn icon-btn-xs desktop-sidebar-toggle"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
-            onClick={() => props.onToggleDesktopSidebar()}
-          >
-            <PanelLeft size={15} />
-          </button>
-          <button
-            type="button"
-            class="icon-btn icon-btn-xs mobile-close-btn"
-            aria-label="Close session panel"
-            onClick={() => props.onCloseMobile()}
-          >
-            <X size={15} />
-          </button>
-        </div>
-      </div>
-
-      <div class="panel-scroll">
-        {/* Hero Identity Card */}
+      {/* Hero Identity Card */}
         <section class="panel-card hero-card">
           <div class="hero-row">
             <AgentAvatar
@@ -1090,21 +1067,6 @@ export function ContextPanel(props: ContextPanelProps) {
             <span>Sign out</span>
           </button>
         </div>
-      </div>
-
-      {/* Native Sidebar Footer Watermark (mirrors macos-main.png bottom-left) */}
-      <div class="sidebar-bottom-bar">
-        <HNetworkPillLogo class="sidebar-hnet-logo" />
-        <button
-          type="button"
-          class="sidebar-cmd-btn"
-          title="Command palette (Ctrl/Cmd+K)"
-          onClick={() => props.onOpenPalette()}
-        >
-          <Command size={12} />
-          <span>Commands</span>
-        </button>
-      </div>
-    </aside>
+    </SidebarFrame>
   );
 }

@@ -9,7 +9,8 @@ import {
   Search,
   X,
 } from "lucide-solid";
-import { RichContent } from "./RichContent";
+import { RichContent } from "../shared/RichContent";
+import { InspectorPanel } from "../shared/InspectorPanel";
 import { copyText } from "../lib/clipboard";
 import {
   formatLocalTimestamp,
@@ -97,49 +98,78 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
   }
 
   return (
-    <Show when={props.open}>
-      <div
-        class="overlay-backdrop history-drawer-scrim"
-        onClick={() => props.onClose()}
-      />
-      <aside
-        id="history-drawer"
-        class="history-drawer history-inspector"
-        role="complementary"
-        aria-label="Conversation history inspector"
-      >
-        <div class="ios-sheet-grabber" aria-hidden="true" />
-        <header class="hd-head">
-          <div class="hd-title-row">
-            <span class="hd-title">
-              <Clock size={14} />
-              <span>History</span>
-            </span>
-            <span class="session-pill">{props.sessionName}</span>
-          </div>
-          <div class="hd-head-actions">
-            <button
-              id="open-history-tab-btn"
-              type="button"
-              class="hd-tab-all-btn"
-              title="Open full history timeline with search in a stage tab"
-              onClick={() => props.onOpenTimelineTab()}
+    <InspectorPanel
+      id="history-drawer"
+      class="history-drawer history-inspector"
+      open={props.open}
+      ariaLabel="Conversation history inspector"
+      mobileScrim={true}
+      showGrabber={true}
+      onClose={props.onClose}
+      headerLeft={
+        <div class="hd-title-row">
+          <span class="hd-title">
+            <Clock size={14} />
+            <span>History</span>
+          </span>
+          <span class="session-pill">{props.sessionName}</span>
+        </div>
+      }
+      headerRight={
+        <div class="hd-head-actions">
+          <button
+            id="open-history-tab-btn"
+            type="button"
+            class="hd-tab-all-btn"
+            title="Open full history timeline with search in a stage tab"
+            onClick={() => props.onOpenTimelineTab()}
+          >
+            <ExternalLink size={12} />
+            <span>Open as tab</span>
+          </button>
+          <button
+            ref={closeBtnRef}
+            id="close-history-drawer-btn"
+            type="button"
+            class="icon-btn icon-btn-xs"
+            aria-label="Close history inspector"
+            onClick={() => props.onClose()}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      }
+      footer={
+        <footer class="hd-foot">
+          <Show
+            when={props.hasMore}
+            fallback={
+              <Show when={props.rows.length > 0}>
+                <span class="hd-foot-note">
+                  {props.rows.length}{" "}
+                  {props.rows.length === 1 ? "exchange" : "exchanges"} loaded ·
+                  end of session history
+                </span>
+              </Show>
+            }
+          >
+            <Show
+              when={!props.loading}
+              fallback={<PillLoader label="Loading older…" />}
             >
-              <ExternalLink size={12} />
-              <span>Open as tab</span>
-            </button>
-            <button
-              ref={closeBtnRef}
-              id="close-history-drawer-btn"
-              type="button"
-              class="icon-btn icon-btn-xs"
-              aria-label="Close history inspector"
-              onClick={() => props.onClose()}
-            >
-              <X size={15} />
-            </button>
-          </div>
-        </header>
+              <button
+                id="history-load-older-btn"
+                type="button"
+                class="btn btn-sm full-btn hd-load-btn"
+                onClick={() => props.onLoadOlder()}
+              >
+                Load older
+              </button>
+            </Show>
+          </Show>
+        </footer>
+      }
+    >
 
         <div class="hd-search-bar">
           <Search size={13} class="hd-search-ico" />
@@ -337,36 +367,6 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
             </For>
           </div>
         </div>
-
-        <footer class="hd-foot">
-          <Show
-            when={props.hasMore}
-            fallback={
-              <Show when={props.rows.length > 0}>
-                <span class="hd-foot-note">
-                  {props.rows.length}{" "}
-                  {props.rows.length === 1 ? "exchange" : "exchanges"} loaded ·
-                  end of session history
-                </span>
-              </Show>
-            }
-          >
-            <Show
-              when={!props.loading}
-              fallback={<PillLoader label="Loading older…" />}
-            >
-              <button
-                id="history-load-older-btn"
-                type="button"
-                class="btn btn-sm full-btn hd-load-btn"
-                onClick={() => props.onLoadOlder()}
-              >
-                Load older
-              </button>
-            </Show>
-          </Show>
-        </footer>
-      </aside>
-    </Show>
+    </InspectorPanel>
   );
 }
