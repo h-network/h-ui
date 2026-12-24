@@ -1,4 +1,4 @@
-import type { ActivityStep, MascotStyle } from "./types";
+import type { ActivityStep } from "./types";
 
 export type StepBucket = "running" | "settled" | "failed";
 
@@ -28,11 +28,8 @@ export function classifyStep(
   return "running";
 }
 
-export function formatStepCount(count: number, style: MascotStyle): string {
-  if (style === "pill") {
-    return `${count} ${count === 1 ? "pill" : "pills"}`;
-  }
-  return `${count} ${count === 1 ? "step" : "steps"}`;
+export function formatStepCount(count: number): string {
+  return `${count} ${count === 1 ? "pill" : "pills"}`;
 }
 
 export interface ActivitySummary {

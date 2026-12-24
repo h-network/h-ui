@@ -27,7 +27,7 @@ import {
   Sun,
   X,
 } from "lucide-solid";
-import { ActivityTimeline } from "./components/ActivityTimeline";
+import { ActivityTimeline } from "./shared/ActivityTimeline";
 import {
   AgentAvatar,
   SplitPillMascot,
@@ -38,6 +38,8 @@ import {
   CommandPalette,
   type PaletteCommand,
 } from "./shared/CommandPalette";
+import { ExpandedBlockModal } from "./shared/ExpandedBlockModal";
+import { RichContent } from "./shared/RichContent";
 import { ToastStack } from "./shared/ToastStack";
 import {
   ComposerQuickRow,
@@ -50,13 +52,6 @@ import {
   ExchangeStageTab,
   HistoryTimelineTab,
 } from "./components/HistoryStageView";
-import {
-  HighlightedCode,
-  MermaidSvgView,
-  RichContent,
-  TablePreview,
-  UnifiedDiffPreview,
-} from "./components/RichContent";
 import { copyText } from "./lib/clipboard";
 import {
   classifyStep,
@@ -79,7 +74,6 @@ import {
   mergeHistoryNewestFirst,
   sortHistoryChronological,
 } from "./lib/historyTime";
-import { parseMermaidFlowchart, parseUnifiedDiff } from "./lib/markdown";
 import {
   historyExchangeKey,
   type ActivityStep,
@@ -89,7 +83,6 @@ import {
   type ConnectionItem,
   type ExpandedBlockState,
   type HistoryExchange,
-  type MascotStyle,
   type SnapshotResponse,
   type StageTab,
   type StatusCheckResult,
@@ -171,7 +164,6 @@ export function App() {
   const [pinnedToBottom, setPinnedToBottom] = createSignal(true);
   const [unreadStreamCount, setUnreadStreamCount] = createSignal(0);
   const [themeMode, setThemeMode] = createSignal<ThemeMode>("system");
-  const [mascotStyle, setMascotStyle] = createSignal<MascotStyle>("pill");
   const [recentSuccess, setRecentSuccess] = createSignal(false);
   const [popoverOpen, setPopoverOpen] = createSignal(false);
   const [composerMenu, setComposerMenu] = createSignal<ComposerMenuKind>(null);
@@ -186,9 +178,6 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [expandedBlock, setExpandedBlock] =
     createSignal<ExpandedBlockState | null>(null);
-  const [expandedMode, setExpandedMode] = createSignal<"preview" | "code">(
-    "preview",
-  );
 
   // Usage & History panel state
   const [usage, setUsage] = createSignal<UsagePayload | null>(null);
@@ -440,17 +429,17 @@ export function App() {
     const sum = activeTurnSummary();
     const count = sum?.total || 0;
     if (count > 0) {
-      return `Working · ${formatStepCount(count, mascotStyle())}`;
+      return `Working · ${formatStepCount(count)}`;
     }
     return "Working…";
   });
 
-  // Live tab title while working: "Working · N pills — h-ui" (restores cleanly on settle)
+  // Live tab title while working: "Working · N pills — H-Network" (restores cleanly on settle)
   createEffect(() => {
     if (activeTurnId()) {
-      document.title = `${workingChipLabel()} — h-ui`;
+      document.title = `${workingChipLabel()} — H-Network`;
     } else {
-      document.title = "H-Network · h-ui";
+      document.title = "H-Network";
     }
   });
 
@@ -1927,28 +1916,6 @@ export function App() {
 
     cmds.push(
       {
-        id: "mascot-pill",
-        group: "Mascot",
-        label: "Mascot: Two-Tone Pill (default)",
-        hint: mascotStyle() === "pill" ? "Active" : "Activity Bottle",
-        active: mascotStyle() === "pill",
-        run: () => {
-          setMascotStyle("pill");
-          pushToast("Mascot: Pill + Activity Bottle", "info", 1800);
-        },
-      },
-      {
-        id: "mascot-round",
-        group: "Mascot",
-        label: "Mascot: Round Character",
-        hint: mascotStyle() === "round" ? "Active" : "Activity Ledger",
-        active: mascotStyle() === "round",
-        run: () => {
-          setMascotStyle("round");
-          pushToast("Mascot: Round + Activity Ledger", "info", 1800);
-        },
-      },
-      {
         id: "theme-dark",
         group: "Theme",
         label: "Theme: Dark",
@@ -2050,7 +2017,7 @@ export function App() {
     onCleanup(() => {
       document.removeEventListener("keydown", onKeyDown);
       if (successTimer !== null) window.clearTimeout(successTimer);
-      document.title = "H-Network · h-ui";
+      document.title = "H-Network";
       closeEventSource();
     });
 
@@ -2102,7 +2069,6 @@ export function App() {
       id="app"
       class={`workspace-shell native-mac-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""} ${historyDrawerOpen() ? "is-history-open" : ""}`}
       data-provider={snapshot()?.selected_provider || "default"}
-      data-mascot={mascotStyle()}
     >
       {/* Mobile Backdrop for Left Sidebar Sheet */}
       <Show when={mobilePanelOpen()}>
@@ -2119,17 +2085,6 @@ export function App() {
         statusLabel={statusLabel()}
         statusTone={statusTone()}
         avatarMood={avatarMood()}
-        mascotStyle={mascotStyle()}
-        onMascotChange={(s) => {
-          setMascotStyle(s);
-          pushToast(
-            s === "pill"
-              ? "Mascot: Pill + Activity Bottle"
-              : "Mascot: Round + Activity Ledger",
-            "info",
-            1800,
-          );
-        }}
         themeMode={themeMode()}
         onThemeChange={(m) => setThemeMode(m)}
         busy={Boolean(activeTurnId())}
@@ -2208,7 +2163,6 @@ export function App() {
               <div class="toolbar-title-row">
                 <span class="mobile-nav-mascot" aria-hidden="true">
                   <AgentAvatar
-                    style={mascotStyle()}
                     size="xs"
                     mood={avatarMood()}
                     provider={snapshot()?.selected_provider}
@@ -2281,7 +2235,7 @@ export function App() {
                   aria-expanded={popoverOpen()}
                   aria-controls="quick-popover"
                   aria-label="Open quick session controls"
-                  title="Quick session controls (Model, Memory, Activity, Mascot)"
+                  title="Quick session controls (Model, Memory, Activity)"
                   onClick={() => {
                     setComposerMenu(null);
                     setPopoverOpen((v) => !v);
@@ -2650,35 +2604,11 @@ export function App() {
                                 <Activity size={13} />
                                 <span>
                                   {snap().activity_enabled
-                                    ? mascotStyle() === "pill"
-                                      ? "Bottle: On"
-                                      : "Activity: On"
-                                    : mascotStyle() === "pill"
-                                      ? "Bottle: Off"
-                                      : "Activity: Off"}
+                                    ? "Bottle: On"
+                                    : "Bottle: Off"}
                                 </span>
                               </button>
                             </Show>
-                          </div>
-
-                          <div class="ctrl-row">
-                            <span class="ctrl-label">Mascot</span>
-                            <div class="seg-pills-2" role="group">
-                              <button
-                                type="button"
-                                class={`seg-pill-btn ${mascotStyle() === "pill" ? "is-active" : ""}`}
-                                onClick={() => setMascotStyle("pill")}
-                              >
-                                Pill
-                              </button>
-                              <button
-                                type="button"
-                                class={`seg-pill-btn ${mascotStyle() === "round" ? "is-active" : ""}`}
-                                onClick={() => setMascotStyle("round")}
-                              >
-                                Round
-                              </button>
-                            </div>
                           </div>
                         </div>
                       );
@@ -2809,10 +2739,7 @@ export function App() {
                     onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
                     onShowInChat={(ex) => jumpToExchangeInChat(ex)}
                     onBackToChat={() => setActiveStageTabId("chat")}
-                    onExpandBlock={(b) => {
-                      setExpandedMode(b.kind === "code" ? "code" : "preview");
-                      setExpandedBlock(b);
-                    }}
+                    onExpandBlock={(b) => setExpandedBlock(b)}
                     onCopied={(ok) =>
                       pushToast(
                         ok ? "Copied to clipboard" : "Copy failed",
@@ -2829,10 +2756,7 @@ export function App() {
                     inChat={loadedChatKeys().has(current.exchangeKey)}
                     onJumpToChat={() => jumpToExchangeInChat(current.exchange)}
                     onBackToChat={() => setActiveStageTabId("chat")}
-                    onExpandBlock={(b) => {
-                      setExpandedMode(b.kind === "code" ? "code" : "preview");
-                      setExpandedBlock(b);
-                    }}
+                    onExpandBlock={(b) => setExpandedBlock(b)}
                     onCopied={(ok) =>
                       pushToast(
                         ok ? "Copied to clipboard" : "Copy failed",
@@ -2906,15 +2830,12 @@ export function App() {
               when={entries.length > 0}
               fallback={
                 <section id="empty-state" class="empty-state">
-                  <div class="empty-brand-lockup" aria-label="H-Network h-ui">
+                  <div class="empty-brand-lockup" aria-label="H-Network">
                     <HNetworkPillLogo class="hnet-pill-logo logo-hero" />
-                    <span class="empty-brand-dot" aria-hidden="true">·</span>
-                    <span class="empty-brand-prod">h-ui</span>
                   </div>
 
                   <div class="empty-hero-halo">
                     <AgentAvatar
-                      style={mascotStyle()}
                       size="xl"
                       mood={avatarMood()}
                       provider={snapshot()?.selected_provider}
@@ -2956,9 +2877,7 @@ export function App() {
                         </span>
                         <Show when={snap().activity_enabled}>
                           <span class="meta-pill is-ok">
-                            {mascotStyle() === "pill"
-                              ? "Activity Bottle: On"
-                              : "Activity: On"}
+                            Activity Bottle: On
                           </span>
                         </Show>
                       </div>
@@ -3073,19 +2992,7 @@ export function App() {
                       return (
                         <article class="recovery-card">
                           <div class="recovery-top">
-                            <Show
-                              when={mascotStyle() === "pill"}
-                              fallback={
-                                <AgentAvatar
-                                  style="round"
-                                  size="md"
-                                  mood="waiting"
-                                  provider={entry.provider}
-                                />
-                              }
-                            >
-                              <SplitPillMascot provider={entry.provider} />
-                            </Show>
+                            <SplitPillMascot provider={entry.provider} />
                             <div class="recovery-copy">
                               <div class="recovery-meta">
                                 {entry.provider} · {entry.timestamp} · Submission
@@ -3102,22 +3009,16 @@ export function App() {
                                 <Show when={entry.canCheckStatus}>
                                   <button
                                     type="button"
-                                    class={
-                                      mascotStyle() === "pill"
-                                        ? "btn-matching-half"
-                                        : "btn-ivory"
-                                    }
+                                    class="btn-matching-half"
                                     disabled={entry.checkInFlight}
                                     onClick={() =>
                                       void runTurnCheck(entry.turnId)
                                     }
                                   >
-                                    <Show when={mascotStyle() === "pill"}>
-                                      <RotateCw
-                                        size={13}
-                                        class={`half-cap-icon ${entry.checkInFlight ? "step-icon-spin" : ""}`}
-                                      />
-                                    </Show>
+                                    <RotateCw
+                                      size={13}
+                                      class={`half-cap-icon ${entry.checkInFlight ? "step-icon-spin" : ""}`}
+                                    />
                                     <span>
                                       {entry.checkInFlight
                                         ? "Checking…"
@@ -3143,22 +3044,12 @@ export function App() {
                       >
                         <div class="assistant-head">
                           <div class="assistant-who">
-                            <Show
-                              when={mascotStyle() === "pill"}
-                              fallback={
-                                <span
-                                  class={`prov-dot ${isRunning() ? "is-pulsing" : ""}`}
-                                  aria-hidden="true"
-                                />
-                              }
-                            >
-                              <span class="mini-pill-dot" aria-hidden="true">
-                                <span class="mp-l" />
-                                <span
-                                  class={`mp-r ${entry.phase === "completed" ? "is-ok" : entry.phase === "failed" ? "is-err" : ""}`}
-                                />
-                              </span>
-                            </Show>
+                            <span class="mini-pill-dot" aria-hidden="true">
+                              <span class="mp-l" />
+                              <span
+                                class={`mp-r ${entry.phase === "completed" ? "is-ok" : entry.phase === "failed" ? "is-err" : ""}`}
+                              />
+                            </span>
                             <span class="assistant-prov">{entry.provider}</span>
                             <Show when={phaseText()}>
                               <span class="assistant-sep">·</span>
@@ -3230,7 +3121,6 @@ export function App() {
                           <ActivityTimeline
                             turnId={entry.turnId}
                             provider={entry.provider}
-                            mascotStyle={mascotStyle()}
                             steps={entry.steps}
                             open={entry.activityOpen}
                             settled={entry.settled}
@@ -3271,14 +3161,7 @@ export function App() {
                           >
                             <RichContent
                               text={entry.bodyText}
-                              onExpand={(b) => {
-                                setExpandedMode(
-                                  b.kind === "code" && b.lang !== "diff"
-                                    ? "code"
-                                    : "preview",
-                                );
-                                setExpandedBlock(b);
-                              }}
+                              onExpand={(b) => setExpandedBlock(b)}
                               onCopied={(ok) =>
                                 pushToast(
                                   ok ? "Copied to clipboard" : "Copy failed",
@@ -3320,7 +3203,6 @@ export function App() {
                             <Show when={entry.errorText}>
                               <div class="turn-callout callout-err">
                                 <AgentAvatar
-                                  style={mascotStyle()}
                                   size="xs"
                                   mood="error"
                                   provider={entry.provider}
@@ -3432,7 +3314,7 @@ export function App() {
                       {sum()?.currentStepName || "Thinking…"}
                     </span>
                     <span class="cps-count">
-                      {formatStepCount(sum()?.total || 0, mascotStyle())}
+                      {formatStepCount(sum()?.total || 0)}
                     </span>
                   </button>
                 </div>
@@ -3514,10 +3396,7 @@ export function App() {
         onJumpToChat={(ex) => jumpToExchangeInChat(ex)}
         onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
         onOpenTimelineTab={() => openHistoryTimelineTab()}
-        onExpandBlock={(b) => {
-          setExpandedMode(b.kind === "code" ? "code" : "preview");
-          setExpandedBlock(b);
-        }}
+        onExpandBlock={(b) => setExpandedBlock(b)}
         onCopied={(ok) =>
           pushToast(
             ok ? "Copied to clipboard" : "Copy failed",
@@ -3534,120 +3413,18 @@ export function App() {
         onClose={() => setPaletteOpen(false)}
       />
 
-      {/* Expanded Rich Block Lightbox */}
-      <Show when={expandedBlock()}>
-        {(blk) => {
-          const graph = () =>
-            blk().kind === "mermaid" ? parseMermaidFlowchart(blk().raw) : null;
-          const diffObj = () =>
-            blk().lang === "diff" || blk().lang === "patch"
-              ? parseUnifiedDiff(blk().raw)
-              : null;
-          return (
-            <>
-              <div
-                class="overlay-backdrop"
-                onClick={() => setExpandedBlock(null)}
-              />
-              <div
-                class="expand-dialog"
-                role="dialog"
-                aria-modal="true"
-                aria-label={`${blk().title} expanded view`}
-              >
-                <div class="expand-dialog-head">
-                  <div class="expand-dialog-title-group">
-                    <span class="rich-badge">{blk().title}</span>
-                    <div class="seg-toggle" role="group">
-                      <button
-                        type="button"
-                        class={`seg-btn ${expandedMode() === "preview" ? "is-active" : ""}`}
-                        onClick={() => setExpandedMode("preview")}
-                      >
-                        Preview
-                      </button>
-                      <button
-                        type="button"
-                        class={`seg-btn ${expandedMode() === "code" ? "is-active" : ""}`}
-                        onClick={() => setExpandedMode("code")}
-                      >
-                        Code
-                      </button>
-                    </div>
-                  </div>
-                  <div class="expand-dialog-actions">
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      onClick={async () => {
-                        const ok = await copyText(blk().raw);
-                        pushToast(
-                          ok ? "Copied to clipboard" : "Copy failed",
-                          ok ? "ok" : "error",
-                          1600,
-                        );
-                      }}
-                    >
-                      <Copy size={13} />
-                      <span>Copy</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      aria-label="Close expanded view"
-                      onClick={() => setExpandedBlock(null)}
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
-                </div>
-                <div class="expand-dialog-body">
-                  <Show
-                    when={expandedMode() === "preview"}
-                    fallback={
-                      <HighlightedCode
-                        code={blk().raw}
-                        lang={blk().lang}
-                        wrapped={true}
-                      />
-                    }
-                  >
-                    <Show
-                      when={blk().kind === "table" && blk().tableHeaders}
-                      fallback={
-                        <Show
-                          when={graph()}
-                          fallback={
-                            <Show
-                              when={diffObj()}
-                              fallback={
-                                <HighlightedCode
-                                  code={blk().raw}
-                                  lang={blk().lang}
-                                  wrapped={true}
-                                />
-                              }
-                            >
-                              {(d) => <UnifiedDiffPreview diff={d()} />}
-                            </Show>
-                          }
-                        >
-                          {(g) => <MermaidSvgView graph={g()} />}
-                        </Show>
-                      }
-                    >
-                      <TablePreview
-                        headers={blk().tableHeaders!}
-                        rows={blk().tableRows || []}
-                      />
-                    </Show>
-                  </Show>
-                </div>
-              </div>
-            </>
-          );
-        }}
-      </Show>
+      {/* Shared Expanded Rich Block Lightbox */}
+      <ExpandedBlockModal
+        block={expandedBlock()}
+        onClose={() => setExpandedBlock(null)}
+        onCopied={(ok) =>
+          pushToast(
+            ok ? "Copied to clipboard" : "Copy failed",
+            ok ? "ok" : "error",
+            1600,
+          )
+        }
+      />
 
       {/* Shared Animated Toast Stack */}
       <ToastStack items={toasts} />

@@ -13,12 +13,12 @@ import {
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "./AgentAvatar";
 import { HNetworkDockGlyph, HNetworkPillLogo } from "./BrandMarks";
-import { classifyStep, stepDisplayName, summarizeSteps } from "../lib/activity";
+import { ActivityBottle } from "../shared/ActivityBottle";
+import { summarizeSteps } from "../lib/activity";
 import { MAX_ACTIVITY_STEPS } from "../lib/gateway";
 import type {
   ActivityStep,
   ChatSnapshot,
-  MascotStyle,
   ProviderInfo,
   ThemeMode,
   TurnStatusPhase,
@@ -33,8 +33,6 @@ interface ContextPanelProps {
   statusLabel: string;
   statusTone: "ready" | "connecting" | "expired";
   avatarMood: AvatarMood;
-  mascotStyle: MascotStyle;
-  onMascotChange: (style: MascotStyle) => void;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   busy: boolean;
@@ -209,32 +207,13 @@ export function ContextPanel(props: ContextPanelProps) {
     return { entries, maxSum };
   });
 
-  const liveActivityWindow = createMemo(() => {
+  const liveActivityMeta = createMemo(() => {
     const steps = props.latestActivitySteps || [];
-    const settledTurn = props.latestActivitySettled;
-    const summary = summarizeSteps(steps, settledTurn);
-    const startIdx = Math.max(0, steps.length - MAX_ACTIVITY_STEPS);
-    const items = steps.slice(startIdx).map((s, i) => ({
-      num: startIdx + i + 1,
-      label: stepDisplayName(s),
-      bucket: classifyStep(s, settledTurn),
-    }));
-    const running = items.filter((x) => x.bucket === "running");
-    const failed = items.filter((x) => x.bucket === "failed").slice().reverse();
-    const settled = items
-      .filter((x) => x.bucket === "settled")
-      .slice()
-      .reverse();
+    const summary = summarizeSteps(steps, props.latestActivitySettled);
+    const earlier = Math.max(0, steps.length - MAX_ACTIVITY_STEPS);
     return {
       total: summary.total,
-      runningCount: summary.running,
-      settledCount: summary.settled,
-      failedCount: summary.failed,
-      earlier: startIdx,
-      items,
-      running,
-      failed,
-      settled,
+      earlier,
     };
   });
 
@@ -254,9 +233,8 @@ export function ContextPanel(props: ContextPanelProps) {
       <div class="ios-sheet-grabber" aria-hidden="true" />
       {/* Native macOS Sidebar Top Chrome (mirrors macos-main.png) */}
       <div class="sidebar-top-chrome">
-        <div class="sidebar-brand-mini">
+        <div class="sidebar-brand-mini" aria-label="H-Network">
           <HNetworkDockGlyph />
-          <span class="sidebar-app-name">h-ui</span>
         </div>
         <div class="sidebar-top-actions">
           <button
@@ -284,7 +262,6 @@ export function ContextPanel(props: ContextPanelProps) {
         <section class="panel-card hero-card">
           <div class="hero-row">
             <AgentAvatar
-              style={props.mascotStyle}
               size="lg"
               mood={props.avatarMood}
               provider={props.snapshot?.selected_provider}
@@ -321,212 +298,34 @@ export function ContextPanel(props: ContextPanelProps) {
           </div>
         </section>
 
-        {/* Live 12-Step Activity Bottle (pill mode) / Activity Ledger (round mode) */}
+        {/* Live 12-Step Activity Bottle */}
         <Show when={props.snapshot?.activity_enabled}>
           <section class="panel-card" id="activity-inspector-panel">
             <div class="card-head-row">
-              <h3 class="card-heading">
-                {props.mascotStyle === "pill"
-                  ? "Activity Bottle"
-                  : "Live Activity"}
-              </h3>
+              <h3 class="card-heading">Activity Bottle</h3>
               <span class="mono-num">
-                {liveActivityWindow().total}/12
-                {liveActivityWindow().earlier > 0
-                  ? ` · +${liveActivityWindow().earlier}`
+                {liveActivityMeta().total}/12
+                {liveActivityMeta().earlier > 0
+                  ? ` · +${liveActivityMeta().earlier}`
                   : ""}
               </span>
             </div>
 
-            {/* Explicit running / settled / failed tally */}
-            <Show when={liveActivityWindow().total > 0}>
-              <div
-                class="bottle-tally-row"
-                aria-label={`${liveActivityWindow().runningCount} running, ${liveActivityWindow().settledCount} settled, ${liveActivityWindow().failedCount} failed`}
-              >
-                <span
-                  class={`bt-chip bt-run ${liveActivityWindow().runningCount > 0 ? "is-nonzero" : ""}`}
-                >
-                  <span class="bt-dot" aria-hidden="true" />
-                  {liveActivityWindow().runningCount}{" "}
-                  {props.mascotStyle === "pill" ? "falling" : "running"}
-                </span>
-                <span
-                  class={`bt-chip bt-ok ${liveActivityWindow().settledCount > 0 ? "is-nonzero" : ""}`}
-                >
-                  <span class="bt-dot" aria-hidden="true" />
-                  {liveActivityWindow().settledCount} settled
-                </span>
-                <span
-                  class={`bt-chip bt-err ${liveActivityWindow().failedCount > 0 ? "is-nonzero" : ""}`}
-                >
-                  <span class="bt-dot" aria-hidden="true" />
-                  {liveActivityWindow().failedCount} failed
-                </span>
-              </div>
-            </Show>
-
-            <Show
-              when={props.mascotStyle === "pill"}
-              fallback={
-                <Show
-                  when={liveActivityWindow().items.length > 0}
-                  fallback={
-                    <p class="muted-note">
-                      Steps stream here (12-step rolling window) while the agent
-                      works.
-                    </p>
-                  }
-                >
-                  <ol class="ledger-list">
-                    <For each={liveActivityWindow().items}>
-                      {(item) => {
-                        const isDone = () => item.bucket === "settled";
-                        const isFail = () => item.bucket === "failed";
-                        return (
-                          <li
-                            class={`led-row ${isDone() ? "" : isFail() ? "is-err" : "is-live"}`}
-                          >
-                            <span class="led-i">
-                              {String(item.num).padStart(2, "0")}
-                            </span>
-                            <span
-                              class={
-                                isDone()
-                                  ? "led-ok"
-                                  : isFail()
-                                    ? "led-err"
-                                    : "led-live"
-                              }
-                            >
-                              {isDone() ? "✓" : isFail() ? "✕" : "●"}
-                            </span>
-                            <span class="led-n">{item.label}</span>
-                            <span
-                              class={`led-s ${isDone() ? "" : isFail() ? "err-s" : "live-s"}`}
-                            >
-                              {isDone()
-                                ? "done"
-                                : isFail()
-                                  ? "failed"
-                                  : "running"}
-                            </span>
-                          </li>
-                        );
-                      }}
-                    </For>
-                  </ol>
-                </Show>
-              }
-            >
-              <div class="bottle-panel">
-                <div class="bottle-neck" aria-hidden="true" />
-                <div class="bottle-body">
-                  <Show
-                    when={
-                      liveActivityWindow().items.length > 0 ||
-                      props.latestActivityPhase === "uncertain"
-                    }
-                    fallback={
-                      <div class="bottle-empty">Ready · 12-step bottle</div>
-                    }
-                  >
-                    <Show when={liveActivityWindow().running.length > 0}>
-                      <div class="falling-zone">
-                        <div class="fall-trails" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </div>
-                        <For each={liveActivityWindow().running}>
-                          {(item) => (
-                            <div class="bottle-pill is-falling">
-                              <span class="bp-left">
-                                <span class="bp-idx">
-                                  {String(item.num).padStart(2, "0")}
-                                </span>
-                                <span class="bp-dot">●</span>
-                                <span class="bp-name">{item.label}</span>
-                              </span>
-                              <span class="bp-tag live">falling</span>
-                            </div>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-
-                    <Show
-                      when={
-                        liveActivityWindow().running.length === 0 &&
-                        props.latestActivityPhase === "uncertain"
-                      }
-                    >
-                      <div class="falling-zone">
-                        <div class="fall-trails is-warn" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </div>
-                        <div class="bottle-pill is-uncertain-capsule">
-                          <span class="bp-left">
-                            <span class="bp-idx">??</span>
-                            <span class="bp-warn">?</span>
-                            <span class="bp-name">Awaiting status</span>
-                          </span>
-                          <span class="bp-tag warn">check</span>
-                        </div>
-                      </div>
-                    </Show>
-
-                    {/* Distinct red failed capsules */}
-                    <For each={liveActivityWindow().failed}>
-                      {(item) => (
-                        <div class="bottle-pill is-failed-capsule">
-                          <span class="bp-left">
-                            <span class="bp-idx">
-                              {String(item.num).padStart(2, "0")}
-                            </span>
-                            <span class="bp-err">✕</span>
-                            <span class="bp-name">{item.label}</span>
-                          </span>
-                          <span class="bp-tag err">failed</span>
-                        </div>
-                      )}
-                    </For>
-
-                    {/* Settled ticked capsules */}
-                    <For each={liveActivityWindow().settled}>
-                      {(item) => (
-                        <div class="bottle-pill is-settled">
-                          <span class="bp-left">
-                            <span class="bp-idx">
-                              {String(item.num).padStart(2, "0")}
-                            </span>
-                            <span class="bp-tick">✓</span>
-                            <span class="bp-name">{item.label}</span>
-                          </span>
-                          <span class="bp-tag">settled</span>
-                        </div>
-                      )}
-                    </For>
-                  </Show>
-                </div>
-              </div>
-            </Show>
+            <ActivityBottle
+              steps={props.latestActivitySteps}
+              settled={props.latestActivitySettled}
+              uncertain={props.latestActivityPhase === "uncertain"}
+            />
           </section>
         </Show>
 
-        {/* Usage Bottle Fill / Meters Card */}
+        {/* Usage Bottle Fill Card */}
         <Show when={actions().has("usage")}>
           <section class="panel-card" id="usage-panel">
             <div class="card-head-row">
               <h3 class="card-heading">
                 <BarChart3 size={13} />
-                <span>
-                  {props.mascotStyle === "pill"
-                    ? "Usage Bottle Fill"
-                    : "Usage Meters"}
-                </span>
+                <span>Usage Bottle Fill</span>
               </h3>
               <button
                 type="button"
@@ -629,25 +428,14 @@ export function ContextPanel(props: ContextPanelProps) {
                                 <span>Recall depth</span>
                                 <span class="mono-num">
                                   {last().history_turns_included} / {turnsMax()}
-                                  {props.mascotStyle === "pill" ? " pills" : "t"}
+                                  {" pills"}
                                 </span>
                               </div>
-                              <Show
-                                when={props.mascotStyle === "pill"}
-                                fallback={
-                                  <progress
-                                    class="meter-progress"
-                                    value={last().history_turns_included || 0}
-                                    max={turnsMax()}
-                                  />
-                                }
-                              >
-                                <PillChamber
-                                  filled={recallRatio()}
-                                  tone="ok"
-                                  label={`Recall depth ${last().history_turns_included} of ${turnsMax()}`}
-                                />
-                              </Show>
+                              <PillChamber
+                                filled={recallRatio()}
+                                tone="ok"
+                                label={`Recall depth ${last().history_turns_included} of ${turnsMax()}`}
+                              />
                             </div>
                           </Show>
                         </div>
@@ -693,22 +481,11 @@ export function ContextPanel(props: ContextPanelProps) {
                                   </For>
                                 </div>
                               </Show>
-                              <Show
-                                when={props.mascotStyle === "pill"}
-                                fallback={
-                                  <progress
-                                    class="meter-progress meter-accent"
-                                    value={entry.sum}
-                                    max={totalProviderSums().maxSum}
-                                  />
-                                }
-                              >
-                                <PillChamber
-                                  filled={fillSlots()}
-                                  tone="sky"
-                                  label={`${entry.provider} totals ${entry.sum}`}
-                                />
-                              </Show>
+                              <PillChamber
+                                filled={fillSlots()}
+                                tone="sky"
+                                label={`${entry.provider} totals ${entry.sum}`}
+                              />
                             </div>
                           );
                         }}
@@ -1092,42 +869,15 @@ export function ContextPanel(props: ContextPanelProps) {
                         <Activity size={13} />
                         <span>
                           {snap().activity_enabled
-                            ? props.mascotStyle === "pill"
-                              ? "Bottle: On"
-                              : "Activity: On"
-                            : props.mascotStyle === "pill"
-                              ? "Bottle: Off"
-                              : "Activity: Off"}
+                            ? "Bottle: On"
+                            : "Bottle: Off"}
                         </span>
                       </button>
                     </Show>
                   </div>
 
-                  {/* Appearance: Swappable Mascot (Pill | Round) + Theme */}
+                  {/* Appearance: Theme */}
                   <div class="appearance-divider" />
-                  <div class="ctrl-row">
-                    <span class="ctrl-label">Mascot</span>
-                    <div class="seg-pills-2" role="group" aria-label="Mascot style">
-                      <button
-                        id="mascot-pill-btn"
-                        type="button"
-                        class={`seg-pill-btn ${props.mascotStyle === "pill" ? "is-active" : ""}`}
-                        aria-pressed={props.mascotStyle === "pill"}
-                        onClick={() => props.onMascotChange("pill")}
-                      >
-                        Pill
-                      </button>
-                      <button
-                        id="mascot-round-btn"
-                        type="button"
-                        class={`seg-pill-btn ${props.mascotStyle === "round" ? "is-active" : ""}`}
-                        aria-pressed={props.mascotStyle === "round"}
-                        onClick={() => props.onMascotChange("round")}
-                      >
-                        Round
-                      </button>
-                    </div>
-                  </div>
                   <div class="ctrl-row">
                     <span class="ctrl-label">Theme</span>
                     <div class="seg-pills-3" role="group" aria-label="Color theme">
@@ -1303,7 +1053,7 @@ export function ContextPanel(props: ContextPanelProps) {
                 <ul class="help-list">
                   <li>
                     <kbd>⌘/Ctrl K</kbd> Open command palette for CLI, model,
-                    effort, memory, mascot, and theme.
+                    effort, memory, and theme.
                   </li>
                   <li>
                     <kbd>Enter</kbd> Sends on desktop; <kbd>Shift+Enter</kbd>{" "}

@@ -132,14 +132,6 @@ textarea:focus-visible {
 .mascot-size-lg { width: 54px; height: 54px; }
 .mascot-size-xl { width: 72px; height: 72px; }
 
-.mascot-ring {
-  position: absolute;
-  inset: -4px;
-  border-radius: 30%;
-  border: 1.5px solid transparent;
-  pointer-events: none;
-}
-
 .mascot-mood-idle .mascot-eyes {
   transform-origin: 32px 33px;
   animation: mascot-blink 6.5s ease-in-out infinite;
@@ -147,16 +139,6 @@ textarea:focus-visible {
 
 .mascot-mood-working .mascot-svg {
   animation: mascot-float 2.2s ease-in-out infinite;
-}
-
-.mascot-mood-working .mascot-ring {
-  border-color: var(--accent-border);
-  animation: mascot-pulse-ring 1.6s var(--ease-out) infinite;
-}
-
-.mascot-mood-waiting .mascot-ring {
-  border-color: var(--warn-border);
-  animation: mascot-pulse-ring 2.4s ease-in-out infinite;
 }
 
 .mascot-mood-offline .mascot-svg {
@@ -2069,39 +2051,6 @@ textarea:focus-visible {
 .ukv-k { color: var(--text-muted); }
 .ukv-v { font-family: var(--font-mono); font-weight: 650; color: var(--text-primary); }
 
-.meter-progress {
-  width: 100%;
-  height: 6px;
-  appearance: none;
-  border: none;
-  border-radius: var(--r-pill);
-  overflow: hidden;
-  background: var(--bg-inset);
-}
-
-.meter-progress::-webkit-progress-bar {
-  background: var(--bg-inset);
-  border-radius: var(--r-pill);
-}
-
-.meter-progress::-webkit-progress-value {
-  background: var(--ok);
-  border-radius: var(--r-pill);
-}
-
-.meter-progress.meter-accent::-webkit-progress-value {
-  background: var(--accent);
-}
-
-.meter-progress::-moz-progress-bar {
-  background: var(--ok);
-  border-radius: var(--r-pill);
-}
-
-.meter-progress.meter-accent::-moz-progress-bar {
-  background: var(--accent);
-}
-
 /* Skeleton Loader */
 
 .skeleton-stack { display: flex; flex-direction: column; gap: 8px; }
@@ -2536,17 +2485,8 @@ kbd, .kbd-chip {
 .mascot-style-pill.mascot-size-lg { width: 68px; height: 42px; }
 .mascot-style-pill.mascot-size-xl { width: 138px; height: 86px; }
 
-.mascot-style-round.mascot-size-xs { width: 24px; height: 24px; }
-.mascot-style-round.mascot-size-sm { width: 28px; height: 28px; }
-.mascot-style-round.mascot-size-md { width: 46px; height: 46px; }
-.mascot-style-round.mascot-size-lg { width: 54px; height: 54px; }
-.mascot-style-round.mascot-size-xl { width: 88px; height: 88px; }
-
 .mascot-style-pill .mascot-svg {
   filter: drop-shadow(0 6px 14px rgba(0, 4, 14, 0.42));
-}
-.mascot-style-round .mascot-svg {
-  filter: drop-shadow(0 6px 14px rgba(0, 4, 14, 0.36));
 }
 
 .mascot-mood-idle .mascot-eyes {
@@ -2561,21 +2501,8 @@ kbd, .kbd-chip {
   transform-origin: 80px 48px;
   animation: pill-bounce 1.2s ease-in-out infinite;
 }
-.mascot-style-pill.mascot-mood-success .pill-body-group,
-.mascot-style-round.mascot-mood-success .mascot-svg {
+.mascot-style-pill.mascot-mood-success .pill-body-group {
   animation: mascot-hop 0.9s var(--ease-spring) 2;
-}
-.mascot-style-round.mascot-mood-working .mascot-ring {
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 5px var(--accent-soft);
-}
-.mascot-style-round.mascot-mood-waiting .mascot-ring {
-  border-color: var(--warn-border);
-  box-shadow: 0 0 0 5px var(--warn-soft);
-}
-.mascot-style-round.mascot-mood-error .mascot-ring {
-  border-color: var(--danger-border);
-  box-shadow: 0 0 0 5px var(--danger-soft);
 }
 
 @keyframes mascot-blink {
@@ -2634,13 +2561,6 @@ kbd, .kbd-chip {
   align-items: center;
   gap: 9px;
   margin-bottom: 14px;
-}
-.empty-brand-dot { color: var(--text-dim); font-size: 15px; }
-.empty-brand-prod {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-muted);
 }
 
 .empty-title span { color: var(--accent-text); }
@@ -3051,10 +2971,6 @@ kbd, .kbd-chip {
   color: var(--danger-text);
 }
 
-.led-row.is-err { background: var(--danger-soft); border-color: var(--danger-border); }
-.led-err { color: var(--danger-text); font-weight: 800; }
-.err-s { color: var(--danger-text); font-weight: 700; }
-
 /* Live Pill-Progress Strip Above Composer While Running */
 
 .composer-pill-strip {
@@ -3199,42 +3115,6 @@ kbd, .kbd-chip {
 :root[data-theme="light"] .bp-idx {
   color: #9a3412;
 }
-
-.ledger-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 224px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-.led-row {
-  flex-shrink: 0;
-  display: grid;
-  grid-template-columns: 20px 14px 1fr auto;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: var(--bg-inset);
-  border: 1px solid var(--border);
-}
-.led-row.is-live { background: var(--accent-soft); border-color: var(--accent-border); }
-.led-row.is-warn { background: var(--warn-soft); border-color: var(--warn-border); }
-.led-i { color: var(--text-dim); font-size: 10px; }
-.led-ok { color: var(--ok-text); font-weight: 700; }
-.led-live { color: var(--accent-text); }
-.led-warn { color: var(--warn-text); font-weight: 700; }
-.led-n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.led-s { font-size: 10px; color: var(--text-muted); }
-.live-s { color: var(--accent-text); font-weight: 700; }
-.warn-s { color: var(--warn-text); font-weight: 700; }
 
 /* Usage Pill-Chamber Bottle Fill */
 
@@ -4193,13 +4073,6 @@ kbd, .kbd-chip {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-}
-
-.sidebar-app-name {
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
 }
 
 .sidebar-top-actions {

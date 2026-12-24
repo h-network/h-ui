@@ -249,7 +249,7 @@ export function OfficeApp(props: OfficeAppProps) {
   createEffect(() => {
     const s = snapshot();
     if (!s) {
-      document.title = "H-Network · h-ui office";
+      document.title = "H-Network";
       return;
     }
     const alertCount = alerts().length;
@@ -260,7 +260,7 @@ export function OfficeApp(props: OfficeAppProps) {
         : anyWorking
           ? "● "
           : "";
-    document.title = `${prefix}${s.office} · h-ui`;
+    document.title = `${prefix}${s.office} — H-Network`;
   });
 
   function closeStream() {
@@ -1225,10 +1225,11 @@ export function OfficeApp(props: OfficeAppProps) {
       fallback={
         <div class="off-expired-screen">
           <div class="off-expired-card">
-            <div class="off-brand-lockup">
+            <div class="off-brand-lockup" aria-label="H-Network">
               <HNetworkPillLogo class="off-brand-logo" />
-              <span class="off-brand-sep">·</span>
-              <span class="off-brand-prod">h-ui office</span>
+              <Pill surface="matte" tone="neutral" size="xs">
+                office
+              </Pill>
             </div>
             <h1 class="off-expired-title">Session expired</h1>
             <p class="off-expired-copy">
@@ -1244,10 +1245,11 @@ export function OfficeApp(props: OfficeAppProps) {
         fallback={
           <div class="off-expired-screen">
             <div class="off-expired-card">
-              <div class="off-brand-lockup">
+              <div class="off-brand-lockup" aria-label="H-Network">
                 <HNetworkPillLogo class="off-brand-logo" />
-                <span class="off-brand-sep">·</span>
-                <span class="off-brand-prod">h-ui office</span>
+                <Pill surface="matte" tone="neutral" size="xs">
+                  office
+                </Pill>
               </div>
               <p class="off-expired-copy">Connecting to office gateway…</p>
             </div>
@@ -1269,12 +1271,12 @@ export function OfficeApp(props: OfficeAppProps) {
             <Show when={!isMobile()}>
               <aside class="off-sidebar">
                 <div class="off-sidebar-top">
-                  <div class="off-brand-lockup">
+                  <div class="off-brand-lockup" aria-label="H-Network">
                     <HNetworkPillLogo class="off-brand-logo" />
-                    <span class="off-brand-sep">·</span>
-                    <span class="off-brand-prod">h-ui</span>
                   </div>
-                  <span class="off-mpill is-neutral">office</span>
+                  <Pill surface="matte" tone="neutral" size="xs">
+                    office
+                  </Pill>
                 </div>
 
                 <div class="off-office-badge-row">
@@ -1393,7 +1395,6 @@ export function OfficeApp(props: OfficeAppProps) {
                               }}
                             >
                               <AgentAvatar
-                                style="pill"
                                 size="xs"
                                 mood={agentMood(ag, null)}
                                 provider={providerColorHint(ag.name)}
@@ -1540,10 +1541,11 @@ export function OfficeApp(props: OfficeAppProps) {
                     {/* Mobile Office Tab Home */}
                     <div class="off-stage-col">
                       <header class="off-toolbar">
-                        <div class="off-brand-lockup">
+                        <div class="off-brand-lockup" aria-label="H-Network">
                           <HNetworkPillLogo class="off-brand-logo-sm" />
-                          <span class="off-brand-sep">·</span>
-                          <span class="off-brand-prod">{snap().office}</span>
+                          <Pill surface="matte" tone="neutral" size="xs">
+                            {snap().office}
+                          </Pill>
                         </div>
                         <div class="off-inline-flex">
                           <Show when={hasAdmin()}>
@@ -1617,7 +1619,6 @@ export function OfficeApp(props: OfficeAppProps) {
                                 >
                                   <div class="off-agent-card-top">
                                     <AgentAvatar
-                                      style="pill"
                                       size="sm"
                                       mood={agentMood(ag, null)}
                                       provider={providerColorHint(ag.name)}
@@ -1705,6 +1706,7 @@ export function OfficeApp(props: OfficeAppProps) {
                             capturedRev: snap().revision,
                           })
                         }
+                        onToast={(text, tone) => pushToast(text, tone)}
                       />
                     );
                   }}
