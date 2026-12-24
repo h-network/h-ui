@@ -72,6 +72,13 @@ import {
   createGatewayClient,
   randomHex32,
 } from "./lib/gateway";
+import {
+  formatLocalTimestamp,
+  formatNowLocal,
+  formatTooltipTimestamp,
+  mergeHistoryNewestFirst,
+  sortHistoryChronological,
+} from "./lib/historyTime";
 import { parseMermaidFlowchart, parseUnifiedDiff } from "./lib/markdown";
 import {
   historyExchangeKey,
@@ -131,8 +138,7 @@ const SUGGESTIONS = [
 ];
 
 function nowClock(): string {
-  const d = new Date();
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return formatNowLocal();
 }
 
 function nowStepClock(): string {
@@ -473,6 +479,7 @@ export function App() {
       stopping: false,
       settled: false,
       timestamp: nowClock(),
+      completedAtIso: new Date().toISOString(),
       segmentId: null,
       bodyText: "",
       steps: [],
@@ -618,7 +625,10 @@ export function App() {
         });
 
         if (outcome === "completed") {
+          const settledAt = new Date();
           e.phase = "completed";
+          e.timestamp = formatLocalTimestamp(settledAt);
+          e.completedAtIso = settledAt.toISOString();
           e.bodyText =
             terminal.final_text && terminal.final_text.trim()
               ? terminal.final_text
@@ -1197,6 +1207,65 @@ export function App() {
     }
   }
 
+  // Stamp live completed entries with canonical history exchange identity so
+  // loading history never duplicates the active/hydrated exchange.
+  function reconcileLiveEntriesWithHistory(rows: readonly HistoryExchange[]): void {
+    if (rows.length === 0 || entries.length === 0) return;
+    const newestFirst = mergeHistoryNewestFirst([], rows);
+    setEntries(
+      produce((list) => {
+        for (let i = 0; i < list.length; i += 1) {
+          const e = list[i];
+          if (e.kind !== "assistant" || !e.settled || e.historyKey) continue;
+          const resp = e.bodyText.trim();
+          if (!resp) continue;
+          const prevUser = i > 0 && list[i - 1]?.kind === "user" ? list[i - 1] : null;
+          const prevPrompt =
+            prevUser && prevUser.kind === "user" ? prevUser.text.trim() : null;
+
+          // Match by exact (prompt, response) if user bubble exists, or by newest
+          // matching response when hydrated from snapshot.turn without a user bubble.
+          const match = newestFirst.find((ex) => {
+            const exResp = (ex.response || "").trim();
+            if (exResp !== resp) return false;
+            if (prevPrompt !== null) {
+              return (ex.prompt || "").trim() === prevPrompt;
+            }
+            return true;
+          });
+          if (!match) continue;
+          const key = historyExchangeKey(match);
+          e.historyKey = key;
+          if (match.completed_at) {
+            e.completedAtIso = match.completed_at;
+            const formatted = formatLocalTimestamp(match.completed_at);
+            if (formatted) e.timestamp = formatted;
+          }
+          if (prevUser && prevUser.kind === "user") {
+            prevUser.historyKey = key;
+            if (match.completed_at) {
+              prevUser.completedAtIso = match.completed_at;
+            }
+          } else if (match.prompt && match.prompt.trim()) {
+            // Backfill the missing prompt bubble directly above a hydrated snapshot.turn
+            // assistant message without duplicating the assistant card.
+            list.splice(i, 0, {
+              id: nextId("huser"),
+              kind: "user",
+              turnId: null,
+              historyKey: key,
+              text: match.prompt,
+              timestamp: "",
+              completedAtIso: match.completed_at || null,
+              accepted: false,
+            });
+            i += 1;
+          }
+        }
+      }),
+    );
+  }
+
   async function loadHistory(append: boolean): Promise<HistoryExchange[]> {
     const connId = activeConnId();
     if (!connId || sessionExpired()) return [];
@@ -1218,30 +1287,18 @@ export function App() {
         ? res.data.exchanges
         : [];
       setHistoryLoadedOnce(true);
-      if (append) {
-        const seen = new Set(historyRows().map((r) => historyExchangeKey(r)));
-        const fresh = incoming.filter((r) => {
-          const k = historyExchangeKey(r);
-          if (seen.has(k)) return false;
-          seen.add(k);
-          return true;
-        });
-        setHistoryRows([...historyRows(), ...fresh]);
-        setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
-        setHistoryNextCursor(res.data.next_cursor || null);
-        return fresh;
-      }
-      const seen = new Set<string>();
-      const deduped = incoming.filter((r) => {
-        const k = historyExchangeKey(r);
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
-      setHistoryRows(deduped);
+      const prevKeys = new Set(historyRows().map((r) => historyExchangeKey(r)));
+      const merged = append
+        ? mergeHistoryNewestFirst(historyRows(), incoming)
+        : mergeHistoryNewestFirst([], incoming);
+      setHistoryRows(merged);
       setHistoryHasMore(Boolean(res.data.has_more && res.data.next_cursor));
       setHistoryNextCursor(res.data.next_cursor || null);
-      return deduped;
+      reconcileLiveEntriesWithHistory(merged);
+      if (append) {
+        return incoming.filter((r) => !prevKeys.has(historyExchangeKey(r)));
+      }
+      return merged;
     } catch {
       setHistoryError("Could not load history.");
       return [];
@@ -1250,32 +1307,137 @@ export function App() {
     }
   }
 
-  // Track which history exchanges are already rendered in the live Chat timeline
+  // Track which history exchanges are already rendered in the live Chat timeline by exchange identity.
   const loadedChatKeys = createMemo(() => {
     const set = new Set<string>();
-    const livePairs = new Set<string>();
-    let lastUserPrompt = "";
     for (const e of entries) {
-      if (e.kind === "user") {
-        if (e.historyKey) set.add(e.historyKey);
-        lastUserPrompt = (e.text || "").trim().slice(0, 160);
-      } else if (e.kind === "assistant") {
-        if (e.historyKey) set.add(e.historyKey);
-        if (e.settled && e.bodyText.trim()) {
-          const resp = e.bodyText.trim().slice(0, 160);
-          livePairs.add(`${lastUserPrompt}::${resp}`);
-        }
-      }
-    }
-    for (const row of historyRows()) {
-      const k = historyExchangeKey(row);
-      const pairKey = `${(row.prompt || "").trim().slice(0, 160)}::${(row.response || "").trim().slice(0, 160)}`;
-      if (set.has(k) || livePairs.has(pairKey)) {
-        set.add(k);
+      if ((e.kind === "user" || e.kind === "assistant") && e.historyKey) {
+        set.add(e.historyKey);
       }
     }
     return set;
   });
+
+  function buildHistoryEntries(
+    exchanges: readonly HistoryExchange[],
+    providerLabel: string,
+    existingKeys: Set<string>,
+  ): TimelineEntry[] {
+    const out: TimelineEntry[] = [];
+    for (const ex of sortHistoryChronological(exchanges)) {
+      const key = historyExchangeKey(ex);
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      const localTs = formatLocalTimestamp(ex.completed_at);
+      out.push(
+        {
+          id: nextId("huser"),
+          kind: "user",
+          turnId: null,
+          historyKey: key,
+          text: ex.prompt || "",
+          timestamp: "",
+          completedAtIso: ex.completed_at || null,
+          accepted: false,
+        },
+        {
+          id: nextId("hasst"),
+          kind: "assistant",
+          turnId: nextId("hturn"),
+          historyKey: key,
+          provider: providerLabel,
+          phase: "completed",
+          cancellable: false,
+          stopping: false,
+          settled: true,
+          timestamp: localTs,
+          completedAtIso: ex.completed_at || null,
+          segmentId: null,
+          bodyText: ex.response || "",
+          steps: [],
+          activityOpen: false,
+          warningText: null,
+          errorText: null,
+          canCheckStatus: false,
+          checkInFlight: false,
+          recoveredNote: null,
+        },
+      );
+    }
+    return out;
+  }
+
+  // Insert history exchanges strictly ABOVE any live entries, maintaining full
+  // chronological order (oldest at top, newest at bottom).
+  function insertHistoryChronologically(exchanges: readonly HistoryExchange[]): number {
+    const snap = snapshot();
+    const providerLabel = snap?.selected_provider || "Assistant";
+    reconcileLiveEntriesWithHistory(exchanges);
+    const existingKeys = new Set(loadedChatKeys());
+    const toInsert = buildHistoryEntries(exchanges, providerLabel, existingKeys);
+    if (toInsert.length === 0) return 0;
+
+    setEntries(
+      produce((list) => {
+        // Keep all already-prepended history entries and new ones strictly ordered
+        // chronologically above any live (non-history) turns.
+        const firstLiveIdx = list.findIndex(
+          (e) =>
+            (e.kind === "user" || e.kind === "assistant") &&
+            !e.id.startsWith("huser-") &&
+            !e.id.startsWith("hasst-"),
+        );
+        const splitAt = firstLiveIdx >= 0 ? firstLiveIdx : list.length;
+        const histPrefix = list.slice(0, splitAt);
+        const liveSuffix = list.slice(splitAt);
+
+        // Pair prefix + newly built entries into exchange chunks and sort ascending by completedAtIso
+        const chunks: Array<{ ms: number; items: TimelineEntry[]; seq: number }> = [];
+        let seq = 0;
+        const collectChunks = (arr: TimelineEntry[]) => {
+          let i = 0;
+          while (i < arr.length) {
+            const cur = arr[i];
+            const next = i + 1 < arr.length ? arr[i + 1] : null;
+            if (
+              cur.kind === "user" &&
+              next &&
+              next.kind === "assistant" &&
+              cur.historyKey &&
+              next.historyKey === cur.historyKey
+            ) {
+              const iso = next.completedAtIso || "";
+              const ms = iso ? Date.parse(iso) : Number.NaN;
+              chunks.push({
+                ms: Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms,
+                items: [cur, next],
+                seq: seq++,
+              });
+              i += 2;
+            } else {
+              const iso =
+                cur.kind === "user" || cur.kind === "assistant"
+                  ? cur.completedAtIso || ""
+                  : "";
+              const ms = iso ? Date.parse(iso) : Number.NaN;
+              chunks.push({
+                ms: Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms,
+                items: [cur],
+                seq: seq++,
+              });
+              i += 1;
+            }
+          }
+        };
+        collectChunks(histPrefix);
+        collectChunks(toInsert);
+        chunks.sort((a, b) => (a.ms !== b.ms ? a.ms - b.ms : a.seq - b.seq));
+
+        list.splice(0, list.length, ...chunks.flatMap((c) => c.items), ...liveSuffix);
+      }),
+    );
+    return toInsert.length;
+  }
 
   async function prependOlderIntoChat(): Promise<void> {
     const snap = snapshot();
@@ -1287,63 +1449,26 @@ export function App() {
     ) {
       return;
     }
-    if (historyLoadedOnce() && !historyHasMore()) return;
 
     setLoadingOlderInChat(true);
     const prevHeight = scrollEl ? scrollEl.scrollHeight : 0;
     const prevTop = scrollEl ? scrollEl.scrollTop : 0;
     try {
-      const batch = await loadHistory(historyLoadedOnce());
+      reconcileLiveEntriesWithHistory(historyRows());
+      const alreadyLoadedUnshown = historyRows().filter(
+        (ex) => !loadedChatKeys().has(historyExchangeKey(ex)),
+      );
+
+      let batch: HistoryExchange[] = [];
+      if (alreadyLoadedUnshown.length > 0) {
+        batch = alreadyLoadedUnshown;
+      } else if (!historyLoadedOnce() || historyHasMore()) {
+        batch = await loadHistory(historyLoadedOnce());
+      }
       if (batch.length === 0) return;
 
-      const existingKeys = new Set(loadedChatKeys());
-      // Reverse newest-first page into chronological oldest-first order for chat prepend
-      const toPrepend: TimelineEntry[] = [];
-      for (const ex of [...batch].reverse()) {
-        const key = historyExchangeKey(ex);
-        if (existingKeys.has(key)) continue;
-        existingKeys.add(key);
-        const ts = ex.completed_at || "";
-        toPrepend.push(
-          {
-            id: nextId("huser"),
-            kind: "user",
-            turnId: null,
-            historyKey: key,
-            text: ex.prompt || "",
-            timestamp: ts,
-            accepted: true,
-          },
-          {
-            id: nextId("hasst"),
-            kind: "assistant",
-            turnId: nextId("hturn"),
-            historyKey: key,
-            provider: snap.selected_provider || "history",
-            phase: "completed",
-            cancellable: false,
-            stopping: false,
-            settled: true,
-            timestamp: ts,
-            segmentId: null,
-            bodyText: ex.response || "",
-            steps: [],
-            activityOpen: false,
-            warningText: null,
-            errorText: null,
-            canCheckStatus: false,
-            checkInFlight: false,
-            recoveredNote: null,
-          },
-        );
-      }
-      if (toPrepend.length > 0) {
-        setEntries(
-          produce((list) => {
-            list.unshift(...toPrepend);
-          }),
-        );
-        // Preserve stable viewport position after prepending older exchanges
+      const inserted = insertHistoryChronologically(batch);
+      if (inserted > 0) {
         window.requestAnimationFrame(() => {
           if (!scrollEl) return;
           const delta = scrollEl.scrollHeight - prevHeight;
@@ -1434,6 +1559,12 @@ export function App() {
 
   function jumpToExchangeInChat(ex: HistoryExchange): void {
     const key = historyExchangeKey(ex);
+    if (!loadedChatKeys().has(key)) {
+      const chrono = sortHistoryChronological(historyRows());
+      const targetIdx = chrono.findIndex((r) => historyExchangeKey(r) === key);
+      const slice = targetIdx >= 0 ? chrono.slice(targetIdx) : [ex];
+      insertHistoryChronologically(slice);
+    }
     setActiveStageTabId("chat");
     setHistoryDrawerOpen(false);
     setHighlightedKey(key);
@@ -1538,6 +1669,7 @@ export function App() {
     const revision = snap.revision;
 
     const userId = nextId("user");
+    const sentAt = new Date();
     setEntries(
       produce((list) => {
         list.push({
@@ -1545,7 +1677,8 @@ export function App() {
           kind: "user",
           turnId: null,
           text,
-          timestamp: nowClock(),
+          timestamp: formatLocalTimestamp(sentAt),
+          completedAtIso: sentAt.toISOString(),
           accepted: false,
         });
       }),
@@ -2665,6 +2798,7 @@ export function App() {
                 current.kind === "history-all" ? (
                   <HistoryTimelineTab
                     sessionName={snapshot()?.startup_session || "session"}
+                    provider={snapshot()?.selected_provider || "Assistant"}
                     rows={historyRows()}
                     hasMore={historyHasMore()}
                     loading={historyLoading()}
@@ -2673,6 +2807,7 @@ export function App() {
                     onLoadOlder={() => void loadHistory(true)}
                     onReloadPage1={() => void loadHistory(false)}
                     onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+                    onShowInChat={(ex) => jumpToExchangeInChat(ex)}
                     onBackToChat={() => setActiveStageTabId("chat")}
                     onExpandBlock={(b) => {
                       setExpandedMode(b.kind === "code" ? "code" : "preview");
@@ -2689,6 +2824,7 @@ export function App() {
                 ) : current.kind === "exchange" ? (
                   <ExchangeStageTab
                     sessionName={snapshot()?.startup_session || "session"}
+                    provider={snapshot()?.selected_provider || "Assistant"}
                     exchange={current.exchange}
                     inChat={loadedChatKeys().has(current.exchangeKey)}
                     onJumpToChat={() => jumpToExchangeInChat(current.exchange)}
@@ -2897,7 +3033,14 @@ export function App() {
                               </span>
                             </Show>
                           </div>
-                          <span class="turn-ts">{entry.timestamp}</span>
+                          <Show when={entry.timestamp}>
+                            <span
+                              class="turn-ts"
+                              title={formatTooltipTimestamp(entry.completedAtIso)}
+                            >
+                              {entry.timestamp}
+                            </span>
+                          </Show>
                         </article>
                       );
                     }
@@ -3025,7 +3168,14 @@ export function App() {
                                 {phaseText()}
                               </span>
                             </Show>
-                            <span class="turn-ts">{entry.timestamp}</span>
+                            <Show when={entry.timestamp}>
+                              <span
+                                class="turn-ts"
+                                title={formatTooltipTimestamp(entry.completedAtIso)}
+                              >
+                                {entry.timestamp}
+                              </span>
+                            </Show>
                           </div>
 
                           <div class="assistant-head-actions">

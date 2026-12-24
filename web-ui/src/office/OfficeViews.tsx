@@ -11,6 +11,10 @@ import {
 import { AgentAvatar } from "../components/AgentAvatar";
 import { ModalDialog } from "../shared/ModalDialog";
 import { Pill } from "../shared/Pill";
+import {
+  formatLocalTimestamp,
+  formatTooltipTimestamp,
+} from "../lib/historyTime";
 import { agentMood, providerColorHint } from "./OfficeChatView";
 import type {
   AgentBoard,
@@ -609,8 +613,15 @@ export function OverviewView(props: {
                       </Show>
 
                       <div class="off-agent-card-actions">
-                        <span class="off-mono off-dim-sm">
-                          {ag.presence.last_activity || ag.presence.since || "active"}
+                        <span
+                          class="off-mono off-dim-sm"
+                          title={formatTooltipTimestamp(
+                            ag.presence.last_activity || ag.presence.since,
+                          )}
+                        >
+                          {formatLocalTimestamp(
+                            ag.presence.last_activity || ag.presence.since,
+                          ) || "active"}
                         </span>
                         <button
                           type="button"
@@ -653,7 +664,12 @@ export function OverviewView(props: {
                           <strong>
                             {msg.from} → {msg.to}
                           </strong>
-                          <span class="off-mono off-dim-sm">{msg.ts}</span>
+                          <span
+                            class="off-mono off-dim-sm"
+                            title={formatTooltipTimestamp(msg.ts)}
+                          >
+                            {formatLocalTimestamp(msg.ts)}
+                          </span>
                         </div>
                         <div class="off-mini-text">{msg.text.slice(0, 160)}</div>
                       </div>
@@ -685,7 +701,12 @@ export function OverviewView(props: {
                         <div class="off-mini-head">
                           <span class="off-mpill is-stalled">{al.kind}</span>
                           <strong>{al.agent || al.cluster || "office"}</strong>
-                          <span class="off-mono off-dim-sm">{al.ts}</span>
+                          <span
+                            class="off-mono off-dim-sm"
+                            title={formatTooltipTimestamp(al.ts)}
+                          >
+                            {formatLocalTimestamp(al.ts)}
+                          </span>
                         </div>
                       </div>
                     )}
@@ -885,7 +906,12 @@ export function ConversationsView(props: {
                             Lookup custody
                           </button>
                         </Show>
-                        <span class="off-msg-ts">{th.latest.ts}</span>
+                        <span
+                          class="off-msg-ts"
+                          title={formatTooltipTimestamp(th.latest.ts)}
+                        >
+                          {formatLocalTimestamp(th.latest.ts)}
+                        </span>
                       </div>
                     </div>
 
@@ -1611,7 +1637,12 @@ export function BoardView(props: {
                       <For each={entry().ticket.notes}>
                         {(n) => (
                           <div class="off-note-item">
-                            <div class="off-mono off-dim-sm">{n.ts}</div>
+                            <div
+                              class="off-mono off-dim-sm"
+                              title={formatTooltipTimestamp(n.ts)}
+                            >
+                              {formatLocalTimestamp(n.ts)}
+                            </div>
                             <div>{n.text}</div>
                           </div>
                         )}
@@ -1814,25 +1845,12 @@ function formatDurationMinutes(seconds: number | null | undefined): string {
   return `${mins} min`;
 }
 
-function formatAlertAge(isoTs: string): string {
-  if (!isoTs) return "";
-  const ms = Date.parse(isoTs);
-  if (Number.isNaN(ms)) return isoTs;
-  const diffS = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffS < 60) return `${diffS}s ago`;
-  if (diffS < 3600) return `${Math.floor(diffS / 60)}m ago`;
-  if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`;
-  return `${Math.floor(diffS / 86400)}d ago`;
-}
-
 function formatAlertSentence(al: OfficeAlert): string {
   if (al.kind === "credential") {
     const target = [al.cli, al.account].filter(Boolean).join("/") || "account";
     const status = al.status || "attention";
-    const exp =
-      al.expires_ts && al.expires_ts.length >= 16
-        ? ` at ${al.expires_ts.slice(11, 16)} UTC`
-        : "";
+    const formattedExp = formatLocalTimestamp(al.expires_ts);
+    const exp = formattedExp ? ` at ${formattedExp}` : "";
     if (status === "present") {
       return `Credential ${target} recovered (present)`;
     }
@@ -1960,8 +1978,11 @@ export function AlertsView(props: {
                           <strong>{formatAlertSentence(al)}</strong>
                         </div>
                         <div class="off-mini-head off-alert-sub">
-                          <span class="off-mono off-dim-sm">
-                            {formatAlertAge(al.ts) || al.ts}
+                          <span
+                            class="off-mono off-dim-sm"
+                            title={formatTooltipTimestamp(al.ts)}
+                          >
+                            {formatLocalTimestamp(al.ts)}
                           </span>
                           <Show when={al.alert_id}>
                             <span class="off-mono off-dim-sm">

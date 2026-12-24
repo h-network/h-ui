@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "check:build": "node scripts/check-build.mjs"
+    "check:build": "node scripts/check-build.mjs",
+    "test:unit": "node scripts/test-history-time.mjs"
   },
   "dependencies": {
     "lucide-solid": "0.511.0",

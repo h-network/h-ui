@@ -27,6 +27,7 @@ import {
 } from "../shared/CommandPalette";
 import { Pill } from "../shared/Pill";
 import { ToastStack, type SharedToastItem } from "../shared/ToastStack";
+import { formatNowLocal } from "../lib/historyTime";
 import { createOfficeApi, newDedupKey } from "./api";
 import { AdminAgentsView, AdminCoopsView } from "./OfficeAdminViews";
 import {
@@ -69,8 +70,7 @@ export interface OfficeAppProps {
 }
 
 function nowTime(): string {
-  const d = new Date();
-  return d.toISOString().slice(11, 16) + " UTC";
+  return formatNowLocal();
 }
 
 function detectLead(snap: OfficeSnapshot | null): string | null {

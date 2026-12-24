@@ -12,7 +12,8 @@ import { PillLoader } from "./HistoryDrawer";
 import { RichContent } from "./RichContent";
 import { copyText } from "../lib/clipboard";
 import {
-  formatRelativeTime,
+  formatLocalTimestamp,
+  formatTooltipTimestamp,
   groupHistoryByDate,
 } from "../lib/historyTime";
 import {
@@ -23,6 +24,7 @@ import {
 
 interface HistoryTimelineTabProps {
   sessionName: string;
+  provider?: string;
   rows: HistoryExchange[];
   hasMore: boolean;
   loading: boolean;
@@ -31,6 +33,7 @@ interface HistoryTimelineTabProps {
   onLoadOlder: () => void;
   onReloadPage1: () => void;
   onOpenExchangeTab: (ex: HistoryExchange) => void;
+  onShowInChat?: (ex: HistoryExchange) => void;
   onBackToChat: () => void;
   onExpandBlock: (b: ExpandedBlockState) => void;
   onCopied: (ok: boolean) => void;
@@ -195,17 +198,35 @@ export function HistoryTimelineTab(props: HistoryTimelineTabProps) {
                 <For each={group.items}>
                   {(row) => {
                     const key = () => historyExchangeKey(row);
-                    const relTime = () => formatRelativeTime(row.completed_at);
+                    const localTime = () => formatLocalTimestamp(row.completed_at);
+                    const isoTitle = () => formatTooltipTimestamp(row.completed_at);
                     return (
                       <article class="ht-exchange-card">
                         <div class="ht-card-head">
-                          <span
-                            class="hd-item-ts"
-                            title={row.completed_at || undefined}
-                          >
-                            {relTime()}
+                          <span class="assistant-who">
+                            <span class="mini-pill-dot" aria-hidden="true">
+                              <span class="mp-l" />
+                              <span class="mp-r is-ok" />
+                            </span>
+                            <span class="assistant-prov">
+                              {props.provider || "Assistant"}
+                            </span>
+                            <Show when={localTime()}>
+                              <span class="hd-item-ts" title={isoTitle()}>
+                                {localTime()}
+                              </span>
+                            </Show>
                           </span>
                           <div class="ht-card-actions">
+                            <Show when={props.onShowInChat}>
+                              <button
+                                type="button"
+                                class="ghost-mini-btn"
+                                onClick={() => props.onShowInChat?.(row)}
+                              >
+                                <span>Show in chat</span>
+                              </button>
+                            </Show>
                             <button
                               type="button"
                               class="ghost-mini-btn"
@@ -273,6 +294,7 @@ export function HistoryTimelineTab(props: HistoryTimelineTabProps) {
 
 interface ExchangeStageTabProps {
   sessionName: string;
+  provider?: string;
   exchange: HistoryExchange;
   inChat: boolean;
   onJumpToChat: () => void;
@@ -283,6 +305,12 @@ interface ExchangeStageTabProps {
 
 export function ExchangeStageTab(props: ExchangeStageTabProps) {
   const [copied, setCopied] = createSignal(false);
+  const localTime = createMemo(() =>
+    formatLocalTimestamp(props.exchange.completed_at),
+  );
+  const isoTitle = createMemo(() =>
+    formatTooltipTimestamp(props.exchange.completed_at),
+  );
 
   async function handleCopy() {
     const ok = await copyText(props.exchange.response || "");
@@ -303,23 +331,16 @@ export function ExchangeStageTab(props: ExchangeStageTabProps) {
         <div class="ex-tab-bar">
           <div class="ex-tab-meta">
             <span class="session-pill">{props.sessionName}</span>
-            <span
-              class="hd-item-ts"
-              title={props.exchange.completed_at || undefined}
-            >
-              {formatRelativeTime(props.exchange.completed_at)}
-            </span>
+            <span class="hd-item-ts">Saved exchange</span>
           </div>
           <div class="ex-tab-actions">
-            <Show when={props.inChat}>
-              <button
-                type="button"
-                class="btn btn-sm"
-                onClick={() => props.onJumpToChat()}
-              >
-                Jump to Chat
-              </button>
-            </Show>
+            <button
+              type="button"
+              class="btn btn-sm"
+              onClick={() => props.onJumpToChat()}
+            >
+              {props.inChat ? "Jump to Chat" : "Show in Chat"}
+            </button>
             <button
               type="button"
               class="btn btn-sm"
@@ -336,10 +357,10 @@ export function ExchangeStageTab(props: ExchangeStageTabProps) {
         <article class="turn-user-wrap">
           <div class="turn-user-bubble-box">
             <div class="turn-user-pill">
+              <span class="sr-only">You: </span>
               <RichContent text={props.exchange.prompt || ""} />
             </div>
           </div>
-          <span class="turn-ts">{props.exchange.completed_at || ""}</span>
         </article>
 
         <article class="turn-assistant-card">
@@ -349,8 +370,14 @@ export function ExchangeStageTab(props: ExchangeStageTabProps) {
                 <span class="mp-l" />
                 <span class="mp-r is-ok" />
               </span>
-              <span class="assistant-prov">Saved answer</span>
-              <span class="turn-ts">{props.exchange.completed_at || ""}</span>
+              <span class="assistant-prov">
+                {props.provider || "Assistant"}
+              </span>
+              <Show when={localTime()}>
+                <span class="turn-ts" title={isoTitle()}>
+                  {localTime()}
+                </span>
+              </Show>
             </div>
             <button
               type="button"
