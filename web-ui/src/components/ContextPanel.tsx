@@ -225,6 +225,7 @@ export function ContextPanel(props: ContextPanelProps) {
   return (
     <SidebarFrame
       id="context-panel"
+      class="context-panel mac-left-sidebar"
       ariaLabel="Agent identity, activity bottle, usage and session settings"
       showGrabber={true}
       collapsed={props.desktopCollapsed}

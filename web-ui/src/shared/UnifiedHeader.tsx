@@ -36,9 +36,7 @@ export interface UnifiedHeaderProps {
 
 export function UnifiedHeader(props: UnifiedHeaderProps) {
   return (
-    <header
-      class={`hui-unified-header stage-header mac-unified-toolbar ${props.class || ""}`}
-    >
+    <header class={`hui-unified-header ${props.class || ""}`}>
       <div class="header-left hui-hdr-left">{props.left}</div>
       <Show when={props.right}>
         <div class="header-right hui-hdr-right">{props.right}</div>

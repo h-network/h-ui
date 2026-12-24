@@ -2139,6 +2139,7 @@ export function App() {
       stage={
       <div class="stage-column">
         <UnifiedHeader
+          class="stage-header mac-unified-toolbar"
           left={
             <>
             <button

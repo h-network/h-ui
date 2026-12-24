@@ -235,6 +235,41 @@
   flex-wrap: wrap;
 }
 
+/* Shared SidebarFrame base (translucent vibrancy material, collapse motion) */
+.hui-sidebar {
+  background: var(--bg-rail);
+  backdrop-filter: blur(36px) saturate(165%);
+  -webkit-backdrop-filter: blur(36px) saturate(165%);
+  border-inline-end: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  transition: width 180ms var(--ease-out), flex-basis 180ms var(--ease-out), opacity 150ms var(--ease-out);
+}
+
+.hui-sidebar .desktop-sidebar-toggle {
+  width: 28px;
+  height: 28px;
+  border-radius: 99px;
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.hui-sidebar .desktop-sidebar-toggle:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-primary);
+}
+
+.hui-sidebar .panel-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
 /* Office collapsible sidebar parity with Agent mode */
 .off-shell.is-sidebar-collapsed .hui-sidebar {
   flex: 0 0 0px;

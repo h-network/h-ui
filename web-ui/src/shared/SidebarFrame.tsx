@@ -24,7 +24,7 @@ export function SidebarFrame(props: SidebarFrameProps) {
   return (
     <aside
       id={props.id}
-      class={`hui-sidebar context-panel mac-left-sidebar ${props.mobileOpen ? "is-mobile-open" : ""} ${props.collapsed ? "is-collapsed" : ""} ${props.class || ""}`}
+      class={`hui-sidebar ${props.mobileOpen ? "is-mobile-open" : ""} ${props.collapsed ? "is-collapsed" : ""} ${props.class || ""}`}
       aria-hidden={props.collapsed && !props.mobileOpen ? "true" : undefined}
       aria-label={props.ariaLabel || "Workspace navigation and controls"}
     >
