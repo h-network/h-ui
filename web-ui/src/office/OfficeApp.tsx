@@ -25,6 +25,7 @@ import {
   CommandPalette,
   type PaletteCommand,
 } from "../components/CommandPalette";
+import { formatNowLocal } from "../lib/historyTime";
 import { createOfficeApi, newDedupKey } from "./api";
 import { AdminAgentsView, AdminCoopsView } from "./OfficeAdminViews";
 import {
@@ -67,8 +68,7 @@ export interface OfficeAppProps {
 }
 
 function nowTime(): string {
-  const d = new Date();
-  return d.toISOString().slice(11, 16) + " UTC";
+  return formatNowLocal();
 }
 
 function detectLead(snap: OfficeSnapshot | null): string | null {

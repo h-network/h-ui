@@ -12,7 +12,8 @@ import {
 import { RichContent } from "./RichContent";
 import { copyText } from "../lib/clipboard";
 import {
-  formatRelativeTime,
+  formatLocalTimestamp,
+  formatTooltipTimestamp,
   groupHistoryByDate,
 } from "../lib/historyTime";
 import {
@@ -233,7 +234,8 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                       const key = () => historyExchangeKey(row);
                       const inChat = () => props.loadedChatKeys.has(key());
                       const isExpanded = () => expandedKey() === key();
-                      const relTime = () => formatRelativeTime(row.completed_at);
+                      const localTime = () => formatLocalTimestamp(row.completed_at);
+                      const isoTitle = () => formatTooltipTimestamp(row.completed_at);
 
                       return (
                         <article
@@ -255,9 +257,9 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                             <div class="hd-item-meta">
                               <span
                                 class="hd-item-ts"
-                                title={row.completed_at || undefined}
+                                title={isoTitle()}
                               >
-                                {relTime()}
+                                {localTime()}
                               </span>
                               <Show when={inChat()}>
                                 <span class="hd-inchat-pill">In chat</span>
@@ -274,6 +276,13 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                           </button>
 
                           <div class="hd-item-actions">
+                            <button
+                              type="button"
+                              class="hd-act-btn"
+                              onClick={() => props.onJumpToChat(row)}
+                            >
+                              <span>{inChat() ? "Jump to chat" : "Show in chat"}</span>
+                            </button>
                             <button
                               type="button"
                               class="hd-act-btn"

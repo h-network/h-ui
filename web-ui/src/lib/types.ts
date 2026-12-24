@@ -129,6 +129,8 @@ export interface UsagePayload {
 }
 
 export interface HistoryExchange {
+  id?: string | null;
+  exchange_id?: string | null;
   prompt?: string | null;
   response?: string | null;
   completed_at?: string | null;
@@ -158,6 +160,7 @@ export interface UserMessageEntry {
   historyKey?: string;
   text: string;
   timestamp: string;
+  completedAtIso?: string | null;
   accepted: boolean;
 }
 
@@ -172,6 +175,7 @@ export interface AssistantTurnEntry {
   stopping: boolean;
   settled: boolean;
   timestamp: string;
+  completedAtIso?: string | null;
   segmentId: string | null;
   bodyText: string;
   steps: ActivityStep[];
@@ -228,9 +232,22 @@ export type StageTab =
       exchange: HistoryExchange;
     };
 
+function fnv1aHex(input: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
 export function historyExchangeKey(ex: HistoryExchange): string {
-  const ts = (ex.completed_at || "").trim();
-  const pr = (ex.prompt || "").trim().slice(0, 160);
-  const re = (ex.response || "").trim().slice(0, 160);
-  return `${ts}::${pr}::${re}`;
+  const explicitId = (ex.id || ex.exchange_id || "").trim();
+  if (explicitId) return `id:${explicitId}`;
+  const rawTs = (ex.completed_at || "").trim();
+  const parsedMs = rawTs ? Date.parse(rawTs) : Number.NaN;
+  const normTs = Number.isNaN(parsedMs) ? rawTs : String(parsedMs);
+  const pr = (ex.prompt || "").trim();
+  const re = (ex.response || "").trim();
+  return `ex:${normTs}:${fnv1aHex(`${pr}\u0000${re}`)}:${pr.length}:${re.length}`;
 }
