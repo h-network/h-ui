@@ -2225,6 +2225,28 @@ export function App(props: AppProps = {}) {
               <PanelLeft size={16} />
             </button>
 
+            <Show when={connections().length > 1}>
+              <ConnectionSwitcher
+                connections={connections()}
+                activeId={activeConnId() || ""}
+                activeLabel={
+                  snapshot()?.startup_session
+                    ? `${activeConnLabel()} · ${snapshot()!.startup_session}`
+                    : activeConnLabel()
+                }
+                activeKind="h-agent"
+                badgeId="conn-badge"
+                dotTone={
+                  statusTone() === "ready"
+                    ? "ok"
+                    : statusTone() === "expired"
+                      ? "danger"
+                      : "warn"
+                }
+                onSelect={handleSwitchConnection}
+              />
+            </Show>
+
             <div class="toolbar-title-stack">
               <div class="toolbar-title-row">
                 <span class="mobile-nav-mascot" aria-hidden="true">
@@ -2235,39 +2257,17 @@ export function App(props: AppProps = {}) {
                   />
                 </span>
                 <Show
-                  when={connections().length > 1}
-                  fallback={
-                    <>
-                      <span id="conn-badge" class="conn-badge">
-                        {activeConnLabel()}
-                      </span>
-                      <Show when={snapshot()?.startup_session}>
-                        <span class="session-pill">
-                          {snapshot()!.startup_session}
-                        </span>
-                      </Show>
-                    </>
-                  }
+                  when={connections().length <= 1}
+                  fallback={<span class="conn-badge">Chat</span>}
                 >
-                  <ConnectionSwitcher
-                    connections={connections()}
-                    activeId={activeConnId() || ""}
-                    activeLabel={
-                      snapshot()?.startup_session
-                        ? `${activeConnLabel()} · ${snapshot()!.startup_session}`
-                        : activeConnLabel()
-                    }
-                    activeKind="h-agent"
-                    badgeId="conn-badge"
-                    dotTone={
-                      statusTone() === "ready"
-                        ? "ok"
-                        : statusTone() === "expired"
-                          ? "danger"
-                          : "warn"
-                    }
-                    onSelect={handleSwitchConnection}
-                  />
+                  <span id="conn-badge" class="conn-badge">
+                    {activeConnLabel()}
+                  </span>
+                  <Show when={snapshot()?.startup_session}>
+                    <span class="session-pill">
+                      {snapshot()!.startup_session}
+                    </span>
+                  </Show>
                 </Show>
               </div>
               <div class="toolbar-subtitle-row">
