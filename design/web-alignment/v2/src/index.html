@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>h-ui Aligned Web Shell v2 (Agent + Office)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="theme-dark">
+  <div class="app-shell">
+    <!-- SHARED SidebarFrame (Identical top chrome, identity card slot, overlines, and footer!) -->
+    <aside class="sidebar">
+      <div class="sb-top">
+        <div class="sb-brand-mini">
+          <span class="h-glyph">H</span>
+          <span>h-ui</span>
+        </div>
+        <span class="icon-btn" title="Collapse sidebar">◧</span>
+      </div>
+
+      <div class="sb-scroll">
+        <!-- AGENT MODE SIDEBAR BODY -->
+        <div id="sbAgentBody" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="sb-card">
+            <div class="sb-card-head">
+              <span class="sb-overline">Connection</span>
+              <span class="mode-tag">Agent</span>
+            </div>
+            <div class="id-row">
+              <span class="mascot md claude" id="sbAgentMascot"></span>
+              <div>
+                <div class="id-title">h-agent</div>
+                <div class="id-sub mono">session: research</div>
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <span class="pill matte ok"><span class="ok-dot"></span>Connected</span>
+              <span class="pill matte">claude</span>
+            </div>
+          </div>
+
+          <div class="sb-card">
+            <div class="sb-card-head">
+              <span class="sb-overline">Activity Bottle</span>
+              <span class="mono" style="font-size:11px; color:var(--text-muted);" id="sbBottleCount">3 / 12</span>
+            </div>
+            <div class="bottle-vial">
+              <div class="bottle-pills">
+                <span class="b-cap settled"></span><span class="b-cap settled"></span><span class="b-cap running" id="sbCap3"></span>
+                <span class="b-cap"></span><span class="b-cap"></span><span class="b-cap"></span>
+                <span class="b-cap"></span><span class="b-cap"></span><span class="b-cap"></span>
+                <span class="b-cap"></span><span class="b-cap"></span><span class="b-cap"></span>
+              </div>
+              <div class="bottle-step">
+                <span class="mono">03 · Verify CSP headers</span>
+                <span class="pill matte accent" id="sbStepPill">running</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sb-card">
+            <div class="sb-card-head">
+              <span class="sb-overline">Usage Bottle Fill</span>
+              <span class="mono" style="font-size:11px; color:var(--text-muted);">6 / 64</span>
+            </div>
+            <div class="usage-row">
+              <span class="u-seg fill"></span><span class="u-seg fill"></span><span class="u-seg fill"></span>
+              <span class="u-seg"></span><span class="u-seg"></span><span class="u-seg"></span>
+              <span class="u-seg"></span><span class="u-seg"></span><span class="u-seg"></span><span class="u-seg"></span>
+            </div>
+            <div class="kv-row"><span class="kv-k">Last run</span><span class="kv-v mono">1.8k tok · 1.2s</span></div>
+          </div>
+
+          <div class="sb-card">
+            <div class="sb-card-head">
+              <span class="sb-overline">Session Controls</span>
+              <span style="font-size:10.5px; color:var(--text-muted);">Next prompt</span>
+            </div>
+            <div class="ctrl-row"><span>CLI</span><span class="ctrl-pill-sel"><span>claude</span><span>▾</span></span></div>
+            <div class="ctrl-row"><span>Model</span><span class="ctrl-pill-sel"><span>Service default</span><span>▾</span></span></div>
+            <div class="ctrl-row"><span>Effort</span><span class="ctrl-pill-sel"><span>Auto</span><span>▾</span></span></div>
+            <div class="ctrl-row"><span>Recall</span><span class="pill matte accent">On · 3 turns</span></div>
+          </div>
+        </div>
+
+        <!-- OFFICE MODE SIDEBAR BODY -->
+        <div id="sbOfficeBody" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="sb-card">
+            <div class="sb-card-head">
+              <span class="sb-overline">Connection</span>
+              <span class="mode-tag office">Office</span>
+            </div>
+            <div class="id-row">
+              <span class="mascot md claude" id="sbOfficeMascot"></span>
+              <div>
+                <div class="id-title">demo/private</div>
+                <div class="id-sub">SSE live · 3 colleagues</div>
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <span class="pill matte ok"><span class="ok-dot"></span>Live</span>
+              <span class="pill matte accent" id="sbActivePill">1 active</span>
+            </div>
+          </div>
+
+          <div>
+            <div class="nav-sec-head"><span class="sb-overline">Office</span></div>
+            <div class="nav-list" style="margin-top:4px;">
+              <div class="nav-item"><span>Overview</span></div>
+              <div class="nav-item"><span>Conversations</span><span class="pill matte">4</span></div>
+              <div class="nav-item"><span>Ticket Board</span><span class="pill matte">5</span></div>
+              <div class="nav-item"><span>Alerts</span><span class="pill matte danger">1</span></div>
+            </div>
+          </div>
+
+          <div>
+            <div class="nav-sec-head">
+              <span class="sb-overline">Colleagues</span>
+              <span style="font-size:11px; color:var(--accent); font-weight:600;">+ Hire</span>
+            </div>
+            <div class="nav-list" style="margin-top:4px;">
+              <div class="roster-item" id="rosterAlice">
+                <span class="mascot sm claude"></span>
+                <div class="roster-meta">
+                  <div class="roster-name-row">
+                    <span class="roster-name">alice</span>
+                    <span class="pill matte vio" style="font-size:9.5px; padding:2px 6px;">Lead</span>
+                  </div>
+                  <div class="roster-sub">tmux</div>
+                </div>
+                <span class="pill matte ok">idle</span>
+              </div>
+              <div class="roster-item">
+                <span class="mascot sm codex"></span>
+                <div class="roster-meta">
+                  <div class="roster-name-row"><span class="roster-name">bob</span></div>
+                  <div class="roster-sub">tmux</div>
+                </div>
+                <span class="pill matte ok">idle</span>
+              </div>
+              <div class="roster-item active" id="rosterEve">
+                <span class="mascot sm agy"></span>
+                <div class="roster-meta">
+                  <div class="roster-name-row"><span class="roster-name">eve</span></div>
+                  <div class="roster-sub">headless</div>
+                </div>
+                <span class="pill matte accent" id="eveStatePill">idle</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="nav-sec-head">
+              <span class="sb-overline">Admin</span>
+              <span class="pill matte" style="font-size:9.5px; padding:2px 6px;">granted</span>
+            </div>
+            <div class="nav-list" style="margin-top:4px;">
+              <div class="nav-item"><span>Agents &amp; Hire</span></div>
+              <div class="nav-item"><span>Coops</span><span class="pill matte">2</span></div>
+              <div class="nav-item"><span>Settings</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- IDENTICAL Sidebar Footer across BOTH modes -->
+      <div class="sb-footer">
+        <span class="hnet-wordmark">
+          <svg viewBox="14 31 841 139" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="H-NETWORK">
+            <rect x="20" y="37" width="829" height="127" rx="63.5" stroke="currentColor" stroke-width="11"/>
+            <text x="434" y="121" text-anchor="middle" fill="currentColor" font-family="-apple-system, Inter, sans-serif" font-size="68" font-weight="700" letter-spacing="12">H-NETWORK</text>
+          </svg>
+        </span>
+        <div class="sb-foot-actions">
+          <span class="cmd-mini-btn">⌘K</span>
+          <span class="cmd-mini-btn" id="sbThemeBtn">☾</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Stage Column -->
+    <main class="main-col">
+      <!-- SHARED UnifiedHeader (52px, Connection Switcher + Subject + Grouped Right Pill) -->
+      <header class="unified-header">
+        <div class="uh-left">
+          <span class="icon-btn" id="hdrMobLeft">◧</span>
+
+          <!-- Connection Switcher Pill ("One app, mode follows the connection") -->
+          <span class="conn-switcher-btn" id="connSwitcherBtn">
+            <span class="ok-dot"></span>
+            <span id="connBtnLabel">h-agent · research</span>
+            <span class="pill matte accent" style="font-size:9.5px; padding:2px 6px;" id="connBtnMode">Agent</span>
+            <span style="color:var(--text-muted); font-size:11px;">▾</span>
+          </span>
+
+          <div class="uh-title-stack" id="hdrSubjectStack">
+            <div class="uh-title-row">
+              <span class="uh-title" id="hdrTitle">Chat</span>
+              <span class="pill matte vio hidden" id="hdrLeadPill" style="font-size:10px; padding:2px 7px;">Lead</span>
+              <span class="pill gel hidden" id="hdrWorkingGel"><span class="gel-dot"></span>Working · 3 pills</span>
+            </div>
+            <div class="uh-sub" id="hdrSub">Connected · claude · Default effort</div>
+          </div>
+        </div>
+
+        <div class="uh-right">
+          <span class="tb-stop-btn hidden" id="hdrStopBtn">■ Stop</span>
+          <div class="tb-pill-group">
+            <span class="tb-g-btn" id="hdrModeActionBtn">⚙ Quick Controls</span>
+            <span class="tb-g-btn" id="hdrThemeBtn">☾</span>
+            <span class="tb-g-btn active" id="hdrInspBtn">◨</span>
+          </div>
+
+          <!-- Office Colleague Actions Popover (replaces loose flat Pause button!) -->
+          <div class="actions-popover" id="actionsPopover">
+            <div class="ap-item hi"><span>Pause colleague…</span><span class="mono">⏸</span></div>
+            <div class="ap-item"><span>Switch to tmux…</span><span class="mono">⇄</span></div>
+            <div class="ap-item"><span>Open eve’s Ticket Board</span><span>→</span></div>
+            <div class="ap-sep"></div>
+            <div class="ap-item dim"><span>Retire colleague…</span></div>
+          </div>
+        </div>
+
+        <!-- Connection Switcher Dropdown -->
+        <div class="conn-popover" id="connPopover">
+          <div class="sb-overline" style="padding:2px 4px;">Authorized Connections</div>
+          <div class="conn-opt active">
+            <div>
+              <div class="conn-opt-title">h-agent · research</div>
+              <div class="conn-opt-sub">Single served agent · claude · Connected</div>
+            </div>
+            <span class="pill matte accent">Agent</span>
+          </div>
+          <div class="conn-opt">
+            <div>
+              <div class="conn-opt-title">h-mesh · demo/private</div>
+              <div class="conn-opt-sub">Multi-agent office · SSE live · 3 colleagues</div>
+            </div>
+            <span class="pill matte vio">Office</span>
+          </div>
+          <div class="conn-note">
+            <strong>One app, mode follows the connection:</strong> switching connections keeps the shared header, sidebar frame, inspector, composer, and toasts intact while swapping only the mode-specific panels.
+          </div>
+        </div>
+      </header>
+
+      <!-- Persistent Top Banner (ONLY for blocking/uncertain/error states) -->
+      <div class="top-banner" id="topBanner">
+        <span>Submission outcome uncertain — check delivery custody before resending.</span>
+        <span class="btn" style="height:26px;">Check delivery</span>
+      </div>
+
+      <div class="stage-split">
+        <section class="chat-col">
+          <div class="transcript" id="transcript">
+            <!-- Empty / Landing State (Agent Light) -->
+            <div class="empty-hero" id="emptyHero">
+              <div class="hero-lockup">
+                <svg viewBox="14 31 841 139" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="20" y="37" width="829" height="127" rx="63.5" stroke="currentColor" stroke-width="11"/>
+                  <text x="434" y="121" text-anchor="middle" fill="currentColor" font-family="-apple-system, Inter, sans-serif" font-size="68" font-weight="700" letter-spacing="12">H-NETWORK</text>
+                </svg>
+                <span>· h-ui</span>
+              </div>
+              <span class="mascot xl claude"></span>
+              <h1 class="hero-h1">Ready in session <span>research</span></h1>
+              <p class="hero-sub">Connected to claude · Single served workspace · Shared shell with Office mode via the connection switcher above.</p>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:center;">
+                <span class="pill matte accent">✦ claude</span>
+                <span class="pill matte">Effort: Default</span>
+                <span class="pill matte">Recall: 3t</span>
+                <span class="pill matte ok">Activity Bottle: On</span>
+              </div>
+              <div class="sug-grid">
+                <div class="sug-card"><div class="sug-t">Summarize workspace</div><div class="sug-d">Inspect active files, git status, and key structure</div></div>
+                <div class="sug-card"><div class="sug-t">Status table &amp; flow</div><div class="sug-d">Generate a readiness table and Mermaid flowchart</div></div>
+                <div class="sug-card"><div class="sug-t">Audit config &amp; tests</div><div class="sug-d">Check runtime defaults and verification checks</div></div>
+                <div class="sug-card"><div class="sug-t">Inspect host posture</div><div class="sug-d">Review startup profile and history recall limits</div></div>
+              </div>
+            </div>
+
+            <!-- Shared Chat Timeline (IDENTICAL RichContent in BOTH Agent and Office!) -->
+            <div id="chatTimeline" style="display:flex; flex-direction:column; gap:13px;">
+              <div class="user-row">
+                <div class="user-bubble">
+                  Summarize the shared web shell status with a table, Mermaid flow, and diff preview.
+                  <span class="eyes-tag">👀</span>
+                </div>
+              </div>
+
+              <div class="asst-turn">
+                <div class="asst-head">
+                  <div class="asst-who">
+                    <span class="mascot sm claude" id="turnMascot"></span>
+                    <span id="turnAuthor">claude</span>
+                    <span class="pill matte ok">3 pills ›</span>
+                    <span class="mono" style="font-size:11px; color:var(--text-muted);">10:25 UTC</span>
+                  </div>
+                  <span class="asst-copy">Copy</span>
+                </div>
+
+                <div class="asst-prose">
+                  Both modes now render through the shared <strong>RichContent</strong> pipeline — bringing SVG Mermaid flowcharts, Preview/Code/Copy/Expand toolbars, unified diffs, and copy toasts to Office chat as well as single-agent chat.
+                </div>
+
+                <div class="rich-grid">
+                  <!-- Table with Preview / Code / Copy / Expand -->
+                  <div class="rich-card">
+                    <div class="rich-head">
+                      <span class="mono">table · 3 rows</span>
+                      <div class="rich-tools">
+                        <span class="rt-btn active">Preview</span>
+                        <span class="rt-btn">Code</span>
+                        <span class="rt-btn">Copy</span>
+                        <span class="rt-btn">⤢</span>
+                      </div>
+                    </div>
+                    <table class="rich-table">
+                      <thead><tr><th>Surface</th><th>Shell</th><th>Status</th></tr></thead>
+                      <tbody>
+                        <tr><td>h-agent Web</td><td>AppShell v2</td><td><span class="pill matte ok">Aligned</span></td></tr>
+                        <tr><td>Office Web</td><td>AppShell v2</td><td><span class="pill matte ok">Aligned</span></td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <!-- Mermaid SVG (NEW in Office via shared RichContent!) -->
+                  <div class="rich-card">
+                    <div class="rich-head">
+                      <span class="mono">mermaid · flowchart</span>
+                      <div class="rich-tools">
+                        <span class="rt-btn active">Preview</span>
+                        <span class="rt-btn">Code</span>
+                        <span class="rt-btn">Copy</span>
+                        <span class="rt-btn">⤢</span>
+                      </div>
+                    </div>
+                    <div class="mermaid-stage">
+                      <span class="m-node">Connection</span>
+                      <span class="m-arr">→</span>
+                      <span class="m-node ok">AppShell</span>
+                      <span class="m-arr">→</span>
+                      <span class="m-node">Agent / Office</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Unified Diff with +N/-M Matte pills & Copy Patch -->
+                <div class="rich-card" id="diffCard">
+                  <div class="rich-head">
+                    <span class="mono">web-ui/src/main.tsx</span>
+                    <div class="rich-tools">
+                      <span class="pill matte ok" style="padding:2px 6px;">+2</span>
+                      <span class="pill matte danger" style="padding:2px 6px;">-1</span>
+                      <span class="rt-btn">Copy Patch</span>
+                      <span class="rt-btn">⤢</span>
+                    </div>
+                  </div>
+                  <div class="diff-body">
+                    <div class="diff-ln ctx"><span>88</span><span>88</span><span>&nbsp;return &lt;AppShell connections={connections()}&gt;</span></div>
+                    <div class="diff-ln del"><span>89</span><span>&nbsp;&nbsp;</span><span>-  &lt;LegacyModeSwitch /&gt;</span></div>
+                    <div class="diff-ln add"><span>&nbsp;&nbsp;</span><span>89</span><span>+  &lt;ModeBody activeConnection={activeConn()} /&gt;</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Shared ToastStack (Bottom-Right ephemeral confirmations) -->
+          <div class="toast-stack" id="toastStack">
+            <div class="toast ok"><span id="toastPrimaryText">✓ Applied hold to #t1a2b3c4 on eve’s board</span><span class="pill matte ok">ok</span></div>
+            <div class="toast"><span>Copied reply to clipboard</span><span class="pill matte">⌘C</span></div>
+          </div>
+
+          <!-- SHARED IntegratedComposer -->
+          <div class="composer-dock">
+            <div class="composer-shell" id="composerShell">
+              <div class="gel-strip" id="composerGelStrip">
+                <span>● Verify CSP headers</span>
+                <span class="pill matte accent" style="padding:2px 7px;">3 pills</span>
+              </div>
+              <div class="composer-input" id="composerInput">Ask h-agent in research…</div>
+              <div class="composer-bar">
+                <div class="c-group" id="composerAgentChips">
+                  <span class="c-chip icon">+</span>
+                  <span class="c-chip">● Claude ▾</span>
+                  <span class="c-chip">Auto ▾</span>
+                </div>
+                <div class="c-group hidden" id="composerOfficeChips">
+                  <span class="c-chip icon">+</span>
+                  <span class="c-chip">headless 🔒</span>
+                  <span class="c-chip">Tickets (2)</span>
+                </div>
+                <div class="c-group">
+                  <span class="c-chip icon active" id="composerHistBtn">◷</span>
+                  <span class="send-btn" id="sendBtn">↑</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SHARED InspectorPanel (Same frame, tabs, and shared HistoryList!) -->
+        <aside class="inspector visible" id="inspector">
+          <div class="insp-head">
+            <div class="insp-seg" id="inspAgentTabs">
+              <span class="insp-tab active">History</span>
+            </div>
+            <div class="insp-seg hidden" id="inspOfficeTabs">
+              <span class="insp-tab active" id="tabOffAgent">Agent</span>
+              <span class="insp-tab" id="tabOffHist">History</span>
+              <span class="insp-tab" id="tabOffTickets">Tickets (2)</span>
+            </div>
+            <span class="btn" style="height:26px; padding:0 9px;" id="inspActionBtn">Open as tab</span>
+          </div>
+
+          <div class="insp-scroll">
+            <!-- Shared Date-Grouped Searchable HistoryList -->
+            <div id="inspHistoryBody" style="display:flex; flex-direction:column; gap:9px;">
+              <div class="hist-search">🔍 Search loaded history…</div>
+              <div class="sb-overline">Today · 2</div>
+              <div class="hist-card">
+                <div class="hist-card-meta"><span>just now</span><span class="pill matte ok" style="font-size:9.5px; padding:2px 6px;">In chat</span></div>
+                <div class="hist-card-p">Summarize the shared web shell status</div>
+                <div class="hist-card-a">Both modes now render through RichContent…</div>
+              </div>
+              <div class="hist-card">
+                <div class="hist-card-meta"><span>14m ago</span><span>Open as tab ↗</span></div>
+                <div class="hist-card-p">Verify CSP headers on static bundle</div>
+                <div class="hist-card-a">No inline styles or scripts detected…</div>
+              </div>
+              <div class="sb-overline" style="margin-top:4px;">Yesterday · 1</div>
+              <div class="hist-card">
+                <div class="hist-card-meta"><span>1d ago</span><span>Open as tab ↗</span></div>
+                <div class="hist-card-p">Audit compact composer heights</div>
+                <div class="hist-card-a">Desktop 92 px / mobile 78 px verified.</div>
+              </div>
+            </div>
+
+            <!-- Office Agent Inspector Tab (Shares the real Gel Activity Bottle!) -->
+            <div id="inspOfficeAgentBody" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+              <div class="sb-card">
+                <div class="sb-card-head">
+                  <span class="sb-overline">Activity Bottle (Shared)</span>
+                  <span class="mono" style="font-size:11px; color:var(--text-muted);">3 / 12</span>
+                </div>
+                <div class="bottle-vial">
+                  <div class="bottle-pills">
+                    <span class="b-cap settled"></span><span class="b-cap settled"></span><span class="b-cap running"></span>
+                    <span class="b-cap"></span><span class="b-cap"></span><span class="b-cap"></span>
+                    <span class="b-cap"></span><span class="b-cap"></span><span class="b-cap"></span>
+                    <span class="b-cap"></span><span class="b-cap"></span><span class="b-cap"></span>
+                  </div>
+                  <div class="bottle-step">
+                    <span class="mono">03 · Run gateway tests</span>
+                    <span class="pill matte accent">running</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sb-card">
+                <div class="sb-card-head">
+                  <span class="sb-overline">Colleague Info</span>
+                  <span class="pill matte">Read-only</span>
+                </div>
+                <div class="kv-row"><span class="kv-k">Name</span><span class="kv-v">eve</span></div>
+                <div class="kv-row"><span class="kv-k">Role</span><span class="kv-v">Colleague</span></div>
+                <div class="kv-row"><span class="kv-k">Port type</span><span class="kv-v mono">headless</span></div>
+                <div class="kv-row"><span class="kv-k">Presence</span><span class="kv-v">Idle</span></div>
+                <div class="kv-row"><span class="kv-k">History source</span><span class="kv-v">Private context</span></div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Shared ModalDialog (Confirm Pause) -->
+      <div class="modal-scrim" id="dialogScrim">
+        <div class="modal-box">
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <strong style="font-size:15.5px;">Pause “eve”?</strong>
+            <span class="pill matte warn">Queued</span>
+          </div>
+          <p style="font-size:12.5px; color:var(--text-secondary);">
+            Queues a pause lifecycle request for <span class="mono">eve</span> at snapshot revision <span class="mono">#14</span>. Live messages wait until resumed.
+          </p>
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+            <span class="btn">Cancel</span>
+            <span class="btn primary">Confirm pause</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Shared Unified CommandPalette (Mode-aware placeholder + Connections!) -->
+      <div class="modal-scrim" id="paletteScrim">
+        <div class="palette-box">
+          <div class="pal-input">
+            <span>🔍 Search connections, colleagues, views, commands…</span>
+            <span class="pill matte mono">Esc</span>
+          </div>
+          <div class="pal-list">
+            <div class="pal-row active">
+              <span><span class="pal-grp">Connections</span>Switch to h-agent · research</span>
+              <span class="pill matte accent">Agent</span>
+            </div>
+            <div class="pal-row">
+              <span><span class="pal-grp">Connections</span>h-mesh · demo/private</span>
+              <span class="pill matte vio">Active · Office</span>
+            </div>
+            <div class="pal-row">
+              <span><span class="pal-grp">Colleagues</span>Chat with alice (Lead)</span>
+              <span class="mono" style="font-size:11px; color:var(--text-muted);">tmux · Idle</span>
+            </div>
+            <div class="pal-row">
+              <span><span class="pal-grp">Colleagues</span>Chat with eve</span>
+              <span class="mono" style="font-size:11px; color:var(--text-muted);">headless · Working</span>
+            </div>
+            <div class="pal-row">
+              <span><span class="pal-grp">Office</span>Open Ticket Board (All)</span>
+              <span class="mono" style="font-size:11px; color:var(--text-muted);">R</span>
+            </div>
+            <div class="pal-row">
+              <span><span class="pal-grp">Appearance</span>Cycle theme (Dark / Light / System)</span>
+              <span class="mono" style="font-size:11px; color:var(--text-muted);">Shared</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const p = new URLSearchParams(window.location.search);
+      const mode = p.get('mode') || 'agent';
+      const theme = p.get('theme') || 'dark';
+      const scene = p.get('scene') || 'chat';
+      const compact = p.get('compact') === '1';
+      const mobile = p.get('mobile') === '1';
+
+      document.body.className = `theme-${theme}` + (compact ? ' is-compact' : '') + (mobile ? ' is-mobile' : '');
+      const $ = (id) => document.getElementById(id);
+
+      if (theme === 'light') {
+        $('sbThemeBtn').textContent = '☀';
+        $('hdrThemeBtn').textContent = '☀';
+      }
+
+      if (mode === 'office') {
+        $('sbAgentBody').classList.add('hidden');
+        $('sbOfficeBody').classList.remove('hidden');
+        $('connBtnLabel').textContent = 'demo/private';
+        $('connBtnMode').textContent = 'Office';
+        $('connBtnMode').className = 'pill matte vio';
+        $('hdrTitle').textContent = 'eve';
+        $('hdrSub').textContent = 'Direct chat · headless · Idle';
+        $('hdrModeActionBtn').textContent = '⋯ Colleague ▾';
+        $('turnMascot').className = 'mascot sm agy';
+        $('turnAuthor').textContent = 'eve';
+        $('composerInput').textContent = 'Message eve…';
+        $('composerAgentChips').classList.add('hidden');
+        $('composerOfficeChips').classList.remove('hidden');
+        $('inspAgentTabs').classList.add('hidden');
+        $('inspOfficeTabs').classList.remove('hidden');
+        $('inspActionBtn').textContent = 'Refresh';
+        $('inspHistoryBody').classList.add('hidden');
+        $('inspOfficeAgentBody').classList.remove('hidden');
+      }
+
+      if (scene === 'landing') {
+        $('chatTimeline').classList.add('hidden');
+        $('emptyHero').classList.add('visible');
+        $('inspector').classList.remove('visible');
+        $('hdrInspBtn').classList.remove('active');
+        $('composerHistBtn').classList.remove('active');
+      } else if (scene === 'office-history') {
+        // Office Light showing shared HistoryList in right inspector
+        $('hdrTitle').textContent = 'alice';
+        $('hdrLeadPill').classList.remove('hidden');
+        $('hdrSub').textContent = 'Direct chat · tmux · Idle';
+        $('rosterEve').classList.remove('active');
+        $('rosterAlice').classList.add('active');
+        $('turnMascot').className = 'mascot sm claude';
+        $('turnAuthor').textContent = 'alice';
+        $('composerInput').textContent = 'Message alice…';
+        $('tabOffAgent').classList.remove('active');
+        $('tabOffHist').classList.add('active');
+        $('inspOfficeAgentBody').classList.add('hidden');
+        $('inspHistoryBody').classList.remove('hidden');
+      } else if (scene === 'conn-switch') {
+        $('connSwitcherBtn').classList.add('open');
+        $('connPopover').classList.add('visible');
+      } else if (scene === 'working') {
+        $('hdrWorkingGel').classList.remove('hidden');
+        $('hdrStopBtn').classList.remove('hidden');
+        $('composerShell').classList.add('working');
+        $('composerGelStrip').classList.add('visible');
+        $('sendBtn').textContent = '■';
+        $('sendBtn').classList.add('stop');
+        if (mode === 'agent') {
+          $('sbAgentMascot').className = 'mascot md working';
+          $('toastPrimaryText').textContent = '✓ Effort set to Auto (applies on next prompt)';
+          $('toastStack').classList.add('visible');
+        } else {
+          $('sbOfficeMascot').className = 'mascot md working';
+          $('eveStatePill').textContent = 'working';
+          $('hdrSub').textContent = 'Direct chat · headless · Working';
+          if (!mobile) {
+            $('hdrModeActionBtn').classList.add('active');
+            $('actionsPopover').classList.add('visible');
+          }
+        }
+      } else if (scene === 'dialogs') {
+        $('topBanner').classList.add('visible');
+        $('toastStack').classList.add('visible');
+        $('dialogScrim').classList.add('visible');
+      } else if (scene === 'palette') {
+        $('paletteScrim').classList.add('visible');
+      }
+
+      if (mobile) {
+        $('connSwitcherBtn').classList.add('hidden');
+        $('hdrModeActionBtn').textContent = mode === 'office' ? '⋯' : '⚙';
+        $('hdrInspBtn').classList.add('hidden');
+        if (mode === 'office') {
+          $('hdrMobLeft').textContent = '←';
+        }
+        $('diffCard').classList.add('hidden');
+      }
+    })();
+  </script>
+</body>
+</html>

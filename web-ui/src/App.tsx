@@ -37,7 +37,8 @@ import { HNetworkPillLogo } from "./components/BrandMarks";
 import {
   CommandPalette,
   type PaletteCommand,
-} from "./components/CommandPalette";
+} from "./shared/CommandPalette";
+import { ToastStack } from "./shared/ToastStack";
 import {
   ComposerQuickRow,
   type ComposerMenuKind,
@@ -3648,12 +3649,8 @@ export function App() {
         }}
       </Show>
 
-      {/* Animated Toast Stack */}
-      <div class="toast-stack" aria-live="polite">
-        <For each={toasts}>
-          {(t) => <div class={`toast-item toast-${t.tone}`}>{t.text}</div>}
-        </For>
-      </div>
+      {/* Shared Animated Toast Stack */}
+      <ToastStack items={toasts} />
     </div>
   );
 }

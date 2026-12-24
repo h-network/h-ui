@@ -1,6 +1,7 @@
 import { Match, Switch, createSignal, onMount } from "solid-js";
 import { render } from "solid-js/web";
 import "./styles/tokens.css";
+import "./styles/shared.css";
 import "./styles/workspace.css";
 import "./styles/office.css";
 import "./styles/composer.css";

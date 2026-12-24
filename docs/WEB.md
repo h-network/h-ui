@@ -225,3 +225,12 @@ Office checkpoints in `h-ui/web/office` retain up to 512 claims, private context
 - **Chronological chat timeline:** Older saved exchanges always load **above** the live conversation in ascending chronological order (oldest at top, newest at bottom) and are deduplicated by exchange identity so a live or hydrated exchange is never repeated. The History inspector and Session History tab are explicitly labelled newest-first as lists; selecting **Show in chat** inserts missing exchanges chronologically above live chat.
 - **Local human timestamps:** Both `h-agent` web and `h-mesh` office web format timestamps through one shared local formatter (`web-ui/src/lib/historyTime.ts`): locale `hh:mm` for today (including small forward clock skew), `Yesterday hh:mm` for yesterday, `MMM D, hh:mm` for older dates in the current year, and `MMM D, YYYY, hh:mm` for other years. Full ISO/UTC values appear only in hover `title` attributes, never inline.
 
+### Shared Web UI Foundation (Alignment Phase 1)
+
+Both `h-agent` web mode and `h-mesh` office web mode share foundational UI primitives under `web-ui/src/shared/` (styled via `web-ui/src/styles/shared.css` on top of `tokens.css`):
+
+- `Pill`: Hybrid capsule primitive (`surface="matte" | "gel"` + semantic tones) enforcing consistent capsule geometry across both modes (including office `Lead` badges).
+- `ToastStack`: Ephemeral bottom-right confirmation stack shared by both modes, keeping the top banner region reserved for persistent error, busy, and uncertain-outcome states.
+- `ModalDialog`: Accessible modal dialog (`role="dialog"`, `aria-modal="true"`, backdrop click and `Escape` dismissal, reduced-motion aware) backing office confirmation dialogs.
+- `CommandPalette`: Mode-aware command palette (`Ctrl/Cmd+K`) with distinct placeholder copy per mode (`h-agent` vs `office`).
+
