@@ -568,7 +568,6 @@ export function OverviewView(props: {
                     >
                       <div class="off-agent-card-top">
                         <AgentAvatar
-                          style="pill"
                           size="sm"
                           mood={agentMood(ag, null)}
                           provider={providerColorHint(ag.name)}

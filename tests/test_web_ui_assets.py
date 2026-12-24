@@ -78,6 +78,7 @@ class WebUiStaticAssetsTests(unittest.TestCase):
         self.assertIn("/app.css", checker.asset_refs)
         self.assertIn("/app.js", checker.asset_refs)
         self.assertIn("<!--demo-banner-->", html)
+        self.assertIn("<title>H-Network</title>", html)
 
     def test_css_has_no_external_imports_or_urls(self) -> None:
         css = (STATIC_DIR / "app.css").read_text(encoding="utf-8")
@@ -112,6 +113,9 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             "new Function",
             "crypto.subtle",
             "randomUUID",
+            "RoundMascotSvg",
+            "mascot-round-btn",
+            "OfficeMarkdown",
         ):
             self.assertNotIn(
                 forbidden, src_code, f"Forbidden pattern {forbidden!r} found in web-ui/src"

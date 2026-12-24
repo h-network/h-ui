@@ -1,5 +1,4 @@
 export type ThemeMode = "system" | "dark" | "light";
-export type MascotStyle = "pill" | "round";
 
 export interface ConnectionItem {
   id: string;

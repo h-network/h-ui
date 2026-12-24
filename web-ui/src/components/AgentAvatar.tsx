@@ -1,11 +1,9 @@
-/* Original H-Network Swappable Mascot System: 'pill' (default) & 'round' (4 CLIs x 5 States) */
+/* Original H-Network Two-Tone Pill Mascot System (4 CLIs x 5 States) */
 import { Match, Show, Switch, createUniqueId } from "solid-js";
-import type { MascotStyle } from "../lib/types";
 
 export type AvatarMood = "idle" | "working" | "waiting" | "success" | "error";
 
 interface AgentAvatarProps {
-  style?: MascotStyle;
   size?: "xs" | "sm" | "md" | "lg" | "xl";
   mood?: AvatarMood;
   provider?: string | null;
@@ -484,171 +482,7 @@ function PillMascotSvg(props: {
   );
 }
 
-function RoundMascotSvg(props: { mood: AvatarMood; provider?: string | null }) {
-  const uid = createUniqueId();
-  const orbId = `rd-${uid}`;
-  const rimId = `rm-${uid}`;
-  const cli = () => cliPalette(props.provider);
-  const isError = () => props.mood === "error";
-
-  return (
-    <svg class="mascot-svg mascot-round-svg" viewBox="0 0 88 88" aria-hidden="true">
-      <defs>
-        <radialGradient id={orbId} cx="32%" cy="22%" r="74%">
-          <stop offset="0%" stop-color={isError() ? "#fecaca" : cli().s0} />
-          <stop offset="40%" stop-color={isError() ? "#ef4444" : cli().s1} />
-          <stop offset="84%" stop-color={isError() ? "#991b1b" : cli().s2} />
-          <stop offset="100%" stop-color={isError() ? "#450a0a" : cli().s3} />
-        </radialGradient>
-        <linearGradient id={rimId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.78" />
-          <stop offset="52%" stop-color="#ffffff" stop-opacity="0.06" />
-          <stop
-            offset="100%"
-            stop-color={
-              props.mood === "waiting"
-                ? "#fcd34d"
-                : props.mood === "success"
-                  ? "#86efac"
-                  : "#7dd3fc"
-            }
-            stop-opacity="0.52"
-          />
-        </linearGradient>
-      </defs>
-
-      <path
-        d="M44 8 C66 8 79 22 79 44 C79 66 65 79 44 79 C21 79 9 65 9 43 C9 21 22 8 44 8 Z"
-        fill={`url(#${orbId})`}
-      />
-      <path
-        d="M44 9.5 C65 9.5 77.5 23 77.5 44 C77.5 65 64 77.5 44 77.5 C22 77.5 10.5 64 10.5 43 C10.5 22 23 9.5 44 9.5 Z"
-        fill="none"
-        stroke={`url(#${rimId})`}
-        stroke-width="2.4"
-      />
-      <ellipse
-        cx="32"
-        cy="22"
-        rx="14"
-        ry="6"
-        fill="#ffffff"
-        fill-opacity="0.40"
-        transform="rotate(-18 32 22)"
-      />
-
-      <Show when={props.mood === "working"}>
-        <circle cx="67" cy="21" r="5" fill="#7dd3fc" />
-      </Show>
-
-      <Switch>
-        <Match when={props.mood === "error"}>
-          <path
-            d="M29 34 L39 38 M59 34 L49 38"
-            stroke="#300606"
-            stroke-width="2.6"
-            stroke-linecap="round"
-          />
-          <circle cx="35" cy="43" r="4" fill="#220505" />
-          <circle cx="53" cy="43" r="4" fill="#220505" />
-          <circle cx="33.8" cy="41.5" r="1.5" fill="#ffffff" />
-          <circle cx="51.8" cy="41.5" r="1.5" fill="#ffffff" />
-          <path
-            d="M38 58 Q44 53 50 58"
-            fill="none"
-            stroke="#300606"
-            stroke-width="2.5"
-            stroke-linecap="round"
-          />
-        </Match>
-        <Match when={props.mood === "working"}>
-          <g class="mascot-eyes">
-            <ellipse cx="36" cy="39" rx="4.6" ry="8" fill={cli().ink} />
-            <ellipse cx="54" cy="39" rx="4.6" ry="8" fill={cli().ink} />
-            <circle cx="37.5" cy="36.5" r="2.1" fill="#ffffff" />
-            <circle cx="55.5" cy="36.5" r="2.1" fill="#ffffff" />
-          </g>
-          <circle cx="45" cy="54" r="3.4" fill={cli().ink} />
-        </Match>
-        <Match when={props.mood === "waiting"}>
-          <g class="mascot-eyes">
-            <ellipse cx="35" cy="41" rx="4.4" ry="6.8" fill={cli().ink} />
-            <ellipse cx="53" cy="41" rx="4.4" ry="6.8" fill={cli().ink} />
-            <circle cx="33.5" cy="38.5" r="1.9" fill="#ffffff" />
-            <circle cx="51.5" cy="38.5" r="1.9" fill="#ffffff" />
-          </g>
-          <line
-            x1="38"
-            y1="55"
-            x2="50"
-            y2="55"
-            stroke={cli().ink}
-            stroke-width="2.5"
-            stroke-linecap="round"
-          />
-        </Match>
-        <Match when={props.mood === "success"}>
-          <ellipse cx="26" cy="49" rx="5.5" ry="3.2" fill={cli().blush} fill-opacity="0.48" />
-          <ellipse cx="62" cy="49" rx="5.5" ry="3.2" fill={cli().blush} fill-opacity="0.48" />
-          <path
-            d="M30 43 Q35 36 40 43"
-            fill="none"
-            stroke={cli().ink}
-            stroke-width="2.8"
-            stroke-linecap="round"
-          />
-          <path
-            d="M48 43 Q53 36 58 43"
-            fill="none"
-            stroke={cli().ink}
-            stroke-width="2.8"
-            stroke-linecap="round"
-          />
-          <path
-            d="M37 53 Q44 61 51 53"
-            fill="none"
-            stroke={cli().ink}
-            stroke-width="2.6"
-            stroke-linecap="round"
-          />
-        </Match>
-        <Match when={true}>
-          <ellipse cx="26" cy="49" rx="5.5" ry="3.2" fill={cli().blush} fill-opacity="0.44" />
-          <ellipse cx="62" cy="49" rx="5.5" ry="3.2" fill={cli().blush} fill-opacity="0.44" />
-          <g class="mascot-eyes">
-            <ellipse
-              cx="35"
-              cy="41"
-              rx="4.4"
-              ry="7.6"
-              fill={cli().ink}
-              transform="rotate(-6 35 41)"
-            />
-            <ellipse
-              cx="53"
-              cy="41"
-              rx="4.4"
-              ry="7.6"
-              fill={cli().ink}
-              transform="rotate(-6 53 41)"
-            />
-            <circle cx="33.5" cy="38.2" r="2" fill="#ffffff" />
-            <circle cx="51.5" cy="38.2" r="2" fill="#ffffff" />
-          </g>
-          <path
-            d="M39 54.5 Q44 59 49 54.5"
-            fill="none"
-            stroke={cli().ink}
-            stroke-width="2.5"
-            stroke-linecap="round"
-          />
-        </Match>
-      </Switch>
-    </svg>
-  );
-}
-
-/** Split two-tone capsule icon for uncertain-outcome recovery cards (pill mode). */
+/** Split two-tone capsule icon for uncertain-outcome recovery cards. */
 export function SplitPillMascot(props: { provider?: string | null }) {
   const uid = createUniqueId();
   const lId = `spl-${uid}`;
@@ -717,29 +551,20 @@ export function SplitPillMascot(props: { provider?: string | null }) {
 }
 
 export function AgentAvatar(props: AgentAvatarProps) {
-  const style = () => props.style || "pill";
   const size = () => props.size || "sm";
   const mood = () => props.mood || "idle";
 
   return (
     <span
-      class={`agent-mascot mascot-style-${style()} mascot-size-${size()} mascot-mood-${mood()} ${props.heroTilt ? "is-hero-tilted" : ""}`}
+      class={`agent-mascot mascot-style-pill mascot-size-${size()} mascot-mood-${mood()} ${props.heroTilt ? "is-hero-tilted" : ""}`}
       aria-hidden="true"
     >
-      <Show
-        when={style() === "pill"}
-        fallback={<RoundMascotSvg mood={mood()} provider={props.provider} />}
-      >
-        <PillMascotSvg
-          mood={mood()}
-          provider={props.provider}
-          compact={size() === "xs" || size() === "sm"}
-          heroTilt={props.heroTilt}
-        />
-      </Show>
-      <Show when={style() === "round"}>
-        <span class="mascot-ring" />
-      </Show>
+      <PillMascotSvg
+        mood={mood()}
+        provider={props.provider}
+        compact={size() === "xs" || size() === "sm"}
+        heroTilt={props.heroTilt}
+      />
     </span>
   );
 }

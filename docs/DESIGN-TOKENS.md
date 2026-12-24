@@ -28,7 +28,7 @@ Canonical token contract for **h-agent Web**, **h-mesh Office Web**, **macOS / i
 | Token | Dark | Light | Rule |
 | --- | --- | --- | --- |
 | `--hnet-logo-ink` | `#F8FAFC` | `#0A0E1A` | Mandatory fill/stroke for `H-NETWORK` pill wordmark & `H` mark |
-| `--hnet-logo-muted` | `rgba(248,250,252,0.56)` | `rgba(10,14,26,0.54)` | Separator dot / secondary product label (`· h-ui`) |
+| `--hnet-logo-muted` | `rgba(248,250,252,0.56)` | `rgba(10,14,26,0.54)` | Optional quiet separator beside the `H-NETWORK` mark (never `"h-ui"` text next to the logo) |
 | `--hnet-dock-border` | `rgba(248,250,252,0.22)` | `rgba(10,14,26,0.18)` | Compact favicon/dock mark outline |
 
 ## 3. Per-CLI Counterpoint Palette (Left Half of Mascot & CLI Dots)

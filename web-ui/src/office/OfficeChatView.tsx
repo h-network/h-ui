@@ -3,19 +3,27 @@ import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   ArrowDown,
   ArrowLeft,
+  Check,
   Clock,
+  Copy,
   Lock,
   PanelRight,
   Pause,
   Play,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "../components/AgentAvatar";
+import { copyText } from "../lib/clipboard";
+import type { ActivityStep, ExpandedBlockState } from "../lib/types";
+import { ActivityBottle } from "../shared/ActivityBottle";
+import { ActivityTimeline } from "../shared/ActivityTimeline";
+import { ExpandedBlockModal } from "../shared/ExpandedBlockModal";
 import { Pill } from "../shared/Pill";
+import { RichContent } from "../shared/RichContent";
+import type { SharedToastItem } from "../shared/ToastStack";
 import {
   ComposerAttachSlot,
   IntegratedComposer,
 } from "../components/IntegratedComposer";
-import { OfficeMarkdown } from "./OfficeMarkdown";
 import type {
   AgentBoard,
   DeliveryCustody,
@@ -50,6 +58,7 @@ export interface OfficeChatViewProps {
   onCheckDelivery: (turnId: string) => void;
   onOpenBoard: () => void;
   onRequestPauseResume: (action: "pause" | "resume") => void;
+  onToast?: (text: string, tone?: SharedToastItem["tone"]) => void;
 }
 
 export function agentMood(agent: OfficeAgent, activeTurn: OfficeTurn | null): AvatarMood {
@@ -70,54 +79,14 @@ export function providerColorHint(agentName: string): string {
   return "grok";
 }
 
-function GroupedToolsCard(props: { tools: ToolStepItem[]; running: boolean }) {
-  const [expanded, setExpanded] = createSignal(false);
-  const settledCount = createMemo(
-    () => props.tools.filter((t) => t.state === "done").length,
-  );
-  const runningCount = createMemo(
-    () => props.tools.filter((t) => t.state === "running").length,
-  );
-
-  return (
-    <div class="off-tool-group">
-      <button
-        type="button"
-        class="off-tool-group-head"
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded()}
-      >
-        <span>
-          {props.tools.length} tool {props.tools.length === 1 ? "step" : "steps"}
-          {runningCount() > 0
-            ? ` · ${settledCount()} settled, ${runningCount()} running`
-            : " · all settled"}
-        </span>
-        <span class={"off-mpill " + (props.running ? "is-working" : "is-idle")}>
-          {props.tools.length} {props.tools.length === 1 ? "pill" : "pills"} ·{" "}
-          {expanded() ? "Hide" : "Show"}
-        </span>
-      </button>
-      <Show when={expanded()}>
-        <div class="off-tool-group-list">
-          <For each={props.tools}>
-            {(step) => (
-              <div class="off-tool-step-row">
-                <span
-                  class={
-                    "off-dot-sm " +
-                    (step.state === "running" ? "dot-working" : "dot-idle")
-                  }
-                />
-                <span class="off-mono off-tool-cmd">{step.tool}</span>
-                <span class="off-mono off-tool-ts">{step.ts}</span>
-              </div>
-            )}
-          </For>
-        </div>
-      </Show>
-    </div>
-  );
+function toActivitySteps(tools: ToolStepItem[]): ActivityStep[] {
+  return tools.map((t) => ({
+    call_id: t.id,
+    kind: "tool",
+    name: t.tool,
+    state: t.state === "done" ? "completed" : "running",
+    updatedAt: t.ts || null,
+  }));
 }
 
 export function OfficeChatView(props: OfficeChatViewProps) {
@@ -126,6 +95,10 @@ export function OfficeChatView(props: OfficeChatViewProps) {
   const [attachOpen, setAttachOpen] = createSignal(false);
   const [scrolledUp, setScrolledUp] = createSignal(false);
   const [unseenCount, setUnseenCount] = createSignal(0);
+  const [expandedBlock, setExpandedBlock] =
+    createSignal<ExpandedBlockState | null>(null);
+  const [openToolsMap, setOpenToolsMap] = createSignal<Record<string, boolean>>({});
+  const [copiedMsgId, setCopiedMsgId] = createSignal<string | null>(null);
   let scrollEl: HTMLDivElement | undefined;
 
   const canSend = createMemo(
@@ -154,14 +127,16 @@ export function OfficeChatView(props: OfficeChatViewProps) {
   const providerHint = createMemo(() => providerColorHint(props.agent.name));
   const mood = createMemo(() => agentMood(props.agent, props.activeTurn));
 
-  const bottleSlots = createMemo(() => {
-    const steps = props.activeTools.slice(-12);
-    const out: Array<ToolStepItem | null> = [];
-    for (let i = 0; i < 12; i += 1) {
-      out.push(steps[i] || null);
-    }
-    return out;
-  });
+  const activeActivitySteps = createMemo(() => toActivitySteps(props.activeTools));
+
+  async function handleCopyReply(msgId: string, text: string) {
+    const ok = await copyText(text);
+    setCopiedMsgId(msgId);
+    props.onToast?.(ok ? "Copied reply" : "Copy failed", ok ? "ok" : "error");
+    window.setTimeout(() => {
+      if (copiedMsgId() === msgId) setCopiedMsgId(null);
+    }, 1500);
+  }
 
   const ticketCount = createMemo(() => {
     const b = props.agentBoard;
@@ -220,7 +195,6 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             </button>
           </Show>
           <AgentAvatar
-            style="pill"
             size="sm"
             mood={mood()}
             provider={providerHint()}
@@ -334,7 +308,6 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                 fallback={
                   <div class="off-chat-empty">
                     <AgentAvatar
-                      style="pill"
                       size="lg"
                       mood={mood()}
                       provider={providerHint()}
@@ -358,7 +331,6 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                       fallback={
                         <div class="off-msg-agent-row">
                           <AgentAvatar
-                            style="pill"
                             size="xs"
                             mood={
                               msg.phase === "failed" || msg.phase === "rejected"
@@ -403,17 +375,57 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                                 )}
                               </Show>
                               <span class="off-msg-ts">{msg.ts}</span>
+                              <Show when={msg.text.trim()}>
+                                <button
+                                  type="button"
+                                  class="off-msg-copy-btn"
+                                  aria-label="Copy reply"
+                                  title="Copy reply"
+                                  onClick={() => void handleCopyReply(msg.id, msg.text)}
+                                >
+                                  <Show when={copiedMsgId() === msg.id} fallback={<Copy size={12} />}>
+                                    <Check size={12} />
+                                  </Show>
+                                  <span>{copiedMsgId() === msg.id ? "Copied" : "Copy"}</span>
+                                </button>
+                              </Show>
                             </div>
 
                             <Show when={msg.tools && msg.tools.length > 0}>
-                              <GroupedToolsCard
-                                tools={msg.tools || []}
-                                running={msg.phase === "running" || msg.phase === "admitted"}
+                              <ActivityTimeline
+                                turnId={msg.turnId || msg.id}
+                                provider={props.agent.name}
+                                steps={toActivitySteps(msg.tools || [])}
+                                open={Boolean(openToolsMap()[msg.id])}
+                                settled={!(msg.phase === "running" || msg.phase === "admitted")}
+                                outcomeLabel={
+                                  msg.phase &&
+                                  msg.phase !== "running" &&
+                                  msg.phase !== "admitted" &&
+                                  msg.phase !== "answered"
+                                    ? msg.phase
+                                    : null
+                                }
+                                onToggle={() =>
+                                  setOpenToolsMap((prev) => ({
+                                    ...prev,
+                                    [msg.id]: !prev[msg.id],
+                                  }))
+                                }
                               />
                             </Show>
 
                             <Show when={msg.text}>
-                              <OfficeMarkdown text={msg.text} />
+                              <RichContent
+                                text={msg.text}
+                                onExpand={(b) => setExpandedBlock(b)}
+                                onCopied={(ok) =>
+                                  props.onToast?.(
+                                    ok ? "Copied to clipboard" : "Copy failed",
+                                    ok ? "ok" : "error",
+                                  )
+                                }
+                              />
                             </Show>
 
                             <Show
@@ -639,25 +651,13 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                 <div class="off-insp-card">
                   <div class="off-insp-card-head">
                     <span>Activity Bottle</span>
-                    <span class="off-mono">{props.activeTools.length} / 12</span>
+                    <span class="off-mono">{props.activeTools.length}/12</span>
                   </div>
-                  <div class="off-bottle-grid">
-                    <For each={bottleSlots()}>
-                      {(slot) => (
-                        <div
-                          class={
-                            "off-bottle-slot " +
-                            (slot
-                              ? slot.state === "running"
-                                ? "is-running"
-                                : "is-settled"
-                              : "")
-                          }
-                          title={slot ? `${slot.tool} (${slot.state})` : "Empty slot"}
-                        />
-                      )}
-                    </For>
-                  </div>
+                  <ActivityBottle
+                    steps={activeActivitySteps()}
+                    settled={!isWorking()}
+                    uncertain={props.activeTurn?.phase === "admission_unknown"}
+                  />
                 </div>
 
                 <div class="off-insp-card">
@@ -791,6 +791,17 @@ export function OfficeChatView(props: OfficeChatViewProps) {
           </aside>
         </Show>
       </div>
+
+      <ExpandedBlockModal
+        block={expandedBlock()}
+        onClose={() => setExpandedBlock(null)}
+        onCopied={(ok) =>
+          props.onToast?.(
+            ok ? "Copied to clipboard" : "Copy failed",
+            ok ? "ok" : "error",
+          )
+        }
+      />
     </div>
   );
 }

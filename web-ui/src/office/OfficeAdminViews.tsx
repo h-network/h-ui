@@ -213,7 +213,6 @@ export function AdminAgentsView(props: {
                     <div class="off-admin-row">
                       <div class="off-inline-flex off-min-0">
                         <AgentAvatar
-                          style="pill"
                           size="xs"
                           mood={agentMood(ag, null)}
                           provider={providerColorHint(ag.name)}
