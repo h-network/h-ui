@@ -16,17 +16,21 @@ import {
   LayoutGrid,
   ListTodo,
   MessageSquareText,
+  PanelLeft,
   Settings,
   Shield,
 } from "lucide-solid";
 import { AgentAvatar } from "../components/AgentAvatar";
-import { HNetworkDockGlyph, HNetworkPillLogo } from "../components/BrandMarks";
+import { HNetworkPillLogo } from "../components/BrandMarks";
+import { AppShell } from "../shared/AppShell";
 import {
   CommandPalette,
   type PaletteCommand,
 } from "../shared/CommandPalette";
 import { Pill } from "../shared/Pill";
+import { SidebarFrame } from "../shared/SidebarFrame";
 import { ToastStack, type SharedToastItem } from "../shared/ToastStack";
+import { nextThemeMode } from "../shared/UnifiedHeader";
 import { formatNowLocal } from "../lib/historyTime";
 import { createOfficeApi, newDedupKey } from "./api";
 import { AdminAgentsView, AdminCoopsView } from "./OfficeAdminViews";
@@ -120,9 +124,14 @@ export function OfficeApp(props: OfficeAppProps) {
   const [boardAgent, setBoardAgent] = createSignal<string>(BOARD_ALL_TAB);
   const [boardTicketRef, setBoardTicketRef] = createSignal<{ agent: string; id: string } | null>(null);
   const [theme, setTheme] = createSignal<OfficeTheme>("system");
+  const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [winWidth, setWinWidth] = createSignal(window.innerWidth);
   const [inspectorOpen, setInspectorOpen] = createSignal(window.innerWidth > 1080);
+
+  function cycleTheme() {
+    setTheme((t) => nextThemeMode(t));
+  }
 
   // Per-agent direct chat messages, history cursors, and live tools (in memory only)
   const [chats, setChats] = createSignal<Record<string, LocalChatMessage[]>>({});
@@ -1107,6 +1116,30 @@ export function OfficeApp(props: OfficeAppProps) {
       }
     }
 
+    list.push(
+      {
+        id: "theme-dark",
+        group: "Theme",
+        label: "Theme: Dark",
+        active: theme() === "dark",
+        run: () => setTheme("dark"),
+      },
+      {
+        id: "theme-light",
+        group: "Theme",
+        label: "Theme: Light",
+        active: theme() === "light",
+        run: () => setTheme("light"),
+      },
+      {
+        id: "theme-system",
+        group: "Theme",
+        label: "Theme: Auto (System)",
+        active: theme() === "system",
+        run: () => setTheme("system"),
+      },
+    );
+
     return list;
   });
 
@@ -1256,8 +1289,11 @@ export function OfficeApp(props: OfficeAppProps) {
           </div>
         }
       >
-        {(snap) => (
-          <div
+        {(snap) => {
+          const activeCount = () =>
+            snap().agents.filter((a) => a.presence.state === "working").length;
+          return (
+          <AppShell
             class={
               "off-shell " +
               (isMobile()
@@ -1266,34 +1302,55 @@ export function OfficeApp(props: OfficeAppProps) {
                   ? "is-compact-1024 "
                   : "")
             }
-          >
-            {/* Desktop / Compact Left Sidebar */}
-            <Show when={!isMobile()}>
-              <aside class="off-sidebar">
-                <div class="off-sidebar-top">
-                  <div class="off-brand-lockup" aria-label="H-Network">
-                    <HNetworkPillLogo class="off-brand-logo" />
-                  </div>
-                  <Pill surface="matte" tone="neutral" size="xs">
-                    office
-                  </Pill>
-                </div>
-
-                <div class="off-office-badge-row">
-                  <div class="off-min-0">
-                    <div class="off-office-name">{snap().office}</div>
-                    <div class="off-office-sub">
-                      <span class="off-sse-dot" />
-                      <span>SSE live · {snap().agents.length} agents</span>
+            sidebarCollapsed={!isMobile() && sidebarCollapsed()}
+            inspectorOpen={!isMobile() && inspectorOpen()}
+            sidebar={
+              <Show when={!isMobile()}>
+                <SidebarFrame
+                  class="off-sidebar"
+                  ariaLabel="Office navigation and colleagues"
+                  collapsed={sidebarCollapsed()}
+                  themeMode={theme()}
+                  onCycleTheme={cycleTheme}
+                  onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+                  onOpenPalette={() => setPaletteOpen(true)}
+                >
+                  {/* Shared Office Identity Card (mirrors v2.1 approved target) */}
+                  <section class="hui-office-id-card">
+                    <div class="hui-office-id-kicker">
+                      <span>Connection</span>
+                      <Pill surface="matte" tone="vio" size="xs">
+                        OFFICE
+                      </Pill>
                     </div>
-                  </div>
-                  <span class="off-mpill is-working">
-                    {snap().agents.filter((a) => a.presence.state === "working").length}{" "}
-                    active
-                  </span>
-                </div>
+                    <div class="hui-office-id-main">
+                      <AgentAvatar
+                        size="sm"
+                        mood={activeCount() > 0 ? "working" : "idle"}
+                        provider="claude"
+                      />
+                      <div class="off-min-0">
+                        <div class="off-office-name">{snap().office}</div>
+                        <div class="off-office-sub">
+                          SSE live · {snap().agents.length}{" "}
+                          {snap().agents.length === 1 ? "colleague" : "colleagues"}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="hui-office-id-pills">
+                      <Pill surface="matte" tone="ok" size="xs" dot={true}>
+                        Live
+                      </Pill>
+                      <Pill
+                        surface="matte"
+                        tone={activeCount() > 0 ? "accent" : "neutral"}
+                        size="xs"
+                      >
+                        {activeCount()} active
+                      </Pill>
+                    </div>
+                  </section>
 
-                <div class="off-sidebar-scroll">
                   <div>
                     <div class="off-nav-section-label">
                       <span>Office</span>
@@ -1355,7 +1412,7 @@ export function OfficeApp(props: OfficeAppProps) {
 
                   <div>
                     <div class="off-nav-section-label">
-                      <span>Agents</span>
+                      <span>Colleagues</span>
                       <Show
                         when={hasAction("hire")}
                         fallback={<span>{snap().agents.length}</span>}
@@ -1482,21 +1539,24 @@ export function OfficeApp(props: OfficeAppProps) {
                       </button>
                     </div>
                   </div>
-                </div>
-
-                <div class="off-sidebar-footer">
-                  <span class="off-footer-note">
-                    <HNetworkDockGlyph class="off-footer-h-svg" />
-                    <span>
-                      h-mesh · {hasAdmin() ? "admin token" : "operator token"}
-                    </span>
-                  </span>
-                </div>
-              </aside>
-            </Show>
-
-            {/* Main Content Stage */}
+                </SidebarFrame>
+              </Show>
+            }
+            stage={
             <main class="off-main-col">
+              <Show when={!isMobile() && sidebarCollapsed() && view() !== "chat"}>
+                <div class="off-sidebar-restore-bar">
+                  <button
+                    type="button"
+                    class="off-btn off-btn-xs"
+                    aria-label="Expand sidebar"
+                    onClick={() => setSidebarCollapsed(false)}
+                  >
+                    <PanelLeft size={13} />
+                    <span>Show sidebar</span>
+                  </button>
+                </div>
+              </Show>
               <Show when={banner()}>
                 {(b) => (
                   <div class={"off-top-banner is-" + b().tone}>
@@ -1667,9 +1727,13 @@ export function OfficeApp(props: OfficeAppProps) {
                       actTurn() ? toolsByTurn()[actTurn()!.turn_id] || [] : [];
                     return (
                       <OfficeChatView
+                        officeName={snap().office}
                         agent={ag()}
                         isLead={ag().name === leadName()}
                         isMobile={isMobile()}
+                        hasAdmin={hasAdmin()}
+                        theme={theme()}
+                        sidebarCollapsed={sidebarCollapsed()}
                         messages={chats()[ag().name] || []}
                         activeTurn={actTurn()}
                         activeTools={actTools()}
@@ -1684,6 +1748,8 @@ export function OfficeApp(props: OfficeAppProps) {
                         }
                         inspectorOpen={inspectorOpen()}
                         sending={sending()}
+                        onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+                        onCycleTheme={cycleTheme}
                         onToggleInspector={() => setInspectorOpen((v) => !v)}
                         onMobileBack={() => setView("overview")}
                         onLoadOlderHistory={() =>
@@ -1699,6 +1765,7 @@ export function OfficeApp(props: OfficeAppProps) {
                           setBoardAgent(ag().name);
                           setView("board");
                         }}
+                        onOpenAdmin={() => setView("admin-agents")}
                         onRequestPauseResume={(act) =>
                           setChatPauseModal({
                             agent: ag().name,
@@ -1849,43 +1916,48 @@ export function OfficeApp(props: OfficeAppProps) {
                 </nav>
               </Show>
             </main>
+            }
+            overlays={
+              <>
+                {/* Quick Pause / Resume Confirmation Modal from Chat Toolbar */}
+                <Show when={chatPauseModal()}>
+                  {(pm) => (
+                    <ConfirmModal
+                      title={`${pm().action === "pause" ? "Pause" : "Resume"} “${pm().agent}”?`}
+                      badge="Queued"
+                      revision={snap().revision}
+                      capturedRevision={pm().capturedRev}
+                      summary={`Queues a ${pm().action} lifecycle request for ${pm().agent}. Refresh snapshot to verify.`}
+                      confirmLabel={pm().action === "pause" ? "Confirm pause" : "Confirm resume"}
+                      busy={chatPauseBusy()}
+                      onCancel={() => setChatPauseModal(null)}
+                      onConfirm={async () => {
+                        setChatPauseBusy(true);
+                        const ok = await handlePauseResume(
+                          pm().agent,
+                          pm().action,
+                          pm().capturedRev,
+                        );
+                        setChatPauseBusy(false);
+                        if (ok) setChatPauseModal(null);
+                      }}
+                    />
+                  )}
+                </Show>
 
-            {/* Quick Pause / Resume Confirmation Modal from Chat Toolbar */}
-            <Show when={chatPauseModal()}>
-              {(pm) => (
-                <ConfirmModal
-                  title={`${pm().action === "pause" ? "Pause" : "Resume"} “${pm().agent}”?`}
-                  badge="Queued"
-                  revision={snap().revision}
-                  capturedRevision={pm().capturedRev}
-                  summary={`Queues a ${pm().action} lifecycle request for ${pm().agent}. Refresh snapshot to verify.`}
-                  confirmLabel={pm().action === "pause" ? "Confirm pause" : "Confirm resume"}
-                  busy={chatPauseBusy()}
-                  onCancel={() => setChatPauseModal(null)}
-                  onConfirm={async () => {
-                    setChatPauseBusy(true);
-                    const ok = await handlePauseResume(
-                      pm().agent,
-                      pm().action,
-                      pm().capturedRev,
-                    );
-                    setChatPauseBusy(false);
-                    if (ok) setChatPauseModal(null);
-                  }}
+                <CommandPalette
+                  open={paletteOpen()}
+                  placeholder="Search colleagues, views, admin, theme…"
+                  onClose={() => setPaletteOpen(false)}
+                  commands={paletteCommands()}
                 />
-              )}
-            </Show>
 
-            <CommandPalette
-              open={paletteOpen()}
-              placeholder="Search colleagues, views, admin, theme…"
-              onClose={() => setPaletteOpen(false)}
-              commands={paletteCommands()}
-            />
-
-            <ToastStack items={toasts()} />
-          </div>
-        )}
+                <ToastStack items={toasts()} />
+              </>
+            }
+          />
+          );
+        }}
       </Show>
     </Show>
   );

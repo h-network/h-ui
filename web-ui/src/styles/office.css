@@ -204,38 +204,14 @@
   border: 1px solid var(--vio-border);
 }
 
-/* Sidebar */
-.off-sidebar {
-  width: 262px;
-  flex-shrink: 0;
-  background: var(--bg-rail);
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.off-shell.is-compact-1024 .off-sidebar {
-  width: 226px;
-}
-
-.off-sidebar-top {
-  height: 52px;
-  padding: 0 14px;
+/* Sidebar (shared SidebarFrame owns width, translucency, collapse, top/bottom bars) */
+.off-sidebar-restore-bar {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-glass);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
-}
-
-.off-office-badge-row {
-  padding: 10px 14px 8px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .off-office-name {
@@ -585,17 +561,7 @@
   padding: 18px 22px 24px;
 }
 
-/* Right Inspector */
-.off-inspector-col {
-  width: 316px;
-  flex-shrink: 0;
-  border-left: 1px solid var(--border);
-  background: var(--bg-rail);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
+/* Right Inspector (shared InspectorPanel owns width, translucency, and segmented tab chrome) */
 .off-shell.is-compact-1024 .off-board-detail {
   position: absolute;
   top: 0;

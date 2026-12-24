@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-solid";
 import { ActivityTimeline } from "./shared/ActivityTimeline";
+import { AppShell } from "./shared/AppShell";
 import {
   AgentAvatar,
   SplitPillMascot,
@@ -41,6 +42,7 @@ import {
 import { ExpandedBlockModal } from "./shared/ExpandedBlockModal";
 import { RichContent } from "./shared/RichContent";
 import { ToastStack } from "./shared/ToastStack";
+import { UnifiedHeader } from "./shared/UnifiedHeader";
 import {
   ComposerQuickRow,
   type ComposerMenuKind,
@@ -2065,81 +2067,81 @@ export function App() {
   };
 
   return (
-    <div
+    <AppShell
       id="app"
       class={`workspace-shell native-mac-shell panel-w-${panelSize()} ${panelCollapsed() ? "is-panel-collapsed" : ""} ${historyDrawerOpen() ? "is-history-open" : ""}`}
-      data-provider={snapshot()?.selected_provider || "default"}
-    >
-      {/* Mobile Backdrop for Left Sidebar Sheet */}
-      <Show when={mobilePanelOpen()}>
-        <div
-          class="overlay-backdrop mobile-panel-backdrop"
-          onClick={() => setMobilePanelOpen(false)}
-        />
-      </Show>
+      dataProvider={snapshot()?.selected_provider || "default"}
+      sidebarCollapsed={panelCollapsed()}
+      inspectorOpen={historyDrawerOpen()}
+      mobileBackdrop={mobilePanelOpen()}
+      onCloseMobileBackdrop={() => setMobilePanelOpen(false)}
+      sidebar={
+        <>
+          {/* Shared Left Translucent Vibrancy Sidebar */}
+          <ContextPanel
+            snapshot={snapshot()}
+            connectionLabel={activeConnLabel()}
+            statusLabel={statusLabel()}
+            statusTone={statusTone()}
+            avatarMood={avatarMood()}
+            themeMode={themeMode()}
+            onThemeChange={(m) => setThemeMode(m)}
+            busy={Boolean(activeTurnId())}
+            externalBusy={hasExternalBusy()}
+            sessionExpired={sessionExpired()}
+            activeTab={inspectorTab()}
+            onTabChange={handleTabChange}
+            mobileOpen={mobilePanelOpen()}
+            desktopCollapsed={panelCollapsed()}
+            onCloseMobile={() => setMobilePanelOpen(false)}
+            onToggleDesktopSidebar={() => setPanelCollapsed((v) => !v)}
+            onOpenPalette={() => setPaletteOpen(true)}
+            latestActivitySteps={latestAssistantEntry()?.steps || []}
+            latestActivityPhase={latestAssistantEntry()?.phase || null}
+            latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
+            usage={usage()}
+            usageLoading={usageLoading()}
+            usageError={usageError()}
+            onRefreshUsage={() => void loadUsage()}
+            onApplyCli={(val) =>
+              void applySetting(
+                "cli",
+                val,
+                (s) =>
+                  `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
+              )
+            }
+            onApplyModel={(val) => void applySetting("model", val)}
+            onApplyEffort={(val) => void applySetting("effort", val)}
+            onApplyMemory={(val) => void applySetting("memory", val)}
+            onToggleRecall={() => {
+              const cur = snapshot()?.tuning?.history_turns;
+              void applySetting("memory", cur === 0 ? null : 0);
+            }}
+            onToggleActivity={() =>
+              void applySetting("activity", !snapshot()?.activity_enabled)
+            }
+            onSignOut={() => void handleSignOut()}
+          />
 
-      {/* Native Left Translucent Vibrancy Sidebar (mirrors macos-main.png) */}
-      <ContextPanel
-        snapshot={snapshot()}
-        connectionLabel={activeConnLabel()}
-        statusLabel={statusLabel()}
-        statusTone={statusTone()}
-        avatarMood={avatarMood()}
-        themeMode={themeMode()}
-        onThemeChange={(m) => setThemeMode(m)}
-        busy={Boolean(activeTurnId())}
-        externalBusy={hasExternalBusy()}
-        sessionExpired={sessionExpired()}
-        activeTab={inspectorTab()}
-        onTabChange={handleTabChange}
-        mobileOpen={mobilePanelOpen()}
-        desktopCollapsed={panelCollapsed()}
-        onCloseMobile={() => setMobilePanelOpen(false)}
-        onToggleDesktopSidebar={() => setPanelCollapsed((v) => !v)}
-        onOpenPalette={() => setPaletteOpen(true)}
-        latestActivitySteps={latestAssistantEntry()?.steps || []}
-        latestActivityPhase={latestAssistantEntry()?.phase || null}
-        latestActivitySettled={Boolean(latestAssistantEntry()?.settled)}
-        usage={usage()}
-        usageLoading={usageLoading()}
-        usageError={usageError()}
-        onRefreshUsage={() => void loadUsage()}
-        onApplyCli={(val) =>
-          void applySetting(
-            "cli",
-            val,
-            (s) =>
-              `Switched CLI to ${s.selected_provider} — session ${s.startup_session} kept; recalled text can reach this provider.`,
-          )
-        }
-        onApplyModel={(val) => void applySetting("model", val)}
-        onApplyEffort={(val) => void applySetting("effort", val)}
-        onApplyMemory={(val) => void applySetting("memory", val)}
-        onToggleRecall={() => {
-          const cur = snapshot()?.tuning?.history_turns;
-          void applySetting("memory", cur === 0 ? null : 0);
-        }}
-        onToggleActivity={() =>
-          void applySetting("activity", !snapshot()?.activity_enabled)
-        }
-        onSignOut={() => void handleSignOut()}
-      />
-
-      {/* Desktop Sidebar Resize Handle */}
-      <Show when={!panelCollapsed()}>
-        <button
-          type="button"
-          class="panel-resizer"
-          aria-label="Cycle sidebar width"
-          title="Click to cycle sidebar width"
-          onClick={cyclePanelWidth}
-        />
-      </Show>
-
-      {/* Main Conversation Detail Pane */}
+          {/* Desktop Sidebar Resize Handle */}
+          <Show when={!panelCollapsed()}>
+            <button
+              type="button"
+              class="panel-resizer"
+              aria-label="Cycle sidebar width"
+              title="Click to cycle sidebar width"
+              onClick={cyclePanelWidth}
+            />
+          </Show>
+        </>
+      }
+      stage={
       <div class="stage-column">
-        <header class="stage-header mac-unified-toolbar">
-          <div class="header-left">
+        <UnifiedHeader
+          class="stage-header mac-unified-toolbar"
+          left={
+            <>
             <button
               id="mobile-controls-btn"
               type="button"
@@ -2222,9 +2224,10 @@ export function App() {
                 </span>
               </div>
             </div>
-          </div>
-
-          <div class="header-right">
+            </>
+          }
+          right={
+            <>
             <div class="popover-anchor">
               {/* Compact Toolbar Pill (Quick Controls + Theme) — CLI, Effort & History live in ComposerQuickRow */}
               <div class="mac-tb-pill-group">
@@ -2643,8 +2646,9 @@ export function App() {
                 <span>{activeTurnEntry()?.stopping ? "Stopping…" : "Stop"}</span>
               </button>
             </Show>
-          </div>
-        </header>
+            </>
+          }
+        />
 
         {/* Main-Stage Tabs (Chat | History / saved exchange tabs, up to 6 closable) */}
         <Show when={stageTabs().length > 1}>
@@ -3379,55 +3383,59 @@ export function App() {
           }
         />
       </div>
+      }
+      inspector={
+        <HistoryDrawer
+          open={historyDrawerOpen()}
+          sessionName={snapshot()?.startup_session || "session"}
+          rows={historyRows()}
+          hasMore={historyHasMore()}
+          loading={historyLoading()}
+          error={historyError()}
+          canReset={historyCanReset()}
+          loadedChatKeys={loadedChatKeys()}
+          onClose={() => setHistoryDrawerOpen(false)}
+          onLoadOlder={() => void loadHistory(true)}
+          onReloadPage1={() => void loadHistory(false)}
+          onJumpToChat={(ex) => jumpToExchangeInChat(ex)}
+          onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
+          onOpenTimelineTab={() => openHistoryTimelineTab()}
+          onExpandBlock={(b) => setExpandedBlock(b)}
+          onCopied={(ok) =>
+            pushToast(
+              ok ? "Copied to clipboard" : "Copy failed",
+              ok ? "ok" : "error",
+              1600,
+            )
+          }
+        />
+      }
+      overlays={
+        <>
+          {/* Command Palette (Ctrl/Cmd-K) */}
+          <CommandPalette
+            open={paletteOpen()}
+            commands={paletteCommands()}
+            onClose={() => setPaletteOpen(false)}
+          />
 
-      {/* Trailing Native macOS History Inspector (inline right column on desktop; full-height sheet on mobile) */}
-      <HistoryDrawer
-        open={historyDrawerOpen()}
-        sessionName={snapshot()?.startup_session || "session"}
-        rows={historyRows()}
-        hasMore={historyHasMore()}
-        loading={historyLoading()}
-        error={historyError()}
-        canReset={historyCanReset()}
-        loadedChatKeys={loadedChatKeys()}
-        onClose={() => setHistoryDrawerOpen(false)}
-        onLoadOlder={() => void loadHistory(true)}
-        onReloadPage1={() => void loadHistory(false)}
-        onJumpToChat={(ex) => jumpToExchangeInChat(ex)}
-        onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
-        onOpenTimelineTab={() => openHistoryTimelineTab()}
-        onExpandBlock={(b) => setExpandedBlock(b)}
-        onCopied={(ok) =>
-          pushToast(
-            ok ? "Copied to clipboard" : "Copy failed",
-            ok ? "ok" : "error",
-            1600,
-          )
-        }
-      />
+          {/* Shared Expanded Rich Block Lightbox */}
+          <ExpandedBlockModal
+            block={expandedBlock()}
+            onClose={() => setExpandedBlock(null)}
+            onCopied={(ok) =>
+              pushToast(
+                ok ? "Copied to clipboard" : "Copy failed",
+                ok ? "ok" : "error",
+                1600,
+              )
+            }
+          />
 
-      {/* Command Palette (Ctrl/Cmd-K) */}
-      <CommandPalette
-        open={paletteOpen()}
-        commands={paletteCommands()}
-        onClose={() => setPaletteOpen(false)}
-      />
-
-      {/* Shared Expanded Rich Block Lightbox */}
-      <ExpandedBlockModal
-        block={expandedBlock()}
-        onClose={() => setExpandedBlock(null)}
-        onCopied={(ok) =>
-          pushToast(
-            ok ? "Copied to clipboard" : "Copy failed",
-            ok ? "ok" : "error",
-            1600,
-          )
-        }
-      />
-
-      {/* Shared Animated Toast Stack */}
-      <ToastStack items={toasts} />
-    </div>
+          {/* Shared Animated Toast Stack */}
+          <ToastStack items={toasts} />
+        </>
+      }
+    />
   );
 }

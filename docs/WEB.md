@@ -225,14 +225,15 @@ Office checkpoints in `h-ui/web/office` retain up to 512 claims, private context
 - **Chronological chat timeline:** Older saved exchanges always load **above** the live conversation in ascending chronological order (oldest at top, newest at bottom) and are deduplicated by exchange identity so a live or hydrated exchange is never repeated. The History inspector and Session History tab are explicitly labelled newest-first as lists; selecting **Show in chat** inserts missing exchanges chronologically above live chat.
 - **Local human timestamps:** Both `h-agent` web and `h-mesh` office web format timestamps through one shared local formatter (`web-ui/src/lib/historyTime.ts`): locale `hh:mm` for today (including small forward clock skew), `Yesterday hh:mm` for yesterday, `MMM D, hh:mm` for older dates in the current year, and `MMM D, YYYY, hh:mm` for other years. Full ISO/UTC values appear only in hover `title` attributes, never inline.
 
-### Shared Web UI Foundation (Alignment Phases 1–2)
+### Shared Web UI Foundation (Alignment Phases 1–3)
 
-Both `h-agent` web mode and `h-mesh` office web mode share foundational UI primitives under `web-ui/src/shared/` (styled via `web-ui/src/styles/shared.css` on top of `tokens.css`):
+Both `h-agent` web mode and `h-mesh` office web mode share foundational UI primitives and shell layout components under `web-ui/src/shared/` (styled via `web-ui/src/styles/shared.css` on top of `tokens.css`):
 
+- `AppShell`, `SidebarFrame`, `UnifiedHeader`, `InspectorPanel`, and `OfficeHistoryList`: Unified 3-column shell (`52 px` translucent toolbar, collapsible `276 px` / `232 px` translucent left sidebar with standalone `H` mark top-left and `H-NETWORK` + `⌘ Commands` + theme cycle footer, `328 px` right inspector with segmented tabs and searchable history). In office direct chat, the loose rectangular `Pause` button is replaced by a `Colleague` actions popover inside the grouped toolbar pill alongside theme cycle and inspector toggle.
 - `Pill`: Hybrid capsule primitive (`surface="matte" | "gel"` + semantic tones) enforcing consistent capsule geometry across both modes (including office `Lead` badges).
 - `ToastStack`: Ephemeral bottom-right confirmation stack shared by both modes, keeping the top banner region reserved for persistent error, busy, and uncertain-outcome states.
 - `ModalDialog`: Accessible modal dialog (`role="dialog"`, `aria-modal="true"`, backdrop click and `Escape` dismissal, reduced-motion aware) backing office confirmation dialogs.
-- `CommandPalette`: Mode-aware command palette (`Ctrl/Cmd+K`) with distinct placeholder copy per mode (`h-agent` vs `office`).
+- `CommandPalette`: Mode-aware command palette (`Ctrl/Cmd+K`) with distinct placeholder copy per mode (`h-agent` vs `office`) and theme actions in both modes.
 - `RichContent` & `ExpandedBlockModal`: Shared text-only Markdown renderer (Mermaid flowchart SVG, syntax-highlighted unified diffs with `Turn Diff` footer, tables, code blocks, `Preview/Code/Copy/Expand` toolbar and lightbox) used across both `h-agent` and office direct chat.
 - `ActivityTimeline` & `ActivityBottle`: Shared collapsible `N pills` tool-step timeline and Liquid Gel 12-capsule Activity Bottle used in both `h-agent` and office mode. The two-tone **Pill** mascot (4 CLI colours × 5 states, start-page `-8.5°` tilt, and Activity Bottle) is the sole mascot across the web UI.
 - **Brand lockup & document titles:** Every visible `H-NETWORK` pill wordmark and compact `H` mark stands cleanly without `"h-ui"` text beside it (small `office` mode pill retained where mode context is needed); document titles use `H-Network` (`Working · N pills — H-Network` while active in agent mode; `(N) <office> — H-Network` / `<office> — H-Network` in office mode).

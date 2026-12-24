@@ -1,25 +1,40 @@
 /* Clean-room Direct Chat View for a single h-mesh colleague */
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import {
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   Lock,
+  MoreHorizontal,
+  PanelLeft,
   PanelRight,
   Pause,
   Play,
+  RefreshCw,
+  Shield,
+  Square,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "../components/AgentAvatar";
+import { formatStepCount } from "../lib/activity";
 import { copyText } from "../lib/clipboard";
 import type { ActivityStep, ExpandedBlockState } from "../lib/types";
 import { ActivityBottle } from "../shared/ActivityBottle";
 import { ActivityTimeline } from "../shared/ActivityTimeline";
 import { ExpandedBlockModal } from "../shared/ExpandedBlockModal";
+import { OfficeHistoryList } from "../shared/HistoryList";
+import { InspectorPanel } from "../shared/InspectorPanel";
 import { Pill } from "../shared/Pill";
 import { RichContent } from "../shared/RichContent";
 import type { SharedToastItem } from "../shared/ToastStack";
+import {
+  ThemeCycleIcon,
+  UnifiedHeader,
+  themeModeLabel,
+} from "../shared/UnifiedHeader";
 import {
   ComposerAttachSlot,
   IntegratedComposer,
@@ -29,14 +44,19 @@ import type {
   DeliveryCustody,
   LocalChatMessage,
   OfficeAgent,
+  OfficeTheme,
   OfficeTurn,
   ToolStepItem,
 } from "./types";
 
 export interface OfficeChatViewProps {
+  officeName: string;
   agent: OfficeAgent;
   isLead: boolean;
   isMobile: boolean;
+  hasAdmin: boolean;
+  theme: OfficeTheme;
+  sidebarCollapsed: boolean;
   messages: LocalChatMessage[];
   activeTurn: OfficeTurn | null;
   activeTools: ToolStepItem[];
@@ -49,6 +69,8 @@ export interface OfficeChatViewProps {
   agentBoard: AgentBoard | null;
   inspectorOpen: boolean;
   sending: boolean;
+  onToggleSidebar: () => void;
+  onCycleTheme: () => void;
   onToggleInspector: () => void;
   onMobileBack: () => void;
   onLoadOlderHistory: () => void;
@@ -57,6 +79,7 @@ export interface OfficeChatViewProps {
   onStop: (turnId: string) => void;
   onCheckDelivery: (turnId: string) => void;
   onOpenBoard: () => void;
+  onOpenAdmin: () => void;
   onRequestPauseResume: (action: "pause" | "resume") => void;
   onToast?: (text: string, tone?: SharedToastItem["tone"]) => void;
 }
@@ -89,10 +112,16 @@ function toActivitySteps(tools: ToolStepItem[]): ActivityStep[] {
   }));
 }
 
+function presenceTitle(state: string): string {
+  if (!state) return "Unknown";
+  return state.charAt(0).toUpperCase() + state.slice(1);
+}
+
 export function OfficeChatView(props: OfficeChatViewProps) {
   const [draft, setDraft] = createSignal("");
   const [inspTab, setInspTab] = createSignal<"agent" | "history" | "tickets">("agent");
   const [attachOpen, setAttachOpen] = createSignal(false);
+  const [colleagueMenuOpen, setColleagueMenuOpen] = createSignal(false);
   const [scrolledUp, setScrolledUp] = createSignal(false);
   const [unseenCount, setUnseenCount] = createSignal(0);
   const [expandedBlock, setExpandedBlock] =
@@ -100,6 +129,18 @@ export function OfficeChatView(props: OfficeChatViewProps) {
   const [openToolsMap, setOpenToolsMap] = createSignal<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = createSignal<string | null>(null);
   let scrollEl: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    if (!colleagueMenuOpen()) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        setColleagueMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
+  });
 
   const canSend = createMemo(
     () => !props.agent.paused && props.agent.actions.includes("send"),
@@ -182,92 +223,223 @@ export function OfficeChatView(props: OfficeChatViewProps) {
 
   return (
     <div class="off-stage-col">
-      <header class="off-toolbar">
-        <div class="off-tb-left">
-          <Show when={props.isMobile}>
-            <button
-              type="button"
-              class="off-mob-back"
-              onClick={() => props.onMobileBack()}
-            >
-              <ArrowLeft size={16} />
-              <span>Office</span>
-            </button>
-          </Show>
-          <AgentAvatar
-            size="sm"
-            mood={mood()}
-            provider={providerHint()}
-          />
-          <div class="off-tb-title-wrap">
-            <div class="off-tb-title">
-              <span>{props.agent.name}</span>
-              <Show when={props.isLead}>
-                <Pill surface="matte" tone="vio" size="xs">
-                  Lead
-                </Pill>
-              </Show>
-              <Show when={isWorking()}>
-                <span class="off-gel-chip">
-                  <span class="off-gel-dot" />
-                  <span>
-                    Working
-                    {props.activeTools.length > 0
-                      ? ` · ${props.activeTools.length} ${props.activeTools.length === 1 ? "pill" : "pills"}`
-                      : ""}
-                  </span>
-                </span>
-              </Show>
-              <Show when={props.agent.paused}>
-                <span class="off-mpill is-paused">paused</span>
-              </Show>
-              <Show when={props.agent.delivery_unverified}>
-                <span class="off-mpill is-stalled">delivery unverified</span>
-              </Show>
-            </div>
+      <UnifiedHeader
+        left={
+          <>
+            <Show when={props.isMobile}>
+              <button
+                type="button"
+                class="off-mob-back"
+                onClick={() => props.onMobileBack()}
+              >
+                <ArrowLeft size={16} />
+                <span>Office</span>
+              </button>
+            </Show>
+            <Show when={!props.isMobile && props.sidebarCollapsed}>
+              <button
+                type="button"
+                class="icon-btn toolbar-sidebar-btn is-desktop-visible"
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                onClick={() => props.onToggleSidebar()}
+              >
+                <PanelLeft size={15} />
+              </button>
+            </Show>
             <Show when={!props.isMobile}>
-              <div class="off-tb-subtitle">
-                Direct chat · {props.agent.port_type} · presence:{" "}
-                {props.agent.presence.state}
+              <div
+                class="hui-conn-pill"
+                title={`Office connection: ${props.officeName}`}
+              >
+                <span class="hui-conn-dot" aria-hidden="true" />
+                <span>{props.officeName}</span>
+                <Pill surface="matte" tone="vio" size="xs">
+                  Office
+                </Pill>
               </div>
             </Show>
-          </div>
-        </div>
+            <AgentAvatar
+              size="sm"
+              mood={mood()}
+              provider={providerHint()}
+            />
+            <div class="off-tb-title-wrap">
+              <div class="off-tb-title">
+                <span>{props.agent.name}</span>
+                <Show when={props.isLead}>
+                  <Pill surface="matte" tone="vio" size="xs">
+                    Lead
+                  </Pill>
+                </Show>
+                <Show when={isWorking()}>
+                  <Pill surface="gel" dot={true} size="sm">
+                    Working
+                    {props.activeTools.length > 0
+                      ? ` · ${formatStepCount(props.activeTools.length)}`
+                      : ""}
+                  </Pill>
+                </Show>
+                <Show when={props.agent.paused}>
+                  <Pill surface="matte" tone="warn" size="xs">
+                    Paused
+                  </Pill>
+                </Show>
+                <Show when={props.agent.delivery_unverified}>
+                  <Pill surface="matte" tone="warn" size="xs">
+                    Delivery unverified
+                  </Pill>
+                </Show>
+              </div>
+              <Show when={!props.isMobile}>
+                <div class="off-tb-subtitle">
+                  Direct chat · {props.agent.port_type} ·{" "}
+                  {presenceTitle(props.agent.presence.state)}
+                </div>
+              </Show>
+            </div>
+          </>
+        }
+        right={
+          <>
+            <Show when={canStop()}>
+              <button
+                type="button"
+                class="hui-tb-stop-btn"
+                disabled={Boolean(props.activeTurn?.stopping)}
+                onClick={() => {
+                  if (props.activeTurn) props.onStop(props.activeTurn.turn_id);
+                }}
+              >
+                <Square size={10} />
+                <span>{props.activeTurn?.stopping ? "Stopping…" : "Stop"}</span>
+              </button>
+            </Show>
 
-        <div class="off-tb-right">
-          <Show when={!props.isMobile && canPause()}>
-            <button
-              type="button"
-              class="off-btn"
-              onClick={() => props.onRequestPauseResume("pause")}
-            >
-              <Pause size={13} />
-              <span>Pause</span>
-            </button>
-          </Show>
-          <Show when={!props.isMobile && canResume()}>
-            <button
-              type="button"
-              class="off-btn is-active"
-              onClick={() => props.onRequestPauseResume("resume")}
-            >
-              <Play size={13} />
-              <span>Resume</span>
-            </button>
-          </Show>
-          <Show when={!props.isMobile}>
-            <button
-              type="button"
-              class={"off-btn off-btn-icon " + (props.inspectorOpen ? "is-active" : "")}
-              title="Toggle Agent Inspector"
-              aria-label="Toggle Agent Inspector"
-              onClick={() => props.onToggleInspector()}
-            >
-              <PanelRight size={14} />
-            </button>
-          </Show>
-        </div>
-      </header>
+            <div class="hui-popover-anchor">
+              <div class="hui-tb-pill-group">
+                <button
+                  type="button"
+                  class={`hui-tb-pill-btn ${colleagueMenuOpen() ? "is-active" : ""}`}
+                  aria-haspopup="menu"
+                  aria-expanded={colleagueMenuOpen()}
+                  aria-label="Colleague actions"
+                  onClick={() => setColleagueMenuOpen((v) => !v)}
+                >
+                  <MoreHorizontal size={14} />
+                  <Show when={!props.isMobile}>
+                    <span>Colleague</span>
+                    <ChevronDown size={12} />
+                  </Show>
+                </button>
+
+                <button
+                  type="button"
+                  class="hui-tb-pill-btn is-icon"
+                  aria-label={`Color theme: ${themeModeLabel(props.theme)}. Click to cycle`}
+                  title={`Theme: ${themeModeLabel(props.theme)}`}
+                  onClick={() => props.onCycleTheme()}
+                >
+                  <ThemeCycleIcon mode={props.theme} size={14} />
+                </button>
+
+                <Show when={!props.isMobile}>
+                  <button
+                    type="button"
+                    class={`hui-tb-pill-btn is-icon ${props.inspectorOpen ? "is-active" : ""}`}
+                    title="Toggle Agent Inspector"
+                    aria-label="Toggle Agent Inspector"
+                    aria-pressed={props.inspectorOpen}
+                    onClick={() => props.onToggleInspector()}
+                  >
+                    <PanelRight size={14} />
+                  </button>
+                </Show>
+              </div>
+
+              <Show when={colleagueMenuOpen()}>
+                <div
+                  class="cq-scrim"
+                  onClick={() => setColleagueMenuOpen(false)}
+                />
+                <div
+                  class="hui-colleague-popover"
+                  role="menu"
+                  aria-label={`Actions for ${props.agent.name}`}
+                >
+                  <Show when={canPause()}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="hui-menu-item is-primary"
+                      onClick={() => {
+                        setColleagueMenuOpen(false);
+                        props.onRequestPauseResume("pause");
+                      }}
+                    >
+                      <span>Pause colleague…</span>
+                      <Pause size={13} />
+                    </button>
+                  </Show>
+                  <Show when={canResume()}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="hui-menu-item is-primary"
+                      onClick={() => {
+                        setColleagueMenuOpen(false);
+                        props.onRequestPauseResume("resume");
+                      }}
+                    >
+                      <span>Resume colleague…</span>
+                      <Play size={13} />
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="hui-menu-item"
+                    onClick={() => {
+                      setColleagueMenuOpen(false);
+                      props.onOpenBoard();
+                    }}
+                  >
+                    <span>Open {props.agent.name}’s Ticket Board</span>
+                    <ArrowRight size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="hui-menu-item"
+                    onClick={() => {
+                      setColleagueMenuOpen(false);
+                      props.onReloadHistory();
+                    }}
+                  >
+                    <span>Reload private history</span>
+                    <RefreshCw size={12} />
+                  </button>
+                  <Show when={props.hasAdmin}>
+                    <div class="hui-menu-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="hui-menu-item"
+                      onClick={() => {
+                        setColleagueMenuOpen(false);
+                        props.onOpenAdmin();
+                      }}
+                    >
+                      <span>Manage colleague in Admin…</span>
+                      <Shield size={13} />
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+            </div>
+          </>
+        }
+      />
 
       <div class="off-stage-body">
         <div class="off-chat-wrap">
@@ -547,7 +719,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                         : `${props.agent.name} is working…`}
                   </span>
                   <span class="cps-count">
-                    {props.activeTools.length} / 12 pills
+                    {formatStepCount(props.activeTools.length)}
                   </span>
                 </button>
               </div>
@@ -620,176 +792,169 @@ export function OfficeChatView(props: OfficeChatViewProps) {
           />
         </div>
 
-        <Show when={!props.isMobile && props.inspectorOpen}>
-          <aside class="off-inspector-col">
-            <div class="off-insp-tabs">
-              <button
-                type="button"
-                class={"off-insp-tab " + (inspTab() === "agent" ? "is-active" : "")}
-                onClick={() => setInspTab("agent")}
-              >
-                Agent
-              </button>
-              <button
-                type="button"
-                class={"off-insp-tab " + (inspTab() === "history" ? "is-active" : "")}
-                onClick={() => setInspTab("history")}
-              >
-                History
-              </button>
-              <button
-                type="button"
-                class={"off-insp-tab " + (inspTab() === "tickets" ? "is-active" : "")}
-                onClick={() => setInspTab("tickets")}
-              >
-                Tickets ({ticketCount()})
-              </button>
-            </div>
-
-            <div class="off-insp-scroll">
-              <Show when={inspTab() === "agent"}>
-                <div class="off-insp-card">
-                  <div class="off-insp-card-head">
-                    <span>Activity Bottle</span>
-                    <span class="off-mono">{props.activeTools.length}/12</span>
-                  </div>
-                  <ActivityBottle
-                    steps={activeActivitySteps()}
-                    settled={!isWorking()}
-                    uncertain={props.activeTurn?.phase === "admission_unknown"}
-                  />
+        <InspectorPanel
+          open={!props.isMobile && props.inspectorOpen}
+          class="off-inspector-col"
+          ariaLabel="Colleague inspector"
+          tabs={[
+            { id: "agent", label: "Agent" },
+            { id: "history", label: "History" },
+            { id: "tickets", label: `Tickets (${ticketCount()})` },
+          ]}
+          activeTab={inspTab()}
+          onSelectTab={(id) =>
+            setInspTab(id as "agent" | "history" | "tickets")
+          }
+          headerRight={
+            <button
+              type="button"
+              class="off-btn off-btn-xs"
+              onClick={() => props.onReloadHistory()}
+            >
+              Refresh
+            </button>
+          }
+        >
+          <div class="off-insp-scroll">
+            <Show when={inspTab() === "agent"}>
+              <div class="off-insp-card">
+                <div class="off-insp-card-head">
+                  <span>Activity Bottle</span>
+                  <span class="off-mono">{props.activeTools.length}/12</span>
                 </div>
+                <ActivityBottle
+                  steps={activeActivitySteps()}
+                  settled={!isWorking()}
+                  uncertain={props.activeTurn?.phase === "admission_unknown"}
+                />
+              </div>
 
-                <div class="off-insp-card">
-                  <div class="off-insp-card-head">
-                    <span>Colleague Info</span>
-                    <span class="off-mpill is-neutral">read-only</span>
-                  </div>
-                  <div class="off-kv-list">
-                    <div class="off-kv-row">
-                      <span class="off-kv-k">Name</span>
-                      <span class="off-kv-v">{props.agent.name}</span>
-                    </div>
-                    <div class="off-kv-row">
-                      <span class="off-kv-k">Role</span>
-                      <span class="off-kv-v">
-                        {props.isLead ? "persistent lead" : "colleague"}
-                      </span>
-                    </div>
-                    <div class="off-kv-row">
-                      <span class="off-kv-k">Port type</span>
-                      <span class="off-kv-v">{props.agent.port_type}</span>
-                    </div>
-                    <Show when={props.agent.cluster}>
-                      {(cluster) => (
-                        <div class="off-kv-row">
-                          <span class="off-kv-k">Cluster</span>
-                          <span class="off-kv-v">{cluster()}</span>
-                        </div>
-                      )}
-                    </Show>
-                    <div class="off-kv-row">
-                      <span class="off-kv-k">Presence</span>
-                      <span class="off-kv-v">{props.agent.presence.state}</span>
-                    </div>
-                    <div class="off-kv-row">
-                      <span class="off-kv-k">Paused</span>
-                      <span class="off-kv-v">{props.agent.paused ? "yes" : "no"}</span>
-                    </div>
-                    <div class="off-kv-row">
-                      <span class="off-kv-k">History source</span>
-                      <span class="off-kv-v">{props.historySource || "—"}</span>
-                    </div>
-                  </div>
+              <div class="off-insp-card">
+                <div class="off-insp-card-head">
+                  <span>Colleague Info</span>
+                  <Pill surface="matte" tone="neutral" size="xs">
+                    Read-only
+                  </Pill>
                 </div>
-              </Show>
-
-              <Show when={inspTab() === "history"}>
-                <div class="off-insp-card">
-                  <div class="off-insp-card-head">
-                    <span>Session History</span>
-                    <span class="off-mpill is-neutral">
-                      {props.historySource || "private"}
+                <div class="off-kv-list">
+                  <div class="off-kv-row">
+                    <span class="off-kv-k">Name</span>
+                    <span class="off-kv-v">{props.agent.name}</span>
+                  </div>
+                  <div class="off-kv-row">
+                    <span class="off-kv-k">Role</span>
+                    <span class="off-kv-v">
+                      {props.isLead ? "Persistent lead" : "Colleague"}
                     </span>
                   </div>
-                  <div class="off-muted-copy">
-                    {props.agent.port_type === "tmux"
-                      ? "Bounded to the last 50 gateway Web exchanges (cleared on restart)."
-                      : "Paged from this pairing's private context. Never reads other clients."}
+                  <div class="off-kv-row">
+                    <span class="off-kv-k">Port type</span>
+                    <span class="off-kv-v">{props.agent.port_type}</span>
                   </div>
-                  <div class="off-insp-actions">
-                    <button
-                      type="button"
-                      class="off-btn"
-                      onClick={() => props.onReloadHistory()}
-                    >
-                      Reload history
-                    </button>
-                    <Show when={props.historyHasMore}>
-                      <button
-                        type="button"
-                        class="off-btn"
-                        onClick={() => props.onLoadOlderHistory()}
-                      >
-                        Load older
-                      </button>
-                    </Show>
-                  </div>
-                </div>
-              </Show>
-
-              <Show when={inspTab() === "tickets"}>
-                <div class="off-insp-card">
-                  <div class="off-insp-card-head">
-                    <span>{props.agent.name}’s Board</span>
-                    <button
-                      type="button"
-                      class="off-btn off-btn-xs"
-                      onClick={() => props.onOpenBoard()}
-                    >
-                      Open board →
-                    </button>
-                  </div>
-                  <Show
-                    when={props.agentBoard && ticketCount() > 0}
-                    fallback={
-                      <div class="off-muted-copy">
-                        No active tickets in todo, doing, or hold.
+                  <Show when={props.agent.cluster}>
+                    {(cluster) => (
+                      <div class="off-kv-row">
+                        <span class="off-kv-k">Cluster</span>
+                        <span class="off-kv-v">{cluster()}</span>
                       </div>
-                    }
-                  >
-                    <div class="off-mini-ticket-list">
-                      <For each={props.agentBoard?.doing || []}>
-                        {(t) => (
-                          <div class="off-mini-ticket">
-                            <span class="off-mpill is-doing">doing</span>
-                            <span>{t.title}</span>
-                          </div>
-                        )}
-                      </For>
-                      <For each={props.agentBoard?.hold || []}>
-                        {(t) => (
-                          <div class="off-mini-ticket">
-                            <span class="off-mpill is-hold">hold</span>
-                            <span>{t.title}</span>
-                          </div>
-                        )}
-                      </For>
-                      <For each={props.agentBoard?.todo || []}>
-                        {(t) => (
-                          <div class="off-mini-ticket">
-                            <span class="off-mpill is-todo">todo</span>
-                            <span>{t.title}</span>
-                          </div>
-                        )}
-                      </For>
-                    </div>
+                    )}
                   </Show>
+                  <div class="off-kv-row">
+                    <span class="off-kv-k">Presence</span>
+                    <span class="off-kv-v">
+                      {presenceTitle(props.agent.presence.state)}
+                    </span>
+                  </div>
+                  <div class="off-kv-row">
+                    <span class="off-kv-k">Paused</span>
+                    <span class="off-kv-v">{props.agent.paused ? "Yes" : "No"}</span>
+                  </div>
+                  <div class="off-kv-row">
+                    <span class="off-kv-k">History source</span>
+                    <span class="off-kv-v">
+                      {props.historySource === "context"
+                        ? "Private context"
+                        : props.historySource === "gateway"
+                          ? "Gateway memory"
+                          : "—"}
+                    </span>
+                  </div>
                 </div>
-              </Show>
-            </div>
-          </aside>
-        </Show>
+              </div>
+            </Show>
+
+            <Show when={inspTab() === "history"}>
+              <OfficeHistoryList
+                agentName={props.agent.name}
+                portType={props.agent.port_type}
+                source={props.historySource}
+                messages={props.messages}
+                hasMore={props.historyHasMore}
+                loading={props.historyLoading}
+                stale={props.historyStale}
+                onReload={props.onReloadHistory}
+                onLoadOlder={props.onLoadOlderHistory}
+                onExpandBlock={(b) => setExpandedBlock(b)}
+                onCopied={(ok) =>
+                  props.onToast?.(
+                    ok ? "Copied to clipboard" : "Copy failed",
+                    ok ? "ok" : "error",
+                  )
+                }
+              />
+            </Show>
+
+            <Show when={inspTab() === "tickets"}>
+              <div class="off-insp-card">
+                <div class="off-insp-card-head">
+                  <span>{props.agent.name}’s Board</span>
+                  <button
+                    type="button"
+                    class="off-btn off-btn-xs"
+                    onClick={() => props.onOpenBoard()}
+                  >
+                    Open board →
+                  </button>
+                </div>
+                <Show
+                  when={props.agentBoard && ticketCount() > 0}
+                  fallback={
+                    <div class="off-muted-copy">
+                      No active tickets in todo, doing, or hold.
+                    </div>
+                  }
+                >
+                  <div class="off-mini-ticket-list">
+                    <For each={props.agentBoard?.doing || []}>
+                      {(t) => (
+                        <div class="off-mini-ticket">
+                          <span class="off-mpill is-doing">doing</span>
+                          <span>{t.title}</span>
+                        </div>
+                      )}
+                    </For>
+                    <For each={props.agentBoard?.hold || []}>
+                      {(t) => (
+                        <div class="off-mini-ticket">
+                          <span class="off-mpill is-hold">hold</span>
+                          <span>{t.title}</span>
+                        </div>
+                      )}
+                    </For>
+                    <For each={props.agentBoard?.todo || []}>
+                      {(t) => (
+                        <div class="off-mini-ticket">
+                          <span class="off-mpill is-todo">todo</span>
+                          <span>{t.title}</span>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+            </Show>
+          </div>
+        </InspectorPanel>
       </div>
 
       <ExpandedBlockModal
