@@ -712,6 +712,20 @@ def format_alert(alert: Any) -> str:
     agent = getattr(alert, "agent", None)
     ts = getattr(alert, "ts", None)
     detail = getattr(alert, "text", None) or getattr(alert, "detail", None) or ""
+    if kind == "sandbox":
+        status = getattr(alert, "status", None)
+        cluster = getattr(alert, "cluster", None)
+        reason = getattr(alert, "reason", None)
+        target = f" for cluster {cluster}" if cluster else ""
+        if status == "ready":
+            return "Sandbox ready again"
+        if status == "unreachable":
+            return f"Sandbox unreachable{target}" + (f" ({reason})" if reason else "")
+        if status == "unready":
+            return f"Sandbox not ready{target}" + (f" ({reason})" if reason else "")
+        return "Unrecognised alert kind sandbox"
+    if kind not in ("blocked", "stalled", "credential"):
+        return f"Unrecognised alert kind {kind[:64]}"
     header = f"🔔 Alert ({kind})" + (f" · {agent}" if agent else "")
     if ts and not detail:
         return f"{header} · {ts}"

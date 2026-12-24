@@ -255,6 +255,8 @@ class _Handler(BaseHTTPRequestHandler):
         elif path.startswith("/agents/") and path[8:] in o.agents:
             agent = o.agents[path[8:]]
             data = {key: agent[key] for key in ("agent", "port_type", "presence", "paused", "delivery_unverified")}
+            if "cluster" in agent:
+                data["cluster"] = agent["cluster"]
             data["delivery_unverified"] = (dict(since=TS, stream_id="a"*32)
                                            if agent["delivery_unverified"] else None)
             data.update(events_cursor=mark, depths=dict(ingress=0, egress=0, dead=0), ingress_stalled=None)

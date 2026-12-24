@@ -42,6 +42,7 @@ def alert(row):
     kind, aid = row.get("kind"), row.get("alert_id")
     if aid is not None and not matches(ID, aid):
         return None
+    kind = kind if isinstance(kind, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", kind) else "unknown"
     data = dict(kind=kind, alert_id=aid, ts=text(row.get("ts"), 64))
     if kind == "credential":
         status = row.get("status")
@@ -65,6 +66,20 @@ def alert(row):
             if activity == "tool" and isinstance(tool, str) and re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", tool):
                 data["last_activity_tool"] = tool
         return data
+    if kind == "sandbox":
+        status = row.get("status")
+        if status not in ("unreachable", "unready", "ready"):
+            return dict(kind=kind, alert_id=aid, ts=data["ts"])
+        data["status"] = status
+        reason = row.get("reason")
+        if reason in ("gateway_unavailable", "invalid_config", "missing", "not_ready"):
+            data["reason"] = reason
+        for field in ("agent", "cluster"):
+            value = row.get(field)
+            if value is not None and name(value):
+                data[field] = value
+        return data
+    return dict(kind=kind, alert_id=aid, ts=data["ts"])
 
 
 def recent_alerts(items, count):
