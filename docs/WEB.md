@@ -219,3 +219,13 @@ Send a fresh `dedup_key` (32 lowercase hex characters) per action and the snapsh
 Errors use `{error:{code,message,…}}`. Handle 400 invalid_request, 401 session_expired, 403 forbidden/origin/csrf, 404 not_found or refused, 405 method, 413 too_large, 422 refused, 429 rate_limit, 502 backend_access and 503 busy/unavailable/state_failed. On 409 duplicate, stale_revision, stale_page, stale or office_conflict, refresh before deciding what to do. **409 or 503 admission_unknown** can include turn_id and ticket_id. A reservation conflict can mean the first write succeeded. Never automatically repeat a mutation or rotate its key after a timeout, lost response or ambiguous failure. Inspect roster, conversations, delivery or board first.
 
 Office checkpoints in `h-ui/web/office` retain up to 512 claims, private context identifiers and delivery references per backend URL and office. They contain no transcript or cooperation secret. This bounded protection cannot guarantee permanent deduplication. No generic proxy, broadcast, ticket deletion, provider, account, peer-office, audit or memory-management routes exist. Run `python -m unittest tests.test_web_office` for the scripted mesh fixture and `python -m tools.run_tests` for the combined suite. No lab office is contacted.
+
+### Shared Web UI Foundation (Alignment Phase 1)
+
+Both `h-agent` web mode and `h-mesh` office web mode share foundational UI primitives under `web-ui/src/shared/` (styled via `web-ui/src/styles/shared.css` on top of `tokens.css`):
+
+- `Pill`: Hybrid capsule primitive (`surface="matte" | "gel"` + semantic tones) enforcing consistent capsule geometry across both modes (including office `Lead` badges).
+- `ToastStack`: Ephemeral bottom-right confirmation stack shared by both modes, keeping the top banner region reserved for persistent error, busy, and uncertain-outcome states.
+- `ModalDialog`: Accessible modal dialog (`role="dialog"`, `aria-modal="true"`, backdrop click and `Escape` dismissal, reduced-motion aware) backing office confirmation dialogs.
+- `CommandPalette`: Mode-aware command palette (`Ctrl/Cmd+K`) with distinct placeholder copy per mode (`h-agent` vs `office`).
+

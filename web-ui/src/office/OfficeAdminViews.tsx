@@ -2,6 +2,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { Copy, KeyRound, Lock, Plus, RefreshCw } from "lucide-solid";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { Pill } from "../shared/Pill";
 import { copyText } from "../lib/clipboard";
 import { agentMood, providerColorHint } from "./OfficeChatView";
 import { ConfirmModal } from "./OfficeViews";
@@ -221,7 +222,9 @@ export function AdminAgentsView(props: {
                           <div class="off-mini-head">
                             <strong>{ag.name}</strong>
                             <Show when={isLead()}>
-                              <span class="off-lead-tag">Lead</span>
+                              <Pill surface="matte" tone="vio" size="xs">
+                                Lead
+                              </Pill>
                             </Show>
                             <span
                               class={

@@ -1,6 +1,6 @@
 # Web UI Alignment (`web-alignment`) — `h-agent` Web ↔ `h-mesh` Office Web
 
-- **Status:** `proposed` (awaiting operator approval; no production code written yet)
+- **Status:** `approved` (operator-approved v2 target set; phased implementation underway)
 - **Active revision:** `v2` (unifies both web modes into one persistent `AppShell`)
 - **Audit & Shared-Component Plan:** [../../docs/design/ALIGNMENT-web.md](../../docs/design/ALIGNMENT-web.md)
 - **Tokens:** [../../docs/DESIGN-TOKENS.md](../../docs/DESIGN-TOKENS.md) · **Process:** [../../docs/DESIGN-PROCESS.md](../../docs/DESIGN-PROCESS.md)
@@ -34,4 +34,4 @@
 
 ## Revision Log
 
-- `v2` (`proposed`): Initial aligned web shell target set (12 PNGs + editable `src/`) accompanying the `develop @ a286568` audit and shared-component implementation plan in [../../docs/design/ALIGNMENT-web.md](../../docs/design/ALIGNMENT-web.md). Pending operator sign-off before any production code changes.
+- `v2` (`approved`): Operator-approved aligned web shell target set (12 PNGs + editable `src/`) accompanying the `develop @ a286568` audit and shared-component implementation plan in [../../docs/design/ALIGNMENT-web.md](../../docs/design/ALIGNMENT-web.md).

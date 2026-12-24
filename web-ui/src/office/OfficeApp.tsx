@@ -24,7 +24,9 @@ import { HNetworkDockGlyph, HNetworkPillLogo } from "../components/BrandMarks";
 import {
   CommandPalette,
   type PaletteCommand,
-} from "../components/CommandPalette";
+} from "../shared/CommandPalette";
+import { Pill } from "../shared/Pill";
+import { ToastStack, type SharedToastItem } from "../shared/ToastStack";
 import { createOfficeApi, newDedupKey } from "./api";
 import { AdminAgentsView, AdminCoopsView } from "./OfficeAdminViews";
 import {
@@ -96,6 +98,21 @@ function detectLead(snap: OfficeSnapshot | null): string | null {
 export function OfficeApp(props: OfficeAppProps) {
   const [expired, setExpired] = createSignal(false);
   const [banner, setBanner] = createSignal<null | { tone: "error" | "warn" | "info"; text: string }>(null);
+  const [toasts, setToasts] = createSignal<SharedToastItem[]>([]);
+  let toastUid = 0;
+
+  function pushToast(
+    text: string,
+    tone: SharedToastItem["tone"] = "ok",
+    ms = 2400,
+  ) {
+    toastUid += 1;
+    const id = `off-toast-${toastUid}`;
+    setToasts((prev) => [...prev.slice(-1), { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, ms);
+  }
   const [snapshot, setSnapshot] = createSignal<OfficeSnapshot | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [view, setView] = createSignal<OfficeView>("chat");
@@ -908,10 +925,7 @@ export function OfficeApp(props: OfficeAppProps) {
       capturedRev,
     );
     if (res.ok) {
-      setBanner({
-        tone: "info",
-        text: `Applied ${action} to #${ticketId.slice(0, 8)} on ${agent}’s board.`,
-      });
+      pushToast(`Applied ${action} to #${ticketId.slice(0, 8)} on ${agent}’s board.`, "ok");
       void refreshSnapshot(false);
       void refreshBoards();
       return true;
@@ -935,10 +949,7 @@ export function OfficeApp(props: OfficeAppProps) {
       setQueuedHires((prev) =>
         prev.includes(input.agent) ? prev : [...prev, input.agent],
       );
-      setBanner({
-        tone: "info",
-        text: `Hire queued for ${input.agent}: waiting for the host.`,
-      });
+      pushToast(`Hire queued for ${input.agent}: waiting for the host.`, "info");
       void refreshSnapshot(false);
       return true;
     }
@@ -953,10 +964,10 @@ export function OfficeApp(props: OfficeAppProps) {
   ): Promise<boolean> {
     const res = await api.pauseOrResumeAgent(agent, action, newDedupKey(), capturedRev);
     if (res.ok) {
-      setBanner({
-        tone: "info",
-        text: `${action === "pause" ? "Pause" : "Resume"} queued for ${agent}. Refresh snapshot to verify.`,
-      });
+      pushToast(
+        `${action === "pause" ? "Pause" : "Resume"} queued for ${agent}.`,
+        "info",
+      );
       void refreshSnapshot(false);
       return true;
     }
@@ -971,10 +982,7 @@ export function OfficeApp(props: OfficeAppProps) {
   ): Promise<boolean> {
     const res = await api.retireAgent(agent, typedName, newDedupKey(), capturedRev);
     if (res.ok) {
-      setBanner({
-        tone: "info",
-        text: `Retirement queued for ${agent}. Refresh snapshot to verify.`,
-      });
+      pushToast(`Retirement queued for ${agent}.`, "info");
       void refreshSnapshot(false);
       return true;
     }
@@ -1002,7 +1010,7 @@ export function OfficeApp(props: OfficeAppProps) {
   ): Promise<boolean> {
     const res = await api.revokeCoop(tokenId, newDedupKey(), capturedRev);
     if (res.ok) {
-      setBanner({ tone: "info", text: `Revoked coop token ${tokenId}.` });
+      pushToast(`Revoked coop token ${tokenId}.`, "ok");
       void refreshSnapshot(false);
       void refreshCoops();
       return true;
@@ -1141,6 +1149,19 @@ export function OfficeApp(props: OfficeAppProps) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
         return;
+      }
+
+      if (e.key === "Escape") {
+        if (paletteOpen()) {
+          e.preventDefault();
+          setPaletteOpen(false);
+          return;
+        }
+        if (chatPauseModal()) {
+          e.preventDefault();
+          setChatPauseModal(null);
+          return;
+        }
       }
 
       if (
@@ -1381,7 +1402,9 @@ export function OfficeApp(props: OfficeAppProps) {
                                 <div class="off-roster-head">
                                   <span class="off-roster-name">{ag.name}</span>
                                   <Show when={isLead()}>
-                                    <span class="off-lead-tag">Lead</span>
+                                    <Pill surface="matte" tone="vio" size="xs">
+                                      Lead
+                                    </Pill>
                                   </Show>
                                 </div>
                                 <div class="off-roster-sub">{ag.port_type}</div>
@@ -1603,7 +1626,9 @@ export function OfficeApp(props: OfficeAppProps) {
                                       <div class="off-agent-card-title">
                                         <span>{ag.name}</span>
                                         <Show when={ag.name === leadName()}>
-                                          <span class="off-lead-tag">Lead</span>
+                                          <Pill surface="matte" tone="vio" size="xs">
+                                            Lead
+                                          </Pill>
                                         </Show>
                                       </div>
                                       <div class="off-mono off-agent-card-sub">
@@ -1851,9 +1876,12 @@ export function OfficeApp(props: OfficeAppProps) {
 
             <CommandPalette
               open={paletteOpen()}
+              placeholder="Search colleagues, views, admin, theme…"
               onClose={() => setPaletteOpen(false)}
               commands={paletteCommands()}
             />
+
+            <ToastStack items={toasts()} />
           </div>
         )}
       </Show>

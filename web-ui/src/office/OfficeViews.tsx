@@ -9,6 +9,8 @@ import {
   X,
 } from "lucide-solid";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { ModalDialog } from "../shared/ModalDialog";
+import { Pill } from "../shared/Pill";
 import { agentMood, providerColorHint } from "./OfficeChatView";
 import type {
   AgentBoard,
@@ -221,7 +223,9 @@ export function TicketsSummaryCard(props: {
                       />
                       <strong>{row.agent.name}</strong>
                       <Show when={row.agent.name === props.leadName}>
-                        <span class="off-lead-tag">Lead</span>
+                        <Pill surface="matte" tone="vio" size="xs">
+                          Lead
+                        </Pill>
                       </Show>
                     </span>
                   </td>
@@ -361,41 +365,13 @@ export function ConfirmModal(props: {
 }) {
   const revisionStale = createMemo(() => props.revision !== props.capturedRevision);
   return (
-    <div class="off-modal-backdrop" role="dialog" aria-modal="true">
-      <div class="off-modal-card">
-        <div class="off-modal-head">
-          <div class="off-modal-title">{props.title}</div>
-          <Show when={props.badge}>
-            <span
-              class={
-                "off-mpill " +
-                (props.badgeTone === "danger"
-                  ? "is-failed"
-                  : props.badgeTone === "warn"
-                    ? "is-hold"
-                    : "is-neutral")
-              }
-            >
-              {props.badge}
-            </span>
-          </Show>
-        </div>
-        <div class="off-modal-body">
-          <div class={props.danger ? "off-callout-danger" : "off-callout-info"}>
-            {props.summary}
-          </div>
-          {props.children}
-          <Show when={revisionStale()}>
-            <div class="off-callout-warn">
-              Office revision changed ({props.capturedRevision} → {props.revision}).
-              Close and review the refreshed state before confirming.
-            </div>
-          </Show>
-          <div class="off-mono off-dim-line">
-            Bound to snapshot revision #{props.capturedRevision} · one-shot action, never auto-retried
-          </div>
-        </div>
-        <div class="off-modal-foot">
+    <ModalDialog
+      title={props.title}
+      badge={props.badge}
+      badgeTone={props.badgeTone || "neutral"}
+      onClose={() => props.onCancel()}
+      footer={
+        <>
           <button type="button" class="off-btn" onClick={() => props.onCancel()}>
             Cancel
           </button>
@@ -407,9 +383,23 @@ export function ConfirmModal(props: {
           >
             {props.busy ? "Working…" : props.confirmLabel}
           </button>
-        </div>
+        </>
+      }
+    >
+      <div class={props.danger ? "off-callout-danger" : "off-callout-info"}>
+        {props.summary}
       </div>
-    </div>
+      {props.children}
+      <Show when={revisionStale()}>
+        <div class="off-callout-warn">
+          Office revision changed ({props.capturedRevision} → {props.revision}).
+          Close and review the refreshed state before confirming.
+        </div>
+      </Show>
+      <div class="off-mono off-dim-line">
+        Bound to snapshot revision #{props.capturedRevision} · one-shot action, never auto-retried
+      </div>
+    </ModalDialog>
   );
 }
 
@@ -583,7 +573,9 @@ export function OverviewView(props: {
                           <div class="off-agent-card-title">
                             <span>{ag.name}</span>
                             <Show when={isLead()}>
-                              <span class="off-lead-tag">Lead</span>
+                              <Pill surface="matte" tone="vio" size="xs">
+                                Lead
+                              </Pill>
                             </Show>
                           </div>
                           <div class="off-mono off-agent-card-sub">

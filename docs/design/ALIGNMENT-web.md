@@ -1,6 +1,6 @@
 # Web UI Alignment Audit & Shared-Component Plan (`h-agent` Web ↔ `h-mesh` Office Web)
 
-- **Status:** `proposed` (design-first audit & architecture plan; **no production code written until operator approves `design/web-alignment/v2/`**)
+- **Status:** `approved` (operator-approved `design/web-alignment/v2/` targets; executing 5-phase shared-component rollout)
 - **Baseline Audited:** `develop` @ `a286568` (`web-ui/src/App.tsx` + `web-ui/src/office/OfficeApp.tsx` in one bundle)
 - **Target PNGs (`v2`):** [../../design/web-alignment/README.md](../../design/web-alignment/README.md) · [`../../design/web-alignment/v2/`](../../design/web-alignment/v2/)
 - **Shared Tokens:** [../DESIGN-TOKENS.md](../DESIGN-TOKENS.md) · **Process:** [../DESIGN-PROCESS.md](../DESIGN-PROCESS.md)

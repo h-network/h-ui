@@ -1,0 +1,165 @@
+/* Shared Web UI Alignment Foundation (Phase 1: Pill, ToastStack, ModalDialog, Motion) */
+
+/* 1. Shared Hybrid Pill Primitive (.is-matte dense vs .is-gel focal/live) */
+.hui-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--r-pill);
+  font-weight: 640;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hui-pill.size-xs {
+  padding: 2px 6px;
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+}
+
+.hui-pill.size-sm {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.hui-pill.size-md {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.hui-pill.is-matte {
+  background-image: var(--matte-surface-grad);
+  box-shadow: var(--matte-bevel-shadow);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-control);
+  color: var(--text-secondary);
+}
+
+.hui-pill.is-matte.tone-accent {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.hui-pill.is-matte.tone-ok {
+  background-color: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.hui-pill.is-matte.tone-warn {
+  background-color: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.hui-pill.is-matte.tone-danger {
+  background-color: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.hui-pill.is-matte.tone-vio {
+  background-color: var(--vio-soft);
+  border-color: var(--vio-border);
+  color: var(--vio-text);
+}
+
+.hui-pill.is-gel {
+  background: var(--gel-chip-bg);
+  border: 1px solid var(--gel-chip-border);
+  box-shadow: var(--gel-chip-shadow);
+  color: var(--text-primary);
+}
+
+.hui-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.hui-pill.is-gel .hui-pill-dot {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+/* 2. Shared ModalDialog */
+.hui-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--bg-scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.hui-modal-card {
+  width: min(460px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-modal);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  outline: none;
+  animation: hui-modal-in 160ms var(--ease-out);
+}
+
+.hui-modal-head {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hui-modal-title {
+  font-size: 15px;
+  font-weight: 680;
+  color: var(--text-primary);
+}
+
+.hui-modal-body {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hui-modal-foot {
+  padding: 12px 18px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 3. Shared ToastStack clear of working Gel composer strip */
+.hui-toast-stack {
+  z-index: 95;
+}
+
+@keyframes hui-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hui-modal-card {
+    animation: none;
+  }
+}

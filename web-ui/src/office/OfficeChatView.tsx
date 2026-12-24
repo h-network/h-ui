@@ -10,6 +10,7 @@ import {
   Play,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "../components/AgentAvatar";
+import { Pill } from "../shared/Pill";
 import {
   ComposerAttachSlot,
   IntegratedComposer,
@@ -228,7 +229,9 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             <div class="off-tb-title">
               <span>{props.agent.name}</span>
               <Show when={props.isLead}>
-                <span class="off-lead-tag">Lead</span>
+                <Pill surface="matte" tone="vio" size="xs">
+                  Lead
+                </Pill>
               </Show>
               <Show when={isWorking()}>
                 <span class="off-gel-chip">
