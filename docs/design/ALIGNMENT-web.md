@@ -1,6 +1,6 @@
 # Web UI Alignment Audit & Shared-Component Plan (`h-agent` Web ↔ `h-mesh` Office Web)
 
-- **Status:** `approved` (operator-approved `design/web-alignment/v2.1/` targets; `v2.1` removes `"h-ui"` beside the `H-NETWORK` / `H` logo and removes the legacy Round mascot option)
+- **Status:** `completed` (all 5 phases built and verified against operator-approved `design/web-alignment/v2.1/` targets)
 - **Baseline Audited:** `develop` @ `a286568` (`web-ui/src/App.tsx` + `web-ui/src/office/OfficeApp.tsx` in one bundle)
 - **Target PNGs (`v2.1`):** [../../design/web-alignment/README.md](../../design/web-alignment/README.md) · [`../../design/web-alignment/v2.1/`](../../design/web-alignment/v2.1/)
 - **Shared Tokens:** [../DESIGN-TOKENS.md](../DESIGN-TOKENS.md) · **Process:** [../DESIGN-PROCESS.md](../DESIGN-PROCESS.md)
