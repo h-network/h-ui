@@ -161,84 +161,6 @@ textarea:focus-visible {
   100% { opacity: 0; transform: scale(1.15); }
 }
 
-/* ---- Far-Left Slim Utility Dock ---- */
-
-.icon-dock {
-  background: var(--bg-dock);
-  border-inline-end: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 0;
-  z-index: 4;
-}
-
-.dock-group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-.dock-brand {
-  margin-bottom: 6px;
-}
-
-.dock-btn {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition:
-    background-color 140ms var(--ease-out),
-    color 140ms var(--ease-out),
-    border-color 140ms var(--ease-out),
-    transform 120ms var(--ease-out);
-}
-
-.dock-btn:hover {
-  background: var(--bg-control-hover);
-  color: var(--text-primary);
-}
-
-.dock-btn:active {
-  transform: scale(0.95);
-}
-
-.dock-btn.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent-text);
-}
-
-.dock-btn.is-accent {
-  color: var(--text-primary);
-  background: var(--bg-control-hover);
-}
-
-.dock-ring {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: 2px solid var(--accent-border);
-  background: var(--bg-surface);
-  display: grid;
-  place-items: center;
-}
-
-.dock-ring-text {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-secondary);
-}
-
 /* ---- Main Stage ---- */
 
 .stage-column {
@@ -2204,185 +2126,9 @@ kbd, .kbd-chip {
 .btn-ghost { background: transparent; border-color: var(--border); color: var(--text-secondary); }
 .full-btn { width: 100%; }
 
-/* ---- Overlays: Command Palette & Expand Dialog ---- */
+/* Shared Overlays (CommandPalette, ExpandDialog, ToastStack) live in styles/shell.css */
 
-.overlay-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--bg-scrim);
-  backdrop-filter: blur(4px);
-  z-index: 40;
-}
-
-.palette-dialog {
-  position: fixed;
-  top: 16%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(560px, calc(100vw - 24px));
-  max-height: 68dvh;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-modal);
-  box-shadow: var(--shadow-dialog), var(--specular-top);
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: dialog-in 140ms var(--ease-out) both;
-}
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: translate(-50%, -6px) scale(0.98); }
-  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
-}
-
-.palette-search-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-.palette-search-icon { color: var(--text-muted); flex-shrink: 0; }
-
-.palette-input {
-  flex: 1 1 auto;
-  border: none;
-  background: transparent;
-  font-size: 14.5px;
-  outline: none;
-}
-
-.palette-list {
-  overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.palette-item {
-  width: 100%;
-  border: none;
-  background: transparent;
-  border-radius: 10px;
-  padding: 9px 11px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  text-align: start;
-  cursor: pointer;
-}
-
-.palette-item.is-selected {
-  background: var(--bg-control-hover);
-}
-
-.palette-item.is-active .palette-label {
-  color: var(--accent-text);
-}
-
-.palette-item:disabled { opacity: 0.45; cursor: not-allowed; }
-.palette-item-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
-
-.palette-group {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--bg-inset);
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.palette-label { font-size: 13.5px; font-weight: 500; }
-.palette-hint { font-size: 11.5px; color: var(--accent-text); font-weight: 600; }
-.palette-empty { padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px; }
-
-.expand-dialog {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: min(1060px, calc(100vw - 24px));
-  max-height: 86dvh;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-modal);
-  box-shadow: var(--shadow-dialog);
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.expand-dialog-head {
-  padding: 11px 16px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.expand-dialog-title-group, .expand-dialog-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.expand-dialog-body {
-  flex: 1 1 auto;
-  overflow: auto;
-  padding: 16px;
-  background: var(--bg-inset);
-}
-
-/* ---- Toast Stack ---- */
-
-.toast-stack {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  z-index: 60;
-  pointer-events: none;
-}
-
-.toast-item {
-  padding: 9px 14px;
-  border-radius: var(--r-md);
-  background: var(--bg-surface-raised);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-float);
-  font-size: 12.5px;
-  font-weight: 550;
-  animation: toast-in 260ms var(--ease-out) both;
-}
-
-.toast-ok { border-color: var(--ok-border); color: var(--ok-text); }
-.toast-warn { border-color: var(--warn-border); color: var(--warn-text); }
-.toast-error { border-color: var(--danger-border); color: var(--danger-text); }
-
-@keyframes toast-in {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* ---- H-Network Brand, Swappable Pill/Round Mascots, Bottle Activity & Usage Fill ---- */
-
-.dock-h-mark {
-  width: 34px;
-  height: 34px;
-  margin-bottom: 6px;
-  color: var(--hnet-dock-border);
-  filter: none;
-}
+/* ---- H-Network Brand, Two-Tone Pill Mascot & Usage Fill ---- */
 .dock-h-svg { width: 100%; height: 100%; display: block; }
 
 .dock-live-dot {
@@ -2637,24 +2383,6 @@ kbd, .kbd-chip {
     var(--bg-surface);
 }
 
-/* Pill-Shaped Activity Step Cards in Pill Mode */
-
-.activity-deck.is-style-pill .activity-step-card {
-  border-radius: var(--r-pill);
-  padding: 5px 12px 5px 7px;
-  border-color: var(--border-strong);
-}
-
-.activity-deck.is-style-pill .activity-step-card.is-running {
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.activity-step-card.is-failed {
-  border-color: var(--danger-border);
-  background: var(--danger-soft);
-}
-
 /* Split-Pill Recovery Action Card + Matching-Half CTA */
 
 .recovery-card {
@@ -2724,7 +2452,7 @@ kbd, .kbd-chip {
   color: var(--text-muted);
 }
 
-/* Segmented Appearance Controls (Mascot: Pill | Round, Theme: Dark | Light | Auto) */
+/* Segmented Theme Control (Dark | Light | Auto) */
 
 .appearance-divider {
   height: 1px;
@@ -2732,16 +2460,14 @@ kbd, .kbd-chip {
   margin: 2px 0;
 }
 
-.seg-pills-2,
 .seg-pills-3 {
   display: grid;
+  grid-template-columns: repeat(3, 1fr);
   padding: 2px;
   border-radius: var(--r-pill);
   background: var(--bg-inset);
   border: 1px solid var(--border);
 }
-.seg-pills-2 { grid-template-columns: repeat(2, 1fr); }
-.seg-pills-3 { grid-template-columns: repeat(3, 1fr); }
 
 .seg-pill-btn {
   border: none;
@@ -2758,188 +2484,7 @@ kbd, .kbd-chip {
   color: var(--accent-text);
 }
 
-/* Inspector Activity Bottle (Pill Mode) & Live Activity Ledger (Round Mode) */
-
-.bottle-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.bottle-neck {
-  width: 92px;
-  height: 11px;
-  border: 1.5px solid var(--pill-outline);
-  border-bottom: none;
-  border-radius: 7px 7px 0 0;
-  background: linear-gradient(180deg, var(--accent-soft), transparent);
-  position: relative;
-}
-.bottle-neck::after {
-  content: "";
-  position: absolute;
-  top: -4px;
-  left: -5px;
-  right: -5px;
-  height: 4px;
-  border-radius: var(--r-pill);
-  background: var(--bg-surface-raised);
-  border: 1px solid var(--pill-outline);
-}
-
-.bottle-body {
-  width: 100%;
-  min-width: 0;
-  max-height: 224px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  border: 1.5px solid var(--pill-outline);
-  border-radius: 18px 18px 22px 22px;
-  background: var(--bg-inset);
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.bottle-empty {
-  text-align: center;
-  padding: 12px 6px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-dim);
-}
-
-.falling-zone {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding-bottom: 6px;
-  border-bottom: 1px dashed var(--pill-outline);
-}
-
-.fall-trails {
-  display: flex;
-  gap: 10px;
-}
-.fall-trails span {
-  width: 1.5px;
-  height: 7px;
-  border-radius: var(--r-pill);
-  background: linear-gradient(180deg, transparent, var(--accent-text));
-}
-.fall-trails.is-warn span {
-  background: linear-gradient(180deg, transparent, var(--warn));
-}
-
-.bottle-pill {
-  flex-shrink: 0;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  border-radius: var(--r-pill);
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-.bottle-pill.is-falling {
-  width: 92%;
-  transform: rotate(-1.5deg);
-  border-color: var(--accent-border);
-  background: linear-gradient(90deg, var(--cli-accent-soft) 0%, var(--cli-accent-soft) 24%, var(--accent-soft) 24%, var(--bg-surface) 100%);
-  box-shadow: 0 6px 14px rgba(56, 189, 248, 0.16);
-  animation: pill-drop-in 260ms var(--ease-out) both, pill-fall-bob 1.8s ease-in-out 260ms infinite;
-}
-.bottle-pill.is-uncertain-capsule {
-  width: 92%;
-  border-color: var(--warn-border);
-  background: linear-gradient(90deg, var(--cli-accent-soft) 0%, var(--cli-accent-soft) 24%, var(--warn-soft) 24%, var(--bg-surface) 100%);
-}
-.bottle-pill.is-failed-capsule {
-  border-color: var(--danger-border);
-  background: linear-gradient(90deg, var(--danger-soft) 0%, var(--danger-soft) 26%, rgba(239, 68, 68, 0.10) 26%, var(--bg-surface) 100%);
-  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.14);
-  animation: pill-fail-pop 240ms var(--ease-out) both;
-}
-.bottle-pill.is-settled {
-  background: linear-gradient(90deg, var(--cli-accent-soft) 0%, var(--cli-accent-soft) 22%, var(--ok-soft) 22%, var(--bg-surface) 100%);
-  animation: pill-settle-in 240ms var(--ease-out) both;
-}
-.bp-left { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; min-width: 0; }
-.bp-idx { font-size: 9.5px; color: var(--cli-accent-bright); font-weight: 700; }
-.bottle-pill.is-failed-capsule .bp-idx { color: var(--danger-text); }
-.bp-tick { color: var(--ok-text); font-weight: 700; }
-.bp-dot { color: var(--accent-text); font-weight: 700; }
-.bp-warn { color: var(--warn-text); font-weight: 700; }
-.bp-err { color: var(--danger-text); font-weight: 800; }
-.bp-name { font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bp-tag { padding: 3px 9px 3px 4px; font-size: 9.5px; color: var(--text-muted); white-space: nowrap; }
-.bp-tag.live { color: var(--accent-text); font-weight: 700; }
-.bp-tag.warn { color: var(--warn-text); font-weight: 700; }
-.bp-tag.err { color: var(--danger-text); font-weight: 700; }
-
-/* Explicit Bottle Running / Settled / Failed Tally Row */
-
-.bottle-tally-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.bt-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--r-pill);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--bg-inset);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-}
-.bt-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.bt-run.is-nonzero { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
-.bt-ok.is-nonzero { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok-text); }
-.bt-err.is-nonzero { background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger-text); }
-
-/* Pill Drop-in / Settle / Alert Motion */
-
-@keyframes pill-drop-in {
-  from { opacity: 0; transform: translateY(-10px) rotate(-3deg); }
-  to { opacity: 1; transform: translateY(0) rotate(-1.5deg); }
-}
-@keyframes pill-fall-bob {
-  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
-  50% { transform: translateY(2.5px) rotate(-0.8deg); }
-}
-@keyframes pill-settle-in {
-  from { opacity: 0; transform: translateY(-5px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes pill-fail-pop {
-  0% { opacity: 0; transform: scale(0.96); }
-  60% { opacity: 1; transform: scale(1.015); }
-  100% { opacity: 1; transform: scale(1); }
-}
-@keyframes status-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.8); }
-}
+/* Shared Activity Bottle, Tally & Pill Motion live in styles/shell.css */
 
 .status-pill {
   cursor: pointer;
@@ -2964,11 +2509,6 @@ kbd, .kbd-chip {
   border-radius: 50%;
   background: var(--danger);
   flex-shrink: 0;
-}
-
-.activity-step-card.is-failed .step-glyph {
-  background: var(--danger-soft);
-  color: var(--danger-text);
 }
 
 /* Live Pill-Progress Strip Above Composer While Running */
@@ -4052,48 +3592,7 @@ kbd, .kbd-chip {
   transition: width 180ms var(--ease-out), flex-basis 180ms var(--ease-out), opacity 150ms var(--ease-out);
 }
 
-.sidebar-top-chrome {
-  height: 52px;
-  padding: 0 12px 0 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  border-bottom: 1px solid transparent;
-}
-
-.sidebar-brand-mini {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--hnet-dock-border);
-}
-
-.sidebar-brand-mini svg {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-}
-
-.sidebar-top-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.mac-left-sidebar .desktop-sidebar-toggle {
-  width: 28px;
-  height: 28px;
-  border-radius: 99px;
-  background: var(--bg-control);
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
-}
-
-.mac-left-sidebar .desktop-sidebar-toggle:hover {
-  background: var(--bg-control-hover);
-  color: var(--text-primary);
-}
+/* Shared sidebar top chrome & bottom bar live in styles/shell.css */
 
 .mac-left-sidebar .hero-row .mobile-close-btn {
   display: none;
@@ -4121,61 +3620,11 @@ kbd, .kbd-chip {
   padding: 11px 12px;
 }
 
-.mac-left-sidebar .card-kicker {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  color: var(--text-dim);
-}
-
-.mac-left-sidebar .pill-bottle-shell {
-  border-radius: 9px;
-  background: var(--bg-inset);
-  border-color: var(--border);
-}
-
 .mac-left-sidebar .stat-tile {
   border-radius: 8px;
   background: var(--bg-inset);
   border: 1px solid var(--border);
   padding: 7px 9px;
-}
-
-.sidebar-bottom-bar {
-  height: 40px;
-  padding: 0 13px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.sidebar-hnet-logo {
-  height: 14px;
-  width: auto;
-  color: var(--hnet-logo-muted);
-  opacity: 1;
-}
-
-.sidebar-cmd-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  padding: 4px 6px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.sidebar-cmd-btn:hover {
-  background: var(--bg-control-hover);
-  color: var(--text-primary);
 }
 
 /* Unified macOS Top Toolbar */
