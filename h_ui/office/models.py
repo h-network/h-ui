@@ -144,9 +144,12 @@ class Usage:
 class Alert:
     alert_id: str | None
     kind: str
-    agent: str
+    agent: str | None
     ts: str
     cursor: str = ""
+    status: str | None = None
+    reason: str | None = None
+    cluster: str | None = None
 
     @property
     def dedup_key(self):

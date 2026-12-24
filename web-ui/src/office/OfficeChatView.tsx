@@ -677,6 +677,14 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                       <span class="off-kv-k">Port type</span>
                       <span class="off-kv-v">{props.agent.port_type}</span>
                     </div>
+                    <Show when={props.agent.cluster}>
+                      {(cluster) => (
+                        <div class="off-kv-row">
+                          <span class="off-kv-k">Cluster</span>
+                          <span class="off-kv-v">{cluster()}</span>
+                        </div>
+                      )}
+                    </Show>
                     <div class="off-kv-row">
                       <span class="off-kv-k">Presence</span>
                       <span class="off-kv-v">{props.agent.presence.state}</span>

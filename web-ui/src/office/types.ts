@@ -32,6 +32,7 @@ export interface OfficePresence {
 export interface OfficeAgent {
   name: string;
   port_type: PortType;
+  cluster?: string | null;
   lead?: boolean;
   paused: boolean;
   presence: OfficePresence;
@@ -100,8 +101,10 @@ export interface DeliveryCustody {
 }
 
 export interface OfficeAlert {
-  kind: "stalled" | "blocked" | "credential";
+  kind: string;
   agent: string | null;
+  cluster?: string | null;
+  reason?: string | null;
   ts: string;
   alert_id: string | null;
   cursor?: string | null;
@@ -116,7 +119,7 @@ export interface OfficeAlert {
   last_activity_tool?: string | null;
   account?: string | null;
   cli?: string | null;
-  status?: "absent" | "unknown" | "expired" | "expiring" | "present" | string | null;
+  status?: string | null;
   expires_ts?: string | null;
 }
 

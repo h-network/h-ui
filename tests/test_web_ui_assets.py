@@ -127,6 +127,9 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             'ev.scope === "external"',
             'turn.phase === "busy"',
             'turn.phase === "rejected"',
+            'Unrecognised alert kind ${al.kind.slice(0, 64)}',
+            'Sandbox ready again',
+            'off-kv-k">Cluster',
         ):
             self.assertIn(
                 src_required, combined_src, f"Missing expected contract symbol {src_required!r} in web-ui/src"

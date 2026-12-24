@@ -157,19 +157,39 @@ def parse(data, *, kind, caps=None):
     if not isinstance(data, dict):
         raise invalid()
     if kind == "alert":
-        aid, name = data.get("alert_id"), data.get("agent")
+        aid, agent = data.get("alert_id"), data.get("agent")
         # Pre-upgrade alerts lack alert_id. Only the authoritative /alerts page is
         # parsed here. Its own cursor is stable across re-reads on that route.
-        if name is None and data.get("kind") == "credential" and data.get("cli") in CLIS:
-            name = data["cli"]
         cursor(data.get("cursor"))
         if "alert_id" in data and (not isinstance(aid, str) or not ID.fullmatch(aid)):
             return None
-        if (not isinstance(name, str) or not NAME.fullmatch(name)
-                or data.get("kind") not in ("blocked", "stalled", "credential")):
+        kind_name = data.get("kind")
+        if not isinstance(kind_name, str) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", kind_name):
             return None
         ts = data.get("ts")
-        return Alert(aid, data["kind"], name, ts if isinstance(ts, str) else "", data["cursor"])
+        ts = ts[:64] if isinstance(ts, str) else ""
+        cursor_value = data["cursor"]
+        if kind_name == "sandbox":
+            status = data.get("status")
+            reason = data.get("reason")
+            cluster = data.get("cluster")
+            agent = data.get("agent")
+            if status not in ("unreachable", "unready", "ready"):
+                return Alert(aid, kind_name, None, ts, cursor_value)
+            if reason not in (None, "gateway_unavailable", "invalid_config", "missing", "not_ready"):
+                reason = None
+            if cluster is not None and (not isinstance(cluster, str) or not NAME.fullmatch(cluster)):
+                cluster = None
+            if agent is not None and (not isinstance(agent, str) or not NAME.fullmatch(agent)):
+                agent = None
+            return Alert(aid, kind_name, agent, ts, cursor_value, status, reason, cluster)
+        if kind_name not in ("blocked", "stalled", "credential"):
+            return Alert(aid, kind_name, None, ts, cursor_value)
+        if agent is None and kind_name == "credential" and data.get("cli") in CLIS:
+            agent = data["cli"]
+        if not isinstance(agent, str) or not NAME.fullmatch(agent):
+            return None
+        return Alert(aid, kind_name, agent, ts, cursor_value)
     if kind != "roster" or not caps:
         raise invalid()
     try:

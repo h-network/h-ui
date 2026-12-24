@@ -182,8 +182,8 @@ class FakeOffice:
         self.publish("/events", event="message", **feed)
         return sid
 
-    def alert(self, agent, kind="blocked", *, alert_id=None, legacy=False):
-        row = dict(v=1, agent=agent, kind=kind, ts=TS, writer="watchdog")
+    def alert(self, agent, kind="blocked", *, alert_id=None, legacy=False, **fields):
+        row = dict(v=1, agent=agent, kind=kind, ts=TS, writer="watchdog", **fields)
         if not legacy:
             row["alert_id"] = alert_id or _id()
         self.publish("/alerts", **row)

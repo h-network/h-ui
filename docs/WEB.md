@@ -162,6 +162,7 @@ Use the [same session flow](DESIGN-web.md) and policies as h-agent. Remove the l
   "actions": ["alerts","board","conversations","coop_create","coop_revoke","coops","delivery","hire","ticket"],
   "agents": [{
     "name": "alice", "port_type": "headless", "paused": false,
+    "cluster": "sandbox-a",
     "presence": {"state":"idle","since":"2026-12-23T00:00:00Z","last_activity":""},
     "delivery_unverified": false, "actions": ["send","stop","history","pause"]
   }],
@@ -195,6 +196,9 @@ Both reads and SSE project `kind,ts,alert_id` plus the fields below (h-mesh `e04
 | blocked | `agent,since,unconsumed_s` | Show waiting time. `delivery_unverified` is a separate roster warning. |
 | stalled | `agent,ticket,doing_age_s,no_activity_s,no_output_s`, optional `last_activity_kind,last_activity_tool` | Ticket title up to 512 characters. Null durations mean unavailable. Only the tool name is exposed. |
 | credential | `account,cli,status,expires_ts` | Account-level, no agent field. Expiry can be null. A follow-up `present` indicates recovery from absent, unknown, expired or expiring. |
+| sandbox | `status,reason`, optional `agent,cluster` | Status is `unreachable`, `unready` or `ready`; reason is one of `gateway_unavailable`, `invalid_config`, `missing`, `not_ready`. Ready is shown as recovery. Per-agent alerts may be suppressed while a cluster is unreachable. |
+
+Unknown future kinds project only `{kind,ts,alert_id}` with a bounded kind string and render as a neutral “Unrecognised alert kind …” card. No unknown fields are forwarded. Optional agent `cluster` is a validated bounded name shown as read-only information.
 
 Blocked and stalled events have no cleared event. Show their age alongside current roster and board state. Expiry from retention does not establish resolution.
 

@@ -91,7 +91,10 @@ def discover(api, host_lead):
                     check(isinstance(options, list))
                     models.setdefault(row["cli"], set()).update(
                         m for m in options if isinstance(m, str) and text(m) == m and re.fullmatch(r"[\w+./:-]{1,160}", m))
-            agents[n] = dict(name=n, port_type=port, presence=presence(row.get("presence") or {}),
+            raw_cluster = row.get("cluster")
+            cluster = raw_cluster if name(raw_cluster) else None
+            agents[n] = dict(name=n, port_type=port, cluster=cluster,
+                             presence=presence(row.get("presence") or {}),
                              paused=row["paused"], delivery_unverified=bool(row.get("delivery_unverified")),
                              actions=local)
         lead = data.get("lead", host_lead)

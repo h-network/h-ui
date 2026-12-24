@@ -509,3 +509,29 @@ class WebOffice(unittest.TestCase):
             expected.append(dict(data, kind="credential", ts="2026-12-23T00:10:00.000Z"))
         self.assertEqual(self.b.call(C + "alerts")["alerts"], expected)
         self.assertEqual([until(stream, "alert")[-1][2] for _ in expected], expected)
+
+    def test_sandbox_unknown_alerts_and_agent_cluster_are_projected_safely(self):
+        self.o.agents["eve"]["cluster"] = "sandbox-a"
+        self.assertEqual(next(a for a in self.snapshot()["agents"] if a["name"] == "eve")["cluster"],
+                         "sandbox-a")
+        self.o.agents["eve"]["cluster"] = "../private"
+        self.assertIsNone(next(a for a in self.snapshot()["agents"] if a["name"] == "eve")["cluster"])
+
+        stream = self.stream()
+        sandbox_id, unknown_id = key(), key()
+        sandbox = dict(v=1, ts="2026-12-23T00:10:00.000Z", kind="sandbox", status="unreachable",
+                       reason="gateway_unavailable", cluster="sandbox-a", agent="eve", alert_id=sandbox_id,
+                       cursor="ignored", writer="watchdog", private="must not pass")
+        unknown = dict(v=1, ts="2026-12-23T00:11:00.000Z", kind="new_kind", alert_id=unknown_id,
+                       cursor="ignored", agent="eve", detail="must not pass")
+        self.o.publish("/alerts", **sandbox)
+        self.o.publish("/events", event="alert", **sandbox)
+        self.o.publish("/alerts", **unknown)
+        self.o.publish("/events", event="alert", **unknown)
+        self.assertEqual(self.b.call(C + "alerts")["alerts"], [
+            dict(kind="sandbox", alert_id=sandbox_id, ts=sandbox["ts"], status="unreachable",
+                 reason="gateway_unavailable", agent="eve", cluster="sandbox-a"),
+            dict(kind="new_kind", alert_id=unknown_id, ts=unknown["ts"]),
+        ])
+        pushed = [until(stream, "alert")[-1][2] for _ in range(2)]
+        self.assertEqual(pushed, self.b.call(C + "alerts")["alerts"])

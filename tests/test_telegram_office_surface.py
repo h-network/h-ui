@@ -776,6 +776,45 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
             bot.wait_for(lambda c: c[0] == "sendMessage" and "Menu expired." in c[1].get("text", ""), since=s_late, timeout=5.0)
             self.assertEqual(len(office.posts), posts_before)
 
+    def test_sandbox_and_unknown_alerts_render_in_push_and_alerts_command(self) -> None:
+        bot = LoopbackBotApiServer(FAKE_BOT_TOKEN)
+        self.addCleanup(bot.close)
+        with FakeOffice() as office, tempfile.TemporaryDirectory() as tmp:
+            surf, th = self._boot(office, bot, Path(tmp) / "office", timeout_s=5.0)
+            self.addCleanup(lambda: (surf.stop(timeout_s=2.0), th.join(timeout=2.0)))
+            bot.wait_for(lambda c: c[0] == "setMyCommands", timeout=5.0)
+            start = bot.count()
+            office.alert(None, kind="sandbox", status="unreachable", reason="gateway_unavailable",
+                         cluster="sandbox-a")
+            office.alert(None, kind="sandbox", status="unready", reason="not_ready", cluster="sandbox-a")
+            office.alert(None, kind="sandbox", status="ready", cluster="sandbox-a")
+            office.alert(None, kind="future_kind")
+            bot.wait_for(lambda c: c[0] == "sendMessage" and
+                         "Sandbox unreachable for cluster sandbox-a (gateway_unavailable)" in c[1].get("text", ""),
+                         since=start, timeout=5.0)
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "Sandbox ready again" in c[1].get("text", ""),
+                         since=start, timeout=5.0)
+            bot.wait_for(lambda c: c[0] == "sendMessage" and
+                         "Sandbox not ready for cluster sandbox-a (not_ready)" in c[1].get("text", ""),
+                         since=start, timeout=5.0)
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "Unrecognised alert kind future_kind" in c[1].get("text", ""),
+                         since=start, timeout=5.0)
+
+            listing = bot.count()
+            bot.updates.put({
+                "update_id": 1,
+                "message": {"message_id": 7201, "chat": {"id": 42, "type": "private"},
+                            "from": {"id": 42}, "text": "/alerts"},
+            })
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "Recent watchdog alerts:" in c[1].get("text", ""),
+                         since=listing, timeout=5.0)
+            text = next(c[1]["text"] for c in bot.calls[listing:] if c[0] == "sendMessage"
+                        and "Recent watchdog alerts:" in c[1].get("text", ""))
+            self.assertIn("Sandbox unreachable for cluster sandbox-a (gateway_unavailable)", text)
+            self.assertIn("Sandbox ready again", text)
+            self.assertIn("Sandbox not ready for cluster sandbox-a (not_ready)", text)
+            self.assertIn("Unrecognised alert kind future_kind", text)
+
     def test_alert_push_disabled_scope_validation_and_launcher_env_contract(self) -> None:
         # 1. H_UI_OFFICE_ALERT_PUSH=0 (alert_push=False): zero proactive alert pushes, /alerts still works on demand.
         bot = LoopbackBotApiServer(FAKE_BOT_TOKEN)

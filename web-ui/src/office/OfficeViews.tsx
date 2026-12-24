@@ -692,7 +692,7 @@ export function OverviewView(props: {
                       <div class="off-mini-row">
                         <div class="off-mini-head">
                           <span class="off-mpill is-stalled">{al.kind}</span>
-                          <strong>{al.agent || "office"}</strong>
+                          <strong>{al.agent || al.cluster || "office"}</strong>
                           <span class="off-mono off-dim-sm">{al.ts}</span>
                         </div>
                       </div>
@@ -1855,15 +1855,26 @@ function formatAlertSentence(al: OfficeAlert): string {
       : `${who}: message waiting for delivery confirmation`;
   }
 
-  // stalled
-  const ticketPart = al.ticket ? `ticket ${al.ticket}` : "active ticket";
-  const idleDur = formatDurationMinutes(al.no_activity_s ?? al.doing_age_s);
-  const toolPart = al.last_activity_tool
-    ? ` (last tool: ${al.last_activity_tool})`
-    : "";
-  return idleDur
-    ? `${who}: ${ticketPart} has had no activity for ${idleDur}${toolPart}`
-    : `${who}: ${ticketPart} stalled${toolPart}`;
+  if (al.kind === "sandbox") {
+    if (al.status === "ready") return "Sandbox ready again";
+    const cluster = al.cluster ? ` for cluster ${al.cluster}` : "";
+    const reason = al.reason ? ` (${al.reason})` : "";
+    if (al.status === "unreachable") return `Sandbox unreachable${cluster}${reason}`;
+    if (al.status === "unready") return `Sandbox not ready${cluster}${reason}`;
+    return "Unrecognised alert kind sandbox";
+  }
+
+  if (al.kind === "stalled") {
+    const ticketPart = al.ticket ? `ticket ${al.ticket}` : "active ticket";
+    const idleDur = formatDurationMinutes(al.no_activity_s ?? al.doing_age_s);
+    const toolPart = al.last_activity_tool
+      ? ` (last tool: ${al.last_activity_tool})`
+      : "";
+    return idleDur
+      ? `${who}: ${ticketPart} has had no activity for ${idleDur}${toolPart}`
+      : `${who}: ${ticketPart} stalled${toolPart}`;
+  }
+  return `Unrecognised alert kind ${al.kind.slice(0, 64)}`;
 }
 
 export function AlertsView(props: {
@@ -1930,7 +1941,8 @@ export function AlertsView(props: {
                     <div
                       class={
                         "off-alert-card " +
-                        (al.kind === "credential" && !isRecoveredCred()
+                        ((al.kind === "credential" && !isRecoveredCred()) ||
+                        (al.kind === "sandbox" && al.status === "unreachable")
                           ? "is-critical"
                           : "")
                       }
@@ -1942,8 +1954,12 @@ export function AlertsView(props: {
                               "off-mpill " +
                               (isRecoveredCred()
                                 ? "is-idle"
-                                : al.kind === "credential"
+                                : al.kind === "credential" || al.kind === "sandbox" && al.status === "unreachable"
                                   ? "is-failed"
+                                  : al.kind === "sandbox" && al.status === "ready"
+                                    ? "is-idle"
+                                    : al.kind !== "blocked" && al.kind !== "stalled"
+                                      ? "is-neutral"
                                   : "is-stalled")
                             }
                           >
