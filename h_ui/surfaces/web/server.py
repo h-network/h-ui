@@ -27,7 +27,7 @@ SECURITY = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                                "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+                                "img-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 COOKIE = "h_ui_web={}; Path=/api; HttpOnly; SameSite=Strict"
@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.bind_session(sid)
             return self._json(200, {"csrf": csrf}, self.server.cookie.format(sid))
         sid = self._cookie()
-        csrf = session.authorize(sid, self._one("X-H-UI-CSRF"), write=self.command != "GET",
+        csrf = session.authorize(sid, self._one("X-H-UI-CSRF"), write=self.command != "GET" or bool(attachment_match),
                                  urgent=action == "stop" or self.command == "DELETE", stream=action == "events")
         if path == "/api/session":
             if self.command == "DELETE":
@@ -294,9 +294,10 @@ class Handler(BaseHTTPRequestHandler):
             remaining = size
             while remaining:
                 elapsed = time.monotonic() - started
-                if elapsed >= 120:
+                if elapsed >= self.server.upload_deadline_s:
                     raise Problem(408, "upload_timeout", "Upload timed out.")
-                self.request.settimeout(min(30, 120 - elapsed))
+                self.request.settimeout(min(self.server.upload_inactivity_s,
+                                            self.server.upload_deadline_s - elapsed))
                 chunk = self.rfile.read(min(64 * 1024, remaining))
                 if not chunk:
                     raise Problem(400, "upload_length", "Upload ended before Content-Length.")
@@ -394,6 +395,8 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
         self.streams = threading.BoundedSemaphore(4)
         self.actions = threading.BoundedSemaphore(10)
         self.uploads = threading.BoundedSemaphore(4)
+        self.upload_inactivity_s = 30
+        self.upload_deadline_s = 120
         host, port = config.bind
         self.workers = set()
         self.worker_lock = threading.Lock()

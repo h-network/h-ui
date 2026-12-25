@@ -42,6 +42,7 @@ interface HistoryDrawerProps {
   onExpandBlock: (b: ExpandedBlockState) => void;
   onCopied: (ok: boolean) => void;
   onDownloadAttachment: (item: import("../lib/types").AttachmentRef) => void;
+  unavailableAttachments?: Set<string>;
 }
 
 export function PillLoader(props: { label: string }) {
@@ -201,6 +202,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
               ? `${filteredRows().length} of ${props.rows.length} loaded`
               : "Past exchanges · newest first"}
           </span>
+          <span class="attachment-retained-pill">last 4 jobs retained</span>
           <button
             type="button"
             class="hd-refresh-btn"
@@ -307,7 +309,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                             </Show>
                           </button>
 
-                          <AttachmentRows items={row.attachments} onDownload={props.onDownloadAttachment} />
+                          <AttachmentRows items={row.attachments} unavailableIds={props.unavailableAttachments} onDownload={props.onDownloadAttachment} />
                           <Show when={row.attachment_error}>
                             <div class="turn-callout callout-warn">A reply file could not be attached ({row.attachment_error}).</div>
                           </Show>

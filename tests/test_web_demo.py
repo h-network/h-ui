@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 from h_ui.surfaces.web.policy import Config
-from tests.test_web_gateway import ROOT, SESSION, bind, environment
+from tests.test_web_gateway import BASE, Browser, ROOT, SESSION, bind, environment, until
 from tools.demo_web import launch_web_demo
 from tools.web_demo_server import DemoServer, TLSRequired, demo_address
 
@@ -71,6 +71,41 @@ class DemoPolicy(unittest.TestCase):
         self.assertFalse(server.allowed_peer("::1"))
         self.assertFalse(server.same_origin_read(None, None))
         self.assertTrue(server.same_origin_read("same-origin", None))
+
+    def test_attachment_demo_exposes_upload_output_and_history_states(self):
+        target = bind()
+        with launch_web_demo(bind=target, attachment_demo=True) as demo:
+            browser = Browser(target)
+            browser.login(demo.launch_token)
+            initial = browser.snapshot()
+            self.assertIn("attachments", initial["snapshot"]["effective_actions"])
+
+            history = browser.call(BASE + "history?limit=5")
+            recent = history["exchanges"][0]["attachments"]
+            older_page = browser.call(BASE + "history?limit=5&before=" + history["next_cursor"])
+            older = older_page["exchanges"][0]["attachments"][0]
+            self.assertEqual(len(recent), 2)
+            self.assertEqual(older["filename"], "evicted-export.html")
+            with browser.open(BASE + "attachments/" + older["attachment_id"]) as response:
+                self.assertEqual(response.status, 404, response.read())
+
+            headers = {"Content-Type": "application/octet-stream",
+                       "X-H-UI-Filename": "demo-retry-me.bin"}
+            failed = browser.open(BASE + "attachments", b"x", method="POST", headers=headers)
+            self.assertEqual(failed.status, 503)
+            failed.read()
+            retried = browser.open(BASE + "attachments", b"x", method="POST", headers=headers)
+            self.assertEqual(retried.status, 201)
+            staged = json.loads(retried.read())
+            before = browser.snapshot()
+            sent = browser.call(BASE + "send", {"text": "show the file cards", "revision": before["snapshot"]["revision"],
+                                                  "dedup_key": "1234567890abcdef1234567890abcdef",
+                                                  "attachment_ids": [staged["attachment_id"]]}, status=202)
+            with browser.stream(before["cursor"]) as events:
+                terminal = until(events)[-1][2]
+            self.assertEqual(terminal["turn_id"], sent["turn_id"])
+            self.assertEqual(len(terminal["attachments"]), 2)
+            self.assertEqual(terminal["attachment_error"], "too_many_files")
 
 
 @unittest.skipUnless(os.environ.get("H_UI_AGENT_SOURCE"), "requires scripted single-serve")

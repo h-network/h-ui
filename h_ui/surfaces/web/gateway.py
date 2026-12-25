@@ -1,5 +1,6 @@
 """One fixed embedded connection. Only named intents reach the controller."""
 from dataclasses import asdict
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import secrets
@@ -195,7 +196,7 @@ class Connection:
     def _expire_pending(self):
         now = time.monotonic()
         expired = [alias for alias, item in self.attachment_refs.items()
-                   if item.get("pending") and item["expires"] <= now]
+                   if item.get("pending") and not item.get("discarding") and item["expires"] <= now]
         for alias in expired:
             item = self.attachment_refs.pop(alias)
             self.attachment_aliases.pop((item["owner"], item["backend_id"]), None)
@@ -209,18 +210,42 @@ class Connection:
                 raise Problem(404, "not_found", "Attachment not found.")
             if item.get("claimed"):
                 raise Problem(409, "attachment_claimed", "Attachment is already in a run.")
-            self.controller.discard_attachment(item["backend_id"])
-            self.attachment_refs.pop(alias, None)
-            self.attachment_aliases.pop((sid, item["backend_id"]), None)
-            self.attachment_bytes -= item["ref"].size_bytes
-            return {"deleted": alias}
+            if item.get("discarding"):
+                raise Problem(409, "attachment_busy", "Attachment removal is already in progress.")
+            item["discarding"] = True
+            backend_id = item["backend_id"]
+        try:
+            self.controller.discard_attachment(backend_id)
+        except Exception:
+            with self.attachment_lock:
+                if self.attachment_refs.get(alias) is item:
+                    item["discarding"] = False
+            raise
+        with self.attachment_lock:
+            if self.attachment_refs.get(alias) is item:
+                self.attachment_refs.pop(alias, None)
+                self.attachment_aliases.pop((sid, backend_id), None)
+                self.attachment_bytes -= item["ref"].size_bytes
+        return {"deleted": alias}
 
     def download(self, sid, alias):
         with self.attachment_lock:
             item = self.attachment_refs.get(alias)
             if not item or item["owner"] != sid or item["expires"] <= time.monotonic():
                 raise Problem(404, "not_found", "Attachment not found.")
-            return self.controller.download_attachment(item["backend_id"], max_bytes=10 * 1024 * 1024)
+            if item.get("discarding"):
+                raise Problem(409, "attachment_busy", "Attachment removal is in progress.")
+            backend_id = item["backend_id"]
+        @contextmanager
+        def result():
+            try:
+                with self.controller.download_attachment(backend_id, max_bytes=10 * 1024 * 1024) as downloaded:
+                    yield downloaded
+            except core.ControllerError as exc:
+                if exc.status == 404:
+                    raise Problem(404, "not_found", "Attachment not found.") from None
+                raise
+        return result()
 
     def read(self, action, query, sid=None):
         if action == "snapshot":
@@ -290,21 +315,27 @@ class Connection:
                         item = self.attachment_refs.get(alias)
                         if not item or item["owner"] != self.attachment_owner or not item.get("pending"):
                             raise Problem(409, "attachment_unavailable", "A staged attachment expired or is unavailable.")
-                        if item.get("claimed"):
+                        if item.get("claimed") or item.get("discarding"):
                             raise Problem(409, "attachment_claimed", "A staged attachment is already in a run.")
                         backend_ids.append(item["backend_id"])
+                    self.controller.caps.encode(
+                        snap.selected_provider, snap.tuning, text,
+                        attachment_ids=tuple(backend_ids), return_attachments=bool(backend_ids),
+                    )
                     for alias in raw_ids:
                         self.attachment_refs[alias]["claimed"] = True
-                if not raw_ids:
-                    self.controller.caps.encode(snap.selected_provider, snap.tuning, text)
                 try:
                     tid = self.controller.dispatch(core.SubmitPrompt(
                         CHAT, text, key, attachment_ids=tuple(backend_ids), return_attachments=bool(backend_ids)))
-                except Exception:
-                    with self.attachment_lock:
-                        for alias in raw_ids:
-                            if alias in self.attachment_refs:
-                                self.attachment_refs[alias]["claimed"] = False
+                except core.ControllerError as exc:
+                    definitely_not_admitted = (
+                        exc.status is not None and 400 <= exc.status < 500
+                    ) or exc.code in {"invalid_key", "state_failed", "closed", "denied", "busy"}
+                    if definitely_not_admitted:
+                        with self.attachment_lock:
+                            for alias in raw_ids:
+                                if alias in self.attachment_refs:
+                                    self.attachment_refs[alias]["claimed"] = False
                     raise
                 if not tid:
                     raise Problem(409, "duplicate", "Already processed.")

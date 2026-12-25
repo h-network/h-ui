@@ -192,22 +192,36 @@ export function createGatewayClient(onExpired: () => void) {
     });
   }
 
-  async function uploadAttachment(connId: string, file: File): Promise<ApiResult<AttachmentRef & { error?: { code?: string; message?: string } }>> {
+  async function uploadAttachment(
+    connId: string,
+    file: File,
+    onProgress?: (percent: number) => void,
+  ): Promise<ApiResult<AttachmentRef & { error?: { code?: string; message?: string } }>> {
     const path = connBase(connId) + "/attachments";
-    const resp = await window.fetch(path, {
-      credentials: "same-origin",
-      method: "POST",
-      headers: {
-        ...(csrfToken ? { "X-H-UI-CSRF": csrfToken } : {}),
-        "X-H-UI-Filename": encodeURIComponent(file.name),
-        "Content-Type": file.type || "application/octet-stream",
-      },
-      body: file,
+    return new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", path, true);
+      request.withCredentials = true;
+      request.timeout = 125000;
+      if (csrfToken) request.setRequestHeader("X-H-UI-CSRF", csrfToken);
+      request.setRequestHeader("X-H-UI-Filename", encodeURIComponent(file.name));
+      request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress?.(Math.min(100, Math.round(event.loaded * 100 / event.total)));
+      };
+      const finish = () => {
+        let data: (AttachmentRef & { error?: { code?: string; message?: string } }) | null = null;
+        try { data = JSON.parse(request.responseText); } catch { data = null; }
+        if (request.status === 401) onExpired();
+        resolve({ ok: request.status >= 200 && request.status < 300,
+          status: request.status || 0, data });
+      };
+      request.onload = finish;
+      request.onerror = finish;
+      request.ontimeout = finish;
+      request.onabort = finish;
+      request.send(file);
     });
-    let data: (AttachmentRef & { error?: { code?: string; message?: string } }) | null = null;
-    try { data = await resp.json(); } catch { data = null; }
-    if (resp.status === 401) onExpired();
-    return { ok: resp.ok, status: resp.status, data };
   }
 
   async function discardAttachment(connId: string, attachmentId: string): Promise<ApiResult> {
@@ -216,7 +230,8 @@ export function createGatewayClient(onExpired: () => void) {
 
   async function downloadAttachment(connId: string, attachmentId: string): Promise<ApiResult<Blob>> {
     const path = connBase(connId) + "/attachments/" + encodeURIComponent(attachmentId);
-    const resp = await window.fetch(path, { credentials: "same-origin", method: "GET" });
+    const resp = await window.fetch(path, { credentials: "same-origin", method: "GET",
+      headers: csrfToken ? { "X-H-UI-CSRF": csrfToken } : {} });
     if (resp.status === 401) { onExpired(); return { ok: false, status: resp.status, data: null }; }
     if (!resp.ok) return { ok: false, status: resp.status, data: null };
     return { ok: true, status: resp.status, data: await resp.blob() };

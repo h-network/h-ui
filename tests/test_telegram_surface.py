@@ -50,6 +50,10 @@ class _ConfigurableExpandedServer:
         self._lock = threading.Lock()
         self._seq = 0
         self._runs: dict[str, dict] = {}
+        self.terminal_attachments: list[dict] = []
+        self.terminal_attachment_error: str | None = None
+        self.attachment_upload_delay_s = 0.0
+        self.attachment_fail_once_filename: str | None = None
         self.history_pages: list[dict] = [
             {"run_id": f"{1:032x}", "prompt": "Old Q1", "response": "Old A1", "completed_at": "2026-12-21T09:00:00Z"},
             {"run_id": f"{2:032x}", "prompt": "Recent Q2", "response": "Recent A2", "completed_at": "2026-12-21T10:00:00Z"},
@@ -264,6 +268,10 @@ class _ConfigurableExpandedServer:
                         "usage": {"input_tokens": 50, "output_tokens": 15},
                         "usage_is_incomplete": run["mode"] == "partial_usage",
                     }
+                    if run.get("attachments"):
+                        res["attachments"] = run["attachments"]
+                    if run.get("attachment_error"):
+                        res["attachment_error"] = run["attachment_error"]
                     with outer._lock:
                         run["status"] = "completed"
                         run["result"] = res
@@ -317,16 +325,32 @@ class _ConfigurableExpandedServer:
                     self._reply(401, {"error": {"code": "unauthorized"}})
                     return
                 length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(length) if length else b""
                 if self.path.startswith(f"{_API}/attachments?"):
                     from urllib.parse import parse_qs, urlsplit
                     filename = parse_qs(urlsplit(self.path).query).get("filename", [""])[0]
+                    chunks = []
+                    remaining = length
+                    while remaining:
+                        chunk = self.rfile.read(min(64 * 1024, remaining))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                        if outer.attachment_upload_delay_s:
+                            pieces = max(1, (length + 64 * 1024 - 1) // (64 * 1024))
+                            time.sleep(outer.attachment_upload_delay_s / pieces)
+                    raw = b"".join(chunks)
+                    if filename == outer.attachment_fail_once_filename:
+                        outer.attachment_fail_once_filename = None
+                        self._reply(503, {"error": {"code": "startup_timeout"}})
+                        return
                     attachment_id = f"{len(outer.attachments) + 1:032x}"
                     mime_type = self.headers.get("Content-Type", "application/octet-stream").split(";", 1)[0]
                     outer.attachments[attachment_id] = (filename, mime_type, raw)
                     self._reply(201, {"attachment_id": attachment_id, "filename": filename,
                                       "mime_type": mime_type, "size_bytes": len(raw), "direction": "in"})
                     return
+                raw = self.rfile.read(length) if length else b""
                 if self.path == f"{_API}/runs":
                     body = json.loads(raw.decode("utf-8"))
                     with outer._lock:
@@ -356,6 +380,8 @@ class _ConfigurableExpandedServer:
                             "prompt": body.get("prompt", ""),
                             "status": "running",
                             "cancel_ev": threading.Event(),
+                            "attachments": list(outer.terminal_attachments) if body.get("return_attachments") else [],
+                            "attachment_error": outer.terminal_attachment_error if body.get("return_attachments") else None,
                         }
                         if mode == "gap_410_ok":
                             rec["status"] = "completed"
