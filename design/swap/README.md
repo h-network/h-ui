@@ -42,4 +42,4 @@
 
 ## Revision Log
 
-- `v1` (`approved`): Initial cross-platform draw models (14 PNGs + editable `src/`) for `headless ↔ tmux` port swap across Office Web, macOS, iPadOS, iPhone, and Telegram Admin (Dark and Light). Pending operator review and sign-off.
+- `v1` (`approved`): Initial cross-platform draw models (14 PNGs + editable `src/`) for `headless ↔ tmux` port swap across Office Web, macOS, iPadOS, iPhone, and Telegram Admin (Dark and Light).
