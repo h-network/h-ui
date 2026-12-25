@@ -7,7 +7,10 @@ import threading
 import time
 
 from . import models as m
-from .adapter import Adapter, TERMINAL, invalid, safe_error
+from .adapter import (
+    ATTACHMENT_MAX_BYTES, Adapter, TERMINAL, invalid, parse_attachment_error,
+    parse_attachments, safe_error,
+)
 from .state import Pending, Store
 from .usage import Usage
 
@@ -25,13 +28,17 @@ class _Turn:
 def _result(event):
     if event is None:
         return m.StatusCheckResult("running")
+    attachments = parse_attachments(event.get("attachments"))
+    attachment_error = parse_attachment_error(event.get("attachment_error"))
     if event["status"] == "failed":
         error = safe_error(None, event)
         storage = error.code == "storage_failed"
         text = event.get("response") if storage else None
         return m.StatusCheckResult("failed", text if isinstance(text, str) else None,
-                                   error.code, error.message, storage)
-    return m.StatusCheckResult(event["status"], event.get("response") if event["status"] == "completed" else None)
+                                   error.code, error.message, storage,
+                                   attachments=attachments, attachment_error=attachment_error)
+    return m.StatusCheckResult(event["status"], event.get("response") if event["status"] == "completed" else None,
+                               attachments=attachments, attachment_error=attachment_error)
 
 
 class Controller:
@@ -78,6 +85,8 @@ class Controller:
                 actions.add("cli")
             if provider:
                 actions.add("submit")
+                if caps.attachment_limits is not None:
+                    actions.add("attachments")
                 if not provider.model_fixed and provider.model_allowed != ():
                     actions.add("model")
                 if provider.efforts:
@@ -88,6 +97,7 @@ class Controller:
             self.chat, state.revision, caps.session, caps.provider, caps.providers, caps.settings,
             caps.history, state.selected, state.tuning, state.activity,
             self._turn.ref.turn_id if self._turn else None, frozenset(actions),
+            caps.attachment_limits,
         )
 
     def _save(self, state, *, changed=False):
@@ -120,7 +130,14 @@ class Controller:
                 return self._usage.snapshot()
             if isinstance(intent, m.CancelTurn):
                 return self._stop(intent.turn_id)
-            if isinstance(intent, m.CheckRunStatus):
+            if isinstance(intent, m.UploadAttachment):
+                limits = self.caps.attachment_limits
+                if limits is None:
+                    raise m.ControllerError("attachments_disabled", "Attachments are not supported by the backend.", 403)
+                upload_cap = limits.max_bytes
+            elif isinstance(intent, m.DiscardAttachment):
+                pass
+            elif isinstance(intent, m.CheckRunStatus):
                 ref = self._checks.get(intent.turn_id)
                 if ref is None:
                     raise m.ControllerError("stale", "This status check is no longer available.")
@@ -132,7 +149,14 @@ class Controller:
                 return self._submit(intent)
             else:
                 return self._setting(intent)
-        # Slow reads never hold the turn lock.
+        # Slow I/O never holds the turn lock.
+        if isinstance(intent, m.UploadAttachment):
+            return self.api.upload_attachment(
+                intent.filename, intent.stream, intent.size_bytes,
+                mime_type=intent.mime_type, max_bytes=upload_cap,
+            )
+        if isinstance(intent, m.DiscardAttachment):
+            return self.api.discard_attachment(intent.attachment_id)
         if isinstance(intent, m.GetHistory):
             return self.api.history(session, intent.limit, intent.before)
         try:
@@ -179,6 +203,22 @@ class Controller:
         self._workers.add(thread)
         thread.start()
 
+    def upload_attachment(self, filename: str, stream, size_bytes: int, *, mime_type: str | None = None):
+        return self.dispatch(m.UploadAttachment(self.chat, filename, stream, size_bytes, mime_type))
+
+    def discard_attachment(self, attachment_id: str) -> str:
+        return self.dispatch(m.DiscardAttachment(self.chat, attachment_id))
+
+    def download_attachment(self, attachment_id: str, *, max_bytes: int | None = None):
+        with self._lock:
+            if self._closed:
+                raise m.ControllerError("closed", "Client stopped.")
+            limits = self.caps.attachment_limits
+            cap = limits.max_bytes if limits is not None else ATTACHMENT_MAX_BYTES
+        if max_bytes is not None:
+            cap = min(cap, max_bytes)
+        return self.api.download_attachment(attachment_id, max_bytes=cap)
+
     def _submit(self, intent):
         state = self.state.claim(intent.dedup_key)
         tid = secrets.token_hex(16)
@@ -187,7 +227,11 @@ class Controller:
             self.emit(m.TurnBusy(self.chat, tid))
             return tid
         try:
-            body = self.caps.encode(state.selected, state.tuning, intent.text)
+            body = self.caps.encode(
+                state.selected, state.tuning, intent.text,
+                attachment_ids=intent.attachment_ids,
+                return_attachments=intent.return_attachments,
+            )
         except m.ControllerError as exc:
             self._save(state)
             self.emit(m.TurnRejected(self.chat, tid, exc.code, exc.message))
