@@ -284,6 +284,16 @@ class Handler(BaseHTTPRequestHandler):
         fd = None
         started = time.monotonic()
         began = False
+
+        def remove_spool():
+            nonlocal path
+            if path is not None:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                path = None
+
         try:
             conn.begin_upload(sid)
             began = True
@@ -308,8 +318,13 @@ class Handler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
             os.close(fd)
             fd = None
-            with open(path, "rb", buffering=0) as source:
-                result = conn.upload(sid, filename, source, size, mime_type)
+            try:
+                with open(path, "rb", buffering=0) as source:
+                    result = conn.upload(sid, filename, source, size, mime_type)
+            finally:
+                # Remove the request spool before any success or error response
+                # can become visible to the client.
+                remove_spool()
             result["expires_at"] = (datetime.now(timezone.utc) + timedelta(seconds=limits.ttl_seconds)).isoformat().replace("+00:00", "Z")
             return self._json(201, result)
         except socket.timeout:
@@ -317,11 +332,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if fd is not None:
                 os.close(fd)
-            if path is not None:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+            remove_spool()
             if began:
                 conn.end_upload()
             self.server.uploads.release()

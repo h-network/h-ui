@@ -24,7 +24,7 @@ from urllib.parse import quote
 from h_ui import core
 from h_ui.surfaces.web.gateway import BASE
 from h_ui.surfaces.web.policy import Config, Problem
-from h_ui.surfaces.web.server import Server
+from h_ui.surfaces.web.server import Handler, Server
 from tests.test_telegram_surface import _ConfigurableExpandedServer, BACKEND_TOKEN
 from tools.web_fixture import scripted_agent
 from tools.web_demo_server import DemoServer
@@ -375,12 +375,22 @@ class Gateway(unittest.TestCase):
             return upload(sid, filename, stream, size_bytes, mime_type)
 
         self.s.connection.upload = inspect_spool
-        accepted = self.b.open(BASE + "attachments", b"x", method="POST", headers={
-            "Content-Type": "application/octet-stream", "X-H-UI-Filename": "one.bin",
-        })
+        original_json = Handler._json
+        def observe_success_before_response(handler, status, data, cookie=None):
+            if status == 201:
+                observed["removed_before_response"] = not Path(observed["path"]).exists()
+            return original_json(handler, status, data, cookie)
+        Handler._json = observe_success_before_response
+        try:
+            accepted = self.b.open(BASE + "attachments", b"x", method="POST", headers={
+                "Content-Type": "application/octet-stream", "X-H-UI-Filename": "one.bin",
+            })
+        finally:
+            Handler._json = original_json
         self.assertEqual(accepted.status, 201)
         accepted.read()
         self.assertEqual(observed["mode"], 0o600)
+        self.assertTrue(observed["removed_before_response"])
         self.assertFalse(Path(observed["path"]).exists())
         self.assertEqual(list(root.iterdir()), [])
         self.s.connection.upload = upload
@@ -453,13 +463,23 @@ class Gateway(unittest.TestCase):
             failed_path["path"] = stream.name
             raise core.ControllerError("transport", "Backend unavailable.")
         conn.upload = fail_upload
-        result = self.b.open(BASE + "attachments", b"private-body", method="POST", headers={
-            "Content-Type": "application/octet-stream", "X-H-UI-Filename": "fail.bin",
-        })
+        original_json = Handler._json
+        def observe_error_before_response(handler, status, data, cookie=None):
+            if status == 503:
+                failed_path["removed_before_response"] = not Path(failed_path["path"]).exists()
+            return original_json(handler, status, data, cookie)
+        Handler._json = observe_error_before_response
+        try:
+            result = self.b.open(BASE + "attachments", b"private-body", method="POST", headers={
+                "Content-Type": "application/octet-stream", "X-H-UI-Filename": "fail.bin",
+            })
+        finally:
+            Handler._json = original_json
         self.assertEqual(result.status, 503)
         error_body = result.read()
         self.assertNotIn(b"private-body", error_body)
         self.assertNotIn(str(failed_path["path"]).encode(), error_body)
+        self.assertTrue(failed_path["removed_before_response"])
         self.assertFalse(Path(failed_path["path"]).exists())
         conn.upload = original_upload
 
