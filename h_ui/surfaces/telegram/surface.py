@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 from dataclasses import dataclass, field
+import io
 import queue
 import secrets
 import sys
@@ -23,6 +24,9 @@ import time
 from typing import Any
 
 from h_ui.core import (
+    ATTACHMENT_MAX_BYTES,
+    ATTACHMENT_MAX_PER_RUN,
+    AttachmentRef,
     CancelTurn,
     ChatSnapshot,
     CheckRunStatus,
@@ -49,10 +53,21 @@ from h_ui.core import (
     TurnTerminal,
     TurnTextDelta,
     TurnTextReplace,
+    sanitize_attachment_filename,
 )
 
 from .access import AccessGate, AuthorizedUpdate
 from .api import TelegramApi, TelegramError, chunks, poll
+from .attachments import (
+    ATTACHMENTS_DISABLED_TEXT,
+    EMPTY_FILE_TEXT,
+    UNSUPPORTED_MEDIA_TEXT,
+    InboundFile,
+    extract_inbound_file,
+    format_attachment_error,
+    format_too_large,
+    format_too_many,
+)
 from .bubble import EMPTY_MARKUP, LiveBubble
 from .keyboard import (
     build_commands,
@@ -72,6 +87,7 @@ from .keyboard import (
 )
 
 BUSY_TEXT = "Still working. Use Stop or /cancel before starting another run."
+ATTACHMENT_BUSY_TEXT = "Still working. Use Stop or /cancel, then resend your files."
 EXTERNAL_BUSY_TEXT = (
     "The agent is busy with a run started from another client. "
     "Wait for it to finish, or stop it in the client that started it."
@@ -80,6 +96,24 @@ UNCERTAIN_TEXT = "Run outcome unknown. Check history or workspace before repeati
 SESSION_MGMT_REFUSAL = "Session management is handled on the CLI, not in Telegram."
 _SESSION_MGMT_CMDS = frozenset({"sessions", "new", "rename", "fork", "delete"})
 _STOP_SENTINEL = object()
+DEFAULT_ALBUM_SETTLE_S = 1.5
+
+
+@dataclass
+class _AlbumBuffer:
+    media_group_id: str
+    first_auth: AuthorizedUpdate
+    items: list[InboundFile | None] = field(default_factory=list)
+    existing_names: set[str] = field(default_factory=set)
+    caption: str = ""
+    created_at: float = field(default_factory=time.monotonic)
+    max_deadline: float = 0.0
+    timer: threading.Timer | None = None
+
+
+@dataclass(frozen=True)
+class _FlushAlbum:
+    buf: _AlbumBuffer
 
 
 @dataclass
@@ -201,6 +235,7 @@ class TelegramSurface:
         voice=None,
         edit_interval: float = 1.0,
         typing_interval: float = 4.5,
+        album_settle_s: float = DEFAULT_ALBUM_SETTLE_S,
     ) -> None:
         if type(allowed_chat_id) is not int or allowed_chat_id <= 0:
             raise ValueError("allowed_chat_id must be a single positive integer.")
@@ -220,11 +255,14 @@ class TelegramSurface:
                 voice.ensure_max_chars()
         self._edit_interval = edit_interval
         self._typing_interval = typing_interval
+        self._album_settle_s = max(0.02, float(album_settle_s))
 
         self._lock = threading.RLock()
         self._submit_cond = threading.Condition()
         self._submitting = False
         self._prompt_refs: dict[str, int] = {}
+        self._attachment_turns: set[str] = set()
+        self._albums: dict[str, _AlbumBuffer] = {}
 
         self._snapshot: ChatSnapshot | None = None
         self._turns: dict[str, _TurnView] = {}
@@ -366,16 +404,167 @@ class TelegramSurface:
 
     # ---- Command worker ----
 
-    def _process_update(self, auth: AuthorizedUpdate) -> None:
+    def _process_update(self, auth: Any) -> None:
+        if isinstance(auth, _FlushAlbum):
+            self._handle_inbound_files(
+                auth.buf.first_auth,
+                auth.buf.items,
+                auth.buf.caption,
+                str(auth.buf.first_auth.update_id),
+            )
+            return
         if auth.kind == "callback_query":
             self._handle_callback(auth)
         elif auth.kind == "message":
             self._handle_message(auth)
 
+    def _trigger_album_flush(self, media_group_id: str, buf: _AlbumBuffer) -> None:
+        with self._lock:
+            if self._albums.get(media_group_id) is not buf:
+                return
+            del self._albums[media_group_id]
+        if self._stop.is_set():
+            return
+        self._cmd_worker.submit(_FlushAlbum(buf))
+
+    def _buffer_album_item(self, auth: AuthorizedUpdate, media_group_id: str) -> None:
+        if self._is_dup(str(auth.update_id)):
+            return
+        with self._lock:
+            if self._stop.is_set():
+                return
+            buf = self._albums.get(media_group_id)
+            if buf is None:
+                now = time.monotonic()
+                buf = _AlbumBuffer(
+                    media_group_id=media_group_id,
+                    first_auth=auth,
+                    created_at=now,
+                    max_deadline=now + max(self._album_settle_s * 3.0, 0.2),
+                )
+                self._albums[media_group_id] = buf
+            inbound = extract_inbound_file(auth.payload, existing_names=buf.existing_names)
+            buf.items.append(inbound)
+            if not buf.caption:
+                cap = auth.payload.get("caption")
+                if isinstance(cap, str) and cap.strip():
+                    buf.caption = cap
+            if buf.timer is not None:
+                buf.timer.cancel()
+            delay = max(0.01, min(self._album_settle_s, buf.max_deadline - time.monotonic()))
+            timer = threading.Timer(delay, self._trigger_album_flush, args=(media_group_id, buf))
+            timer.daemon = True
+            buf.timer = timer
+            timer.start()
+
+    def _discard_staged(self, attachment_ids: list[str]) -> None:
+        discard = getattr(self._controller, "discard_attachment", None)
+        if not callable(discard):
+            return
+        for aid in attachment_ids:
+            with suppress(ControllerError, Exception):
+                discard(aid)
+
+    def _handle_inbound_files(
+        self,
+        auth: AuthorizedUpdate,
+        items: list[InboundFile | None],
+        prompt_text: str,
+        dedup_key: str,
+    ) -> None:
+        if self._is_dup(dedup_key):
+            return
+        if not items or any(item is None for item in items):
+            self._send_text(UNSUPPORTED_MEDIA_TEXT)
+            return
+        files = [item for item in items if item is not None]
+        snap = self._fresh_snapshot()
+        limits = snap.attachment_limits
+        if limits is None:
+            self._send_text(ATTACHMENTS_DISABLED_TEXT)
+            return
+        if len(files) > limits.max_per_run:
+            self._send_text(format_too_many(len(files), limits.max_per_run))
+            return
+        with self._lock:
+            local_busy = self._active_turn_id is not None
+        if local_busy:
+            self._send_text(ATTACHMENT_BUSY_TEXT)
+            return
+        for item in files:
+            if item.file_size is not None:
+                if item.file_size == 0:
+                    self._send_text(EMPTY_FILE_TEXT)
+                    return
+                if item.file_size > limits.max_bytes:
+                    self._send_text(format_too_large(item.filename, item.file_size, limits.max_bytes))
+                    return
+
+        uploaded_ids: list[str] = []
+        try:
+            for item in files:
+                if self._stop.is_set():
+                    self._discard_staged(uploaded_ids)
+                    return
+                info = self._api.get_file(item.file_id)
+                fsize = info.get("file_size")
+                if type(fsize) is int:
+                    if fsize == 0:
+                        self._discard_staged(uploaded_ids)
+                        self._send_text(EMPTY_FILE_TEXT)
+                        return
+                    if fsize > limits.max_bytes:
+                        self._discard_staged(uploaded_ids)
+                        self._send_text(format_too_large(item.filename, fsize, limits.max_bytes))
+                        return
+                try:
+                    raw = self._api.download_file(info["file_path"], max_bytes=limits.max_bytes)
+                except ValueError:
+                    self._discard_staged(uploaded_ids)
+                    self._send_text(format_too_large(item.filename, None, limits.max_bytes))
+                    return
+                if not raw:
+                    self._discard_staged(uploaded_ids)
+                    self._send_text(EMPTY_FILE_TEXT)
+                    return
+                ref = self._controller.upload_attachment(
+                    item.filename,
+                    io.BytesIO(raw),
+                    len(raw),
+                    mime_type=item.mime_type,
+                )
+                uploaded_ids.append(ref.attachment_id)
+        except ControllerError as exc:
+            self._discard_staged(uploaded_ids)
+            self._send_text(exc.message)
+            return
+        except (TelegramError, ValueError):
+            self._discard_staged(uploaded_ids)
+            self._send_text("Could not download attachment from Telegram. Try sending it again.")
+            return
+
+        self._submit_prompt(
+            auth,
+            prompt_text,
+            dedup_key,
+            attachment_ids=tuple(uploaded_ids),
+            return_attachments=True,
+        )
+
     def _handle_message(self, auth: AuthorizedUpdate) -> None:
         text = auth.payload.get("text")
         if not isinstance(text, str) or not text.strip():
-            self._send_text("Send a text message.")
+            mgid = auth.payload.get("media_group_id")
+            if isinstance(mgid, str) and mgid.strip():
+                self._buffer_album_item(auth, mgid.strip())
+                return
+            inbound = extract_inbound_file(auth.payload)
+            if inbound is not None:
+                cap = auth.payload.get("caption")
+                prompt_text = cap if isinstance(cap, str) and cap.strip() else ""
+                self._handle_inbound_files(auth, [inbound], prompt_text, str(auth.update_id))
+                return
+            self._send_text(UNSUPPORTED_MEDIA_TEXT)
             return
 
         dedup_key = str(auth.update_id)
@@ -517,7 +706,15 @@ class TelegramSurface:
         mode = self._voice_mode()
         self._send_text(f"Unknown voice mode. Voice replies are {mode}. Use /voice on, /voice full, or /voice off.")
 
-    def _submit_prompt(self, auth: AuthorizedUpdate, text: str, dedup_key: str) -> None:
+    def _submit_prompt(
+        self,
+        auth: AuthorizedUpdate,
+        text: str,
+        dedup_key: str,
+        *,
+        attachment_ids: tuple[str, ...] = (),
+        return_attachments: bool = False,
+    ) -> None:
         if self._is_dup(dedup_key):
             return
         mid = auth.payload.get("message_id")
@@ -525,10 +722,21 @@ class TelegramSurface:
         with self._submit_cond:
             self._submitting = True
         try:
-            turn_id = self._controller.dispatch(SubmitPrompt(self._cid_str, text, dedup_key))
+            turn_id = self._controller.dispatch(
+                SubmitPrompt(
+                    self._cid_str,
+                    text,
+                    dedup_key,
+                    attachment_ids=attachment_ids,
+                    return_attachments=return_attachments,
+                )
+            )
             with self._submit_cond:
-                if turn_id is not None and prompt_mid is not None:
-                    self._prompt_refs[turn_id] = prompt_mid
+                if turn_id is not None:
+                    if prompt_mid is not None:
+                        self._prompt_refs[turn_id] = prompt_mid
+                    if attachment_ids:
+                        self._attachment_turns.add(turn_id)
         except ControllerError as exc:
             self._send_text(exc.message)
         finally:
@@ -843,6 +1051,10 @@ class TelegramSurface:
                 self._send_text(exc.message)
                 return
             self._send_text(self._format_status_check(res))
+            if res.outcome == "completed":
+                self._deliver_outbound_attachments(res.attachments, res.attachment_error)
+            elif res.attachment_error:
+                self._send_text(format_attachment_error(res.attachment_error))
             return
 
         # 2. Pending inline picker / history menu callback.
@@ -987,14 +1199,22 @@ class TelegramSurface:
             return
 
         if isinstance(event, TurnBusy):
-            view = self._pop_turn(event.turn_id)
+            view, is_att = self._pop_turn_with_kind(event.turn_id)
             if view is not None:
                 # Telegram had no active turn of its own; backend returned 409 busy from another client.
+                if is_att:
+                    snap = self._cached_snapshot()
+                    limits = getattr(snap, "attachment_limits", None)
+                    raw_ttl = getattr(limits, "ttl_seconds", None)
+                    ttl = raw_ttl if type(raw_ttl) is int and raw_ttl > 0 else 900
+                    busy_msg = f"{EXTERNAL_BUSY_TEXT} Resend your files once idle (uploads stay valid for {ttl} s)."
+                else:
+                    busy_msg = EXTERNAL_BUSY_TEXT
                 with suppress(TelegramError):
-                    view.bubble.finish(EXTERNAL_BUSY_TEXT, outcome="failed", has_output=False)
+                    view.bubble.finish(busy_msg, outcome="failed", has_output=False)
             else:
                 # Telegram already has an active turn of its own; Stop or /cancel applies.
-                self._send_text(BUSY_TEXT)
+                self._send_text(ATTACHMENT_BUSY_TEXT if is_att else BUSY_TEXT)
             return
 
         if isinstance(event, TurnRejected):
@@ -1043,6 +1263,7 @@ class TelegramSurface:
             view = self._pop_turn(event.turn_id)
             bubble = view.bubble if view is not None else None
             text, has_output = self._format_terminal(event, bubble)
+            has_spoken_text = isinstance(event.final_text, str) and bool(event.final_text.strip())
             delivered = False
             if bubble is not None:
                 with suppress(TelegramError):
@@ -1050,10 +1271,14 @@ class TelegramSurface:
                     delivered = True
             else:
                 delivered = self._send_text(text) is not None
-            if delivered and voice_active and event.outcome == "completed" and has_output:
+            if delivered and voice_active and event.outcome == "completed" and has_spoken_text:
                 with self._lock:
                     if self._voice_epoch == voice_epoch:
                         self._voice.submit(text)
+            if event.outcome == "completed":
+                self._deliver_outbound_attachments(event.attachments, event.attachment_error)
+            elif event.attachment_error:
+                self._send_text(format_attachment_error(event.attachment_error))
             if event.can_check_status:
                 cb = f"check:{nonce()}"
                 markup = {"inline_keyboard": [[{"text": "🔍 Check status", "callback_data": cb}]]}
@@ -1062,20 +1287,60 @@ class TelegramSurface:
                 with self._lock:
                     self._checks[cb] = (event.turn_id, cmid)
 
-    def _pop_turn(self, turn_id: str) -> _TurnView | None:
+    def _deliver_outbound_attachments(
+        self,
+        attachments: tuple[AttachmentRef, ...],
+        attachment_error: str | None,
+    ) -> None:
+        if not attachments and not attachment_error:
+            return
+        snap = self._cached_snapshot()
+        limits = getattr(snap, "attachment_limits", None)
+        raw_bytes = getattr(limits, "max_bytes", None)
+        raw_count = getattr(limits, "max_per_run", None)
+        cap_bytes = raw_bytes if type(raw_bytes) is int and raw_bytes > 0 else ATTACHMENT_MAX_BYTES
+        cap_count = raw_count if type(raw_count) is int and raw_count > 0 else ATTACHMENT_MAX_PER_RUN
+        out_files = [ref for ref in attachments if ref.direction == "out"][:cap_count]
+        for ref in out_files:
+            if self._stop.is_set():
+                return
+            safe_name = sanitize_attachment_filename(ref.filename)
+            try:
+                with self._controller.download_attachment(ref.attachment_id, max_bytes=cap_bytes) as (meta, stream):
+                    data = b"".join(stream)
+                if not data:
+                    raise ValueError("empty")
+                final_name = sanitize_attachment_filename(ref.filename or meta.filename)
+                final_mime = meta.mime_type or ref.mime_type or "application/octet-stream"
+                self._api.send_document(self._chat_id, final_name, data, mime_type=final_mime)
+            except (ControllerError, TelegramError, ValueError):
+                self._send_text(f"Could not deliver returned file: {safe_name}.")
+        if attachment_error:
+            self._send_text(format_attachment_error(attachment_error))
+
+    def _pop_turn_with_kind(self, turn_id: str) -> tuple[_TurnView | None, bool]:
         self._release_gate(turn_id)
         with self._lock:
             self._prompt_refs.pop(turn_id, None)
+            is_att = turn_id in self._attachment_turns
+            self._attachment_turns.discard(turn_id)
             view = self._turns.pop(turn_id, None)
             if self._active_turn_id == turn_id:
                 self._active_turn_id = None
-            return view
+            return view, is_att
+
+    def _pop_turn(self, turn_id: str) -> _TurnView | None:
+        view, _is_att = self._pop_turn_with_kind(turn_id)
+        return view
 
     @staticmethod
     def _format_terminal(event: TurnTerminal, bubble: LiveBubble | None) -> tuple[str, bool]:
         if event.outcome == "completed":
             if isinstance(event.final_text, str) and event.final_text.strip():
                 return event.final_text, True
+            out_count = sum(1 for ref in event.attachments if ref.direction == "out")
+            if out_count:
+                return f"Returned {out_count} {'file' if out_count == 1 else 'files'}.", True
             return "Completed without text.", False
         if event.outcome == "cancelled":
             return (bubble.cancelled_text() if bubble is not None else "⏹ Stopped."), False
@@ -1102,6 +1367,9 @@ class TelegramSurface:
         if res.outcome == "completed":
             if isinstance(res.final_text, str) and res.final_text.strip():
                 return res.final_text
+            out_count = sum(1 for ref in res.attachments if ref.direction == "out")
+            if out_count:
+                return f"Returned {out_count} {'file' if out_count == 1 else 'files'}."
             return "Completed without text."
         if res.outcome == "cancelled":
             return "⏹ Stopped."
@@ -1156,20 +1424,27 @@ class TelegramSurface:
                 return False
             with self._lock:
                 active = self._active_turn_id
+                pending_albums = bool(self._albums)
             if (
                 active is None
+                and not pending_albums
                 and self._cmd_worker.wait_drained(timeout=min(0.05, rem))
                 and self._events_queue.empty()
                 and self._event_worker.wait_drained(timeout=min(0.05, rem))
             ):
                 with self._lock:
-                    if self._active_turn_id is None:
+                    if self._active_turn_id is None and not self._albums:
                         return True
             time.sleep(0.01)
 
     def stop(self, *, timeout_s: float = 3.0) -> None:
         self._stop.set()
         self._api.abort_poll()
+        with self._lock:
+            album_timers = [buf.timer for buf in self._albums.values() if buf.timer is not None]
+            self._albums.clear()
+        for timer in album_timers:
+            timer.cancel()
         if self._voice is not None:
             self._voice.close()
         if self._start_gate is not None:

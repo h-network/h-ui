@@ -466,9 +466,18 @@ def format_help(snapshot: Any, *, voice_enabled: bool = False) -> str:
     active = _active_provider(snapshot)
     model_fixed = getattr(active, "model_fixed", None) if active is not None else None
 
+    att_limits = getattr(snapshot, "attachment_limits", None)
+    if att_limits is not None:
+        max_files = getattr(att_limits, "max_per_run", 4)
+        max_bytes = getattr(att_limits, "max_bytes", 10 * 1024 * 1024)
+        max_mib = f"{max_bytes / (1024 * 1024):.1f}".removesuffix(".0")
+        intro = f"Send a message, photo, or document (up to {max_files} files, {max_mib} MiB each) to continue this session."
+    else:
+        intro = "Send any message to continue this session."
+
     lines = [
         f"Connected to h-agent · {selected} (session: {session_name}).",
-        "Send any message to continue this session.",
+        intro,
         "",
         "Commands:",
         "/cli — switch CLI in this session",

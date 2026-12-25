@@ -46,6 +46,44 @@ API startup or fatal polling error.
   (sending `/sessions`, `/new`, `/rename`, `/fork`, or `/delete` in Telegram
   directs the user to the CLI without touching the backend).
 
+## File Attachments
+
+When `GET /api/v1/capabilities` advertises `limits.attachment_bytes`,
+`limits.attachments`, `limits.attachment_pending`, and `limits.attachment_ttl_s`,
+the Telegram client supports sending and receiving files directly in the chat
+(no `/attach`, staging, or discard commands):
+
+- **Supported inbound types:** Telegram `photo` and `document` messages only.
+  Other non-text messages (`voice`, `audio`, `video`, `sticker`) receive the
+  standard text-only prompt refusal.
+- **Captions and file-only runs:** A message caption becomes the prompt; sending
+  a photo or document without a caption submits a file-only run (`prompt`
+  omitted on `POST /api/v1/runs`).
+- **Filenames and pre-download limit checks:** Photos synthesize
+  `photo-YYYYMMDD-HHMMSS.jpg` (UTC, with a numeric suffix if multiple photos in
+  an album share the same timestamp). Document filenames are sanitized to a safe
+  basename (fallback `attachment.bin`). Telegram's reported `file_size` is
+  checked against the limit (`10 MiB`, clamped to the server limit) before
+  calling `getFile` or downloading; oversize files receive a concise rejection
+  message and nothing is downloaded or uploaded.
+- **Albums (`media_group_id`):** Multi-file albums are coalesced over a short
+  settle window (`1.5 s`) into one run of `1`–`4` files in arrival order. An
+  album with more than `4` files is rejected whole with a concise notice and no
+  partial download or upload.
+- **Turn flow & returned files:** Files are downloaded from Telegram, uploaded
+  to `POST /api/v1/attachments`, and submitted with `attachment_ids` and
+  `return_attachments: true`. Activity (`M1`) and the final answer (`M2`) render
+  as usual, followed by `sendDocument` for each returned outbound file (up to
+  `4`) in order, and a warning notice (`⚠️ attachment_error: ...`) if the run
+  reported `invalid_reply_file`, `too_many_files`, or `outbox_unavailable`
+  without discarding the text reply.
+- **Errors & safety:** When attachment limits are absent from capabilities,
+  attachment messages are refused and text-only behaviour is unchanged. Busy
+  refusals instruct the operator to resend (uploads stay valid for `900 s`).
+  Upload quota (`429 attachment_quota`) and download/upload failures are
+  reported concisely without blind retries; tokens, file bytes, and local paths
+  are never logged.
+
 ## Optional spoken replies
 
 The host opts in by supplying `TELEGRAM_VOICE_HELPER` (an absolute path to
