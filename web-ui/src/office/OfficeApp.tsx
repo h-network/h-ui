@@ -831,9 +831,9 @@ export function OfficeApp(props: OfficeAppProps) {
     if (v === "admin-coops") void refreshCoops();
   });
 
-  async function handleSend(text: string) {
+  async function handleSend(text: string, agentName: string) {
     const snap = snapshot();
-    const ag = activeAgentObj();
+    const ag = snap?.agents.find((agent) => agent.name === agentName);
     if (!snap || !ag) return;
     setSending(true);
     setBanner(null);
@@ -1872,8 +1872,8 @@ export function OfficeApp(props: OfficeAppProps) {
                           void loadHistory(ag().name, meta()?.nextCursor)
                         }
                         onReloadHistory={() => void loadHistory(ag().name, null)}
-                        onSend={(txt) => void handleSend(txt)}
-                        onSendAttachment={(ref) => handleSendAttachment(ag().name, ref)}
+                        onSend={(txt, agentName) => void handleSend(txt, agentName)}
+                        onSendAttachment={(agentName, ref) => handleSendAttachment(agentName, ref)}
                         onUploadAttachment={uploadOfficeAttachment}
                         onDiscardAttachment={discardOfficeAttachment}
                         onDownloadAttachment={downloadOfficeAttachment}

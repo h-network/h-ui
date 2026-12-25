@@ -87,8 +87,8 @@ export interface OfficeChatViewProps {
   onMobileBack: () => void;
   onLoadOlderHistory: () => void;
   onReloadHistory: () => void;
-  onSend: (text: string) => void;
-  onSendAttachment: (attachment: AttachmentRef) => Promise<"accepted" | "rejected" | "uncertain">;
+  onSend: (text: string, agentName: string) => void;
+  onSendAttachment: (agentName: string, attachment: AttachmentRef) => Promise<"accepted" | "rejected" | "uncertain">;
   onUploadAttachment: (file: File, onProgress: (progress: number) => void) => Promise<AttachmentRef>;
   onDiscardAttachment: (attachmentId: string) => Promise<boolean>;
   onDownloadAttachment: (item: AttachmentRef) => Promise<"downloaded" | "missing" | "failed">;
@@ -134,11 +134,11 @@ function presenceTitle(state: string): string {
 }
 
 export function OfficeChatView(props: OfficeChatViewProps) {
-  const [draft, setDraft] = createSignal("");
+  const [draftsByAgent, setDraftsByAgent] = createSignal<Record<string, string>>({});
   const [inspTab, setInspTab] = createSignal<"agent" | "history" | "tickets">("agent");
   const [attachOpen, setAttachOpen] = createSignal(false);
-  const [staged, setStaged] = createSignal<StagedUpload[]>([]);
-  const [sendingFiles, setSendingFiles] = createSignal(false);
+  const [stagedByAgent, setStagedByAgent] = createSignal<Record<string, StagedUpload[]>>({});
+  const [sendingFilesByAgent, setSendingFilesByAgent] = createSignal<Record<string, boolean>>({});
   const [dropOverlay, setDropOverlay] = createSignal(false);
   const [unavailableFiles, setUnavailableFiles] = createSignal<Set<string>>(new Set());
   const uploadFiles = new Map<string, File>();
@@ -192,12 +192,29 @@ export function OfficeChatView(props: OfficeChatViewProps) {
   const activeActivitySteps = createMemo(() => toActivitySteps(props.activeTools));
 
   const maxBytes = () => Math.min(props.agent.attachment_max_bytes || 0, 10 * 1024 * 1024);
+  const maxFileMiB = () => Math.ceil(maxBytes() / (1024 * 1024));
   const canAttach = createMemo(() => props.agent.actions.includes("attachments") && maxBytes() > 0);
+  const draft = () => draftsByAgent()[props.agent.name] || "";
+  const staged = () => stagedByAgent()[props.agent.name] || [];
+  const sendingFiles = () => Boolean(sendingFilesByAgent()[props.agent.name]);
+
+  function setDraftFor(agentName: string, value: string) {
+    setDraftsByAgent((current) => ({ ...current, [agentName]: value }));
+  }
+
+  function updateStaged(agentName: string, update: (items: StagedUpload[]) => StagedUpload[]) {
+    setStagedByAgent((current) => ({ ...current, [agentName]: update(current[agentName] || []) }));
+  }
+
+  function setSendingFilesFor(agentName: string, value: boolean) {
+    setSendingFilesByAgent((current) => ({ ...current, [agentName]: value }));
+  }
 
   function chooseFiles(files: File[]) {
+    const agentName = props.agent.name;
     const max = maxBytes();
     for (const file of files) {
-      if (staged().length >= 4) {
+      if ((stagedByAgent()[agentName] || []).length >= 4) {
         props.onToast?.("Up to 4 files can be attached.", "warn");
         break;
       }
@@ -212,34 +229,35 @@ export function OfficeChatView(props: OfficeChatViewProps) {
       const row: StagedUpload = { id, filename: file.name || "attachment.bin", mimeType: file.type || "application/octet-stream",
         sizeBytes: file.size, status: error ? "error" : "uploading", progress: 0, previewUrl,
         error, retryable: Boolean(error && !badName && file.size > 0 && file.size <= max) };
-      setStaged((cur) => [...cur, row]);
+      updateStaged(agentName, (cur) => [...cur, row]);
       uploadFiles.set(id, file);
       if (error) {
         props.onToast?.(error, "error");
         continue;
       }
-      void uploadOne(id, file);
+      void uploadOne(agentName, id, file);
     }
   }
 
-  async function uploadOne(id: string, file: File) {
+  async function uploadOne(agentName: string, id: string, file: File) {
     try {
-      const ref = await props.onUploadAttachment(file, (progress) => setStaged((cur) => cur.map((item) =>
+      const ref = await props.onUploadAttachment(file, (progress) => updateStaged(agentName, (cur) => cur.map((item) =>
         item.id === id ? { ...item, progress } : item)));
-      setStaged((cur) => cur.map((item) => item.id === id
+      updateStaged(agentName, (cur) => cur.map((item) => item.id === id
         ? { ...item, status: "ready", attachmentId: ref.attachment_id, progress: 100, error: undefined } : item));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Upload failed — retry is safe.";
       const retryable = Boolean(error && typeof error === "object" && "retryable" in error
         && (error as { retryable?: boolean }).retryable);
-      setStaged((cur) => cur.map((item) => item.id === id
+      updateStaged(agentName, (cur) => cur.map((item) => item.id === id
         ? { ...item, status: "error", error: retryable ? "Upload failed — retry is safe" : message, retryable } : item));
       props.onToast?.(retryable ? "Upload failed — retry is safe" : message, "error");
     }
   }
 
   async function removeStaged(id: string) {
-    const item = staged().find((row) => row.id === id);
+    const agentName = props.agent.name;
+    const item = (stagedByAgent()[agentName] || []).find((row) => row.id === id);
     if (!item) return;
     if (item.attachmentId && !item.submitted && !(await props.onDiscardAttachment(item.attachmentId))) {
       props.onToast?.("Could not remove this staged file.", "warn");
@@ -247,16 +265,17 @@ export function OfficeChatView(props: OfficeChatViewProps) {
     }
     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     uploadFiles.delete(id);
-    setStaged((cur) => cur.filter((row) => row.id !== id));
+    updateStaged(agentName, (cur) => cur.filter((row) => row.id !== id));
   }
 
   function retryUpload(id: string) {
-    const item = staged().find((row) => row.id === id);
+    const agentName = props.agent.name;
+    const item = (stagedByAgent()[agentName] || []).find((row) => row.id === id);
     if (!item || item.status !== "error" || !item.retryable) return;
     const file = uploadFiles.get(id);
     if (file) {
-      setStaged((cur) => cur.map((row) => row.id === id ? { ...row, status: "uploading", progress: 0 } : row));
-      void uploadOne(id, file);
+      updateStaged(agentName, (cur) => cur.map((row) => row.id === id ? { ...row, status: "uploading", progress: 0 } : row));
+      void uploadOne(agentName, id, file);
     }
   }
 
@@ -308,34 +327,35 @@ export function OfficeChatView(props: OfficeChatViewProps) {
   });
 
   function submit() {
-    const text = draft().trim();
-    const files = staged();
-    if ((!text && files.length === 0) || !canSend() || props.sending || sendingFiles()
+    const agentName = props.agent.name;
+    const text = (draftsByAgent()[agentName] || "").trim();
+    const files = stagedByAgent()[agentName] || [];
+    if ((!text && files.length === 0) || !canSend() || props.sending || sendingFilesByAgent()[agentName]
       || files.some((item) => item.status !== "ready" || !item.attachmentId)) return;
-    setDraft("");
+    setDraftFor(agentName, "");
     setAttachOpen(false);
-    if (files.length === 0) props.onSend(text);
+    if (files.length === 0) props.onSend(text, agentName);
     else void (async () => {
-      setSendingFiles(true);
+      setSendingFilesFor(agentName, true);
       let uncertain = false;
       for (const item of files) {
-        const status = await props.onSendAttachment({ attachment_id: item.attachmentId!, filename: item.filename,
+        const status = await props.onSendAttachment(agentName, { attachment_id: item.attachmentId!, filename: item.filename,
           mime_type: item.mimeType, size_bytes: item.sizeBytes, direction: "in" });
         if (status === "accepted") {
           if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
           uploadFiles.delete(item.id);
-          setStaged((cur) => cur.filter((row) => row.id !== item.id));
+          updateStaged(agentName, (cur) => cur.filter((row) => row.id !== item.id));
         } else {
-          setStaged((cur) => cur.map((row) => row.id === item.id
+          updateStaged(agentName, (cur) => cur.map((row) => row.id === item.id
             ? { ...row, status: "error", retryable: false, submitted: status === "uncertain",
                 error: status === "uncertain" ? "Admission outcome unknown — check Conversations before repeating." : "Office refused this file." }
             : row));
           if (status === "uncertain") { uncertain = true; break; }
         }
       }
-      if (!uncertain && text) props.onSend(text);
-      else if (uncertain && text) setDraft(text);
-      setSendingFiles(false);
+      if (!uncertain && text) props.onSend(text, agentName);
+      else if (uncertain && text) setDraftFor(agentName, text);
+      setSendingFilesFor(agentName, false);
     })();
     queueMicrotask(scrollToBottom);
   }
@@ -357,7 +377,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
       <Show when={dropOverlay()}>
         <div class="attachment-dropzone office-drop-overlay" role="status">
           <div class="attachment-drop-card"><strong>Drop files to attach to this prompt</strong>
-            <span>Up to 4 files per message · Max 10 MiB each</span><span>Drag &amp; drop · Paste</span>
+            <span>Up to 4 files per message · Max {maxFileMiB()} MiB each</span><span>Drag &amp; drop · Paste</span>
           </div>
         </div>
       </Show>
@@ -803,7 +823,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             formId="office-composer-form"
             inputId="office-prompt-input"
             value={draft()}
-            onInput={(v) => setDraft(v)}
+            onInput={(v) => setDraftFor(props.agent.name, v)}
             onSubmit={submit}
             placeholder={
               props.agent.paused

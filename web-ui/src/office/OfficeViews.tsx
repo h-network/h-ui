@@ -938,17 +938,7 @@ export function ConversationsView(props: {
                       <strong>{th.messages[0].from}:</strong> {th.messages[0].text}
                       <AttachmentRows items={th.messages[0].attachments} direction={th.messages[0].to === "api" ? "in" : "out"}
                         onDownload={(item) => void props.onDownloadAttachment(item)} />
-                      <Show when={props.canDelivery}>
-                        <div class="off-inline-flex">
-                          <Show when={props.deliveryCache[th.messages[0].stream_id]}>
-                            {(custody) => <span class={"off-mpill is-" + custody().state}>{custody().state}</span>}
-                          </Show>
-                          <button type="button" class="off-btn off-btn-xs" onClick={(event) => {
-                            event.stopPropagation(); props.onLookupStream(th.messages[0].stream_id);
-                          }}>Check delivery</button>
-                        </div>
-                      </Show>
-                      <Show when={th.messages[0].attachment_error}><div class="turn-callout attachment-error-callout">
+                      <Show when={th.messages[0].attachment_error}><div class="turn-callout callout-warn attachment-error-callout">
                         <span aria-hidden="true">⚠</span><strong>attachment_error:</strong><span>{th.messages[0].attachment_error}</span></div></Show>
                     </div>
 
@@ -969,7 +959,7 @@ export function ConversationsView(props: {
                                 }}>Check delivery</button>
                               </div>
                             </Show>
-                            <Show when={reply.attachment_error}><div class="turn-callout attachment-error-callout">
+                            <Show when={reply.attachment_error}><div class="turn-callout callout-warn attachment-error-callout">
                               <span aria-hidden="true">⚠</span><strong>attachment_error:</strong><span>{reply.attachment_error}</span></div></Show>
                           </div>
                         )}
