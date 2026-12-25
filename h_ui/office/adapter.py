@@ -210,7 +210,10 @@ class Adapter:
         confirmation = data.get("confirmation")
         if confirmation not in (None, "pending", "unverified"):
             raise invalid()
-        return Delivery(sid, data["state"], confirmation, locations)
+        reason = data.get("reason")
+        if reason not in (None, "drain_timeout", "invalid_state", "host_error"):
+            reason = None
+        return Delivery(sid, data["state"], confirmation, locations, reason)
 
     def providers(self):
         rows = _rows(self._json("/providers"), "providers")
@@ -288,6 +291,25 @@ class Adapter:
         if data.get("id") != body["id"] or data.get("status") != "queued":
             raise invalid()
         return _admission(data, agent)
+
+    def switch_port(self, agent, port_type, body, key):
+        if (not contract.NAME.fullmatch(agent) or port_type not in ("headless", "tmux")
+                or not isinstance(body, dict) or body.get("port_type") != port_type
+                or body.keys() - {"port_type", "model", "effort"}):
+            raise invalid()
+        try:
+            data = self._json(f"/agents/{agent}/port", raw=self.encode(body, 65536), key=key)
+        except OfficeError as exc:
+            if exc.status == 409:
+                raise OfficeError("swap_in_progress", "A port switch is already running for this agent.", 409) from None
+            raise
+        from_port = data.get("from_port_type")
+        target = data.get("port_type")
+        sid = data.get("stream_id")
+        if (data.get("agent") != agent or from_port not in ("headless", "tmux") or from_port == target
+                or target != port_type or not isinstance(sid, str) or not contract.ID.fullmatch(sid)):
+            raise invalid()
+        return sid
 
     def cancel(self, agent, sid, key):
         data = self._json(f"/agents/{agent}/runs/{sid}/cancel", raw=b"", key=key)

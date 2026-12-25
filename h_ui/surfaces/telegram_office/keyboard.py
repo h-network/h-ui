@@ -24,6 +24,7 @@ OFFICE_BUTTONS = {
     "overview": "📋 Overview",
     "ticket": "🎫 Add ticket",
     "lifecycle": "⏯ Lifecycle",
+    "port": "🔀 Port",
     "hire": "➕ Hire",
     "alerts": "🔔 Alerts",
     "broadcast": "📢 Broadcast",
@@ -86,6 +87,8 @@ def parse_office_input(text: str) -> tuple[str | None, str]:
         return "ticket", ""
     if stripped == OFFICE_BUTTONS["lifecycle"]:
         return "lifecycle", ""
+    if stripped == OFFICE_BUTTONS["port"]:
+        return "port", ""
     if stripped == OFFICE_BUTTONS["hire"]:
         return "hire", ""
     if stripped == OFFICE_BUTTONS["alerts"]:
@@ -166,6 +169,9 @@ def agent_badge(agent: Any) -> str:
         tags.append("paused")
     if getattr(agent, "delivery_unverified", False):
         tags.append("unverified")
+    switching = getattr(agent, "switching", None)
+    if switching is not None:
+        tags.append(f"switching {switching.from_port}→{switching.to_port}")
     return f"{icon} {name} ({', '.join(tags)})"
 
 
@@ -192,6 +198,8 @@ def build_office_keyboard(snapshot: Any) -> dict[str, Any]:
         row3.append(OFFICE_BUTTONS["lifecycle"])
     if has_grant(snapshot, "agents_admin", "providers"):
         row3.append(OFFICE_BUTTONS["hire"])
+    if getattr(snapshot, "role", None) == "operator" and has_grant(snapshot, "agents_switch_port"):
+        row3.append(OFFICE_BUTTONS["port"])
     if row3:
         rows.append(row3)
 
@@ -241,6 +249,8 @@ def build_office_commands(snapshot: Any, *, voice_enabled: bool = False) -> list
         cmds.append(("lifecycle", "Pause, resume or retire an agent (confirmed)"))
     if has_grant(snapshot, "agents_admin", "providers"):
         cmds.append(("hire", "Hire a new colleague agent (confirmed)"))
+    if snapshot.role == "operator" and has_grant(snapshot, "agents_switch_port"):
+        cmds.append(("port", "Switch a colleague between headless and tmux (confirmed)"))
     if can_broadcast(snapshot):
         cmds.append(("broadcast", "Broadcast message to all participants (confirmed)"))
     if has_grant(snapshot, "alerts"):

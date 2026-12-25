@@ -220,6 +220,13 @@ class Controller(OfficeControls):
     def _turn(self, turn_id):
         return next((r for r in reversed(self.data["sends"]) if turn_id is None or r["turn"] == turn_id), None)
 
+    def delivery_stream(self, stream_id):
+        with self.lock:
+            self._require("deliveries")
+            if not isinstance(stream_id, str) or not contract.ID.fullmatch(stream_id):
+                raise OfficeError("unknown", "No confirmed delivery ID. Do not resend automatically.")
+        return self.api.delivery(stream_id)
+
     def delivery(self, turn_id=None):
         with self.lock:
             self._require("deliveries")
@@ -337,7 +344,7 @@ class Controller(OfficeControls):
 
     def _authorize(self, name, *, attachment=False):
         a = self._find(name)
-        if (not a or not (a.can_attach if attachment else a.can_send)
+        if (not a or not (a.can_attach if attachment else a.can_send) or a.switching is not None
                 or (a.paused and a.port_type != "tmux")
                 or self.stopped.is_set() or name == self.retiring):
             raise denied()

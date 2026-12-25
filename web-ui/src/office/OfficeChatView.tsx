@@ -458,7 +458,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                 <Show when={props.agent.switching}>
                   {(sw) => <Pill surface="gel" dot={true} size="sm" class="off-switch-header-pill">
                     {props.isMobile
-                      ? `${sw().from_port} → ${sw().to_port} · ${switchElapsed(sw().since, switchTick())}s`
+                      ? `${sw().from_port}→${sw().to_port} ${switchElapsed(sw().since, switchTick())}s`
                       : `Switching ${sw().from_port} → ${sw().to_port} · ${switchElapsed(sw().since, switchTick())}s`}
                   </Pill>}
                 </Show>
@@ -940,14 +940,16 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                     </Show>
                   </span>
                   <span class="cps-step-name">
-                    {props.activeTurn?.stopping
-                      ? `${props.agent.name} is stopping…`
-                      : props.activeTools.length > 0
-                        ? props.activeTools[props.activeTools.length - 1].tool
-                        : `${props.agent.name} is working…`}
+                    {props.agent.switching
+                      ? `Switching ${props.agent.switching.from_port} → ${props.agent.switching.to_port}`
+                      : props.activeTurn?.stopping
+                        ? `${props.agent.name} is stopping…`
+                        : props.activeTools.length > 0
+                          ? props.activeTools[props.activeTools.length - 1].tool
+                          : `${props.agent.name} is working…`}
                   </span>
                   <span class="cps-count">
-                    {formatStepCount(props.activeTools.length)}
+                    {props.agent.switching ? "locked" : formatStepCount(props.activeTools.length)}
                   </span>
                 </button>
               </div>

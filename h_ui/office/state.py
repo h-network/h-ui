@@ -62,7 +62,7 @@ class State:
                 or not contract.ID.fullmatch(control["key"])
                 or control["stream"] is not None and not contract.ID.fullmatch(control["stream"])
                 or control["ticket"] is not None and not contract.ID.fullmatch(control["ticket"])
-                or control["action"] not in ("pause", "resume", "hire", "retire", "broadcast", "ticket")):
+                or control["action"] not in ("pause", "resume", "hire", "retire", "broadcast", "ticket", "switch_port")):
             raise unsafe()
         for name in ("events", "messages", "alerts"):
             if saved[name] is not None:

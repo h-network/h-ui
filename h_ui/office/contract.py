@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 from .models import (
@@ -13,6 +13,7 @@ from .models import (
     Alert,
     Attachment,
     OfficeError,
+    Switching,
 )
 
 
@@ -149,6 +150,20 @@ def watermark(data):
     return mark
 
 
+def switching_value(value, port):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise invalid()
+    source, target, sid = value.get("from"), value.get("to"), value.get("stream_id")
+    since = value.get("since")
+    if (source not in ("headless", "tmux") or target not in ("headless", "tmux") or source == target
+            or source != port or not isinstance(sid, str) or not ID.fullmatch(sid)
+            or not isinstance(since, str) or len(since) > 64 or not since.isprintable()):
+        raise invalid()
+    return Switching(source, target, since, sid)
+
+
 def parse(data, *, kind, caps=None):
     """events_cursor is sampled before a snapshot. Null means empty or unreadable.
     alert_id is stable across feeds. events_stream and deliveries are office grants.
@@ -218,13 +233,15 @@ def parse(data, *, kind, caps=None):
         raw_att_limit = caps["limits"].get("attachment_bytes", ATTACHMENT_MAX_BYTES)
         if type(raw_att_limit) is not int or raw_att_limit <= 0:
             raise invalid()
-        attachment_limit = min(raw_att_limit, ATTACHMENT_MAX_BYTES)
+        attachment_limit = min(raw_att_limit, ATTACHMENT_MAX_BYTES, max(0, (limit - 512) * 3 // 4))
         mark = watermark(data)
         lead = data.get("lead")
         flags = [r["agent"] for r in data["agent_details"] if r.get("lead") is True]
         if flags and flags != [lead]:
             raise invalid()
         agents = {}
+        models_by_cli, efforts_by_cli = {}, {}
+        can_switch = caller["role"] == "operator" and "agents_switch_port" in grants
         for row in data["agent_details"]:
             name, port = row["agent"], row["port_type"]
             if name in INFRA or name.isdigit() or port not in ("tmux", "headless", "openshell"):
@@ -245,24 +262,44 @@ def parse(data, *, kind, caps=None):
                         and (not live or envelope.get("supports_streaming") is True
                              and envelope.get("supports_feed_resume") is True))
             activity = send and (live or "activity_stream" in actions) and envelope.get("supports_activity") is True
-            can_attach = bool("attachments" in actions and kinds & {"*", "Attachment"}
+            switching = switching_value(row.get("switching"), port)
+            send = send and switching is None
+            can_attach = bool(attachment_limit > 0 and "attachments" in actions and kinds & {"*", "Attachment"}
                               and {"messages_feed", "deliveries"} <= grants
                               and envelope.get("status_lookup") == "delivery"
-                              and target.get("supports_attachments") is True)
+                              and target.get("supports_attachments") is True and switching is None)
             context = live and "contexts" in actions
             tuning = target.get("tuning") or {}
+            cli = safe_label(row.get("cli"))
+            model_caps = tuning.get("model") or {}
+            model_mode = model_caps.get("mode")
+            model_values = model_caps.get("choices", []) if model_mode == "allowed" else []
+            if model_mode == "fixed" and safe_label(model_caps.get("fixed")):
+                model_values = [model_caps["fixed"]]
+            if cli and isinstance(model_values, list):
+                models_by_cli.setdefault(cli, set()).update(
+                    model for model in model_values if safe_label(model))
+            raw_efforts = tuning.get("efforts", [])
+            if cli and live and isinstance(raw_efforts, list):
+                efforts_by_cli.setdefault(cli, set()).update(
+                    effort for effort in raw_efforts if effort in ("low", "medium", "high"))
             agents[name] = Agent(
                 name, port, state, row["paused"], bool(row.get("delivery_unverified")), send, activity,
-                safe_label(row.get("cli")), safe_label(row.get("provider")),
-                safe_label(row.get("model")) or safe_label((tuning.get("model") or {}).get("fixed")),
+                cli, safe_label(row.get("provider")),
+                safe_label(row.get("model")) or safe_label(model_caps.get("fixed")),
                 safe_label(row.get("effort")), () if device else account_names(tuning.get("accounts")),
                 can_new=send and context and target.get("supports_new_session") is True,
                 can_cancel=live and send and "cancel" in actions and envelope.get("supports_cancel") is True,
                 can_history=context and target.get("supports_history") is True, lead=name == lead,
-                can_attach=can_attach)
+                can_attach=can_attach, can_switch_port=can_switch and port in ("headless", "tmux"),
+                switching=switching)
         if lead is not None and lead not in agents:
             raise invalid()
-        return Discovery(office, grants, tuple(agents.values()), min(limit, 1048576), mark,
+        agents = [replace(agent,
+                          switch_models=tuple(sorted(models_by_cli.get(agent.cli, set()))) if agent.can_switch_port else (),
+                          switch_efforts=tuple(sorted(efforts_by_cli.get(agent.cli, set()))) if agent.can_switch_port else ())
+                  for agent in agents.values()]
+        return Discovery(office, grants, tuple(agents), min(limit, 1048576), mark,
                          registry, accounts, kinds, caller["role"], lead, attachment_limit)
     except (KeyError, TypeError, AttributeError):
         raise invalid() from None
