@@ -201,6 +201,7 @@ export function OfficeApp(props: OfficeAppProps) {
   const [portSwapEffort, setPortSwapEffort] = createSignal<EffortKind | "">("");
   const [portSwapBusy, setPortSwapBusy] = createSignal(false);
   const [swapFailures, setSwapFailures] = createSignal<Record<string, { from: "headless" | "tmux"; to: "headless" | "tmux"; reason: "drain_timeout" | "invalid_state" | "host_error" }>>({});
+  const [swapDeliveryResults, setSwapDeliveryResults] = createSignal<Record<string, DeliveryCustody>>({});
   const handledSwapStreams = new Set<string>();
   const watchedSwapTargets = new Map<string, { agent: string; from: "headless" | "tmux"; to: "headless" | "tmux" }>();
   let swapRecoverySeeded = false;
@@ -1077,12 +1078,14 @@ export function OfficeApp(props: OfficeAppProps) {
   async function handlePortSwap(agent: string, to: "headless" | "tmux", model: string, effort: EffortKind | "", capturedRev: number): Promise<boolean> {
     const res = await api.switchAgentPort(agent, to, { ...(to === "headless" && model ? { model } : {}), ...(to === "headless" && effort ? { effort } : {}) }, newDedupKey(), capturedRev);
     if (res.ok && res.data) {
+      watchedSwapTargets.set(res.data.stream_id, { agent, from: res.data.from_port_type, to: res.data.port_type });
       setSwapFailures((prev) => { const next = { ...prev }; delete next[agent]; return next; });
       pushToast(`Port switch queued: ${res.data.from_port_type} → ${res.data.port_type}.`, "info", 3500);
       void refreshSnapshot(false);
       return true;
     }
     if (res.status === 409 && res.error?.code !== "stale_revision") {
+      setPortSwapModal(null);
       setBanner({ tone: "warn", text: "Port switch conflict. Refresh the roster to check whether a switch is already running before trying again." });
       void refreshSnapshot(false);
       return false;
@@ -1120,17 +1123,30 @@ export function OfficeApp(props: OfficeAppProps) {
         for (const turn of active) {
           const streamId = turn.stream;
           if (handledSwapStreams.has(streamId)) continue;
-          const result = await api.getDelivery({ stream_id: streamId });
-          if (!result.ok || !result.data || ["queued", "delivering", "unresolved", "unknown"].includes(result.data.state)) continue;
+          let custody = swapDeliveryResults()[streamId];
+          if (!custody) {
+            const result = await api.getDelivery({ stream_id: streamId });
+            if (!result.ok || !result.data || ["queued", "delivering", "unresolved", "unknown"].includes(result.data.state)) continue;
+            custody = result.data;
+            setSwapDeliveryResults((prev) => ({ ...prev, [streamId]: custody! }));
+            void refreshSnapshot(false);
+            continue;
+          }
+          const currentAgent = snapshot()?.agents.find((agent) => agent.name === turn.agent);
+          if (!currentAgent || currentAgent.switching) {
+            void refreshSnapshot(false);
+            continue;
+          }
           handledSwapStreams.add(streamId);
-          if (result.data.state === "delivered") {
+          if (custody.state === "delivered" && currentAgent.port_type === turn.to) {
             setSwapFailures((prev) => { const next = { ...prev }; delete next[turn.agent]; return next; });
             pushToast(`Port switch complete: ${turn.agent} is now ${turn.to}.`, "ok", 4200);
-          } else if (result.data.reason) {
-            setSwapFailures((prev) => ({ ...prev, [turn.agent]: { from: turn.from, to: turn.to, reason: result.data!.reason! } }));
-            pushToast(`Port switch stopped (${result.data.reason}). ${turn.agent} remains on ${turn.from}.`, "error", 6500);
+          } else if (custody.state === "failed" && custody.reason && currentAgent.port_type === turn.from) {
+            setSwapFailures((prev) => ({ ...prev, [turn.agent]: { from: turn.from, to: turn.to, reason: custody!.reason! } }));
+            pushToast(`Port switch stopped (${custody.reason}). ${turn.agent} remains on ${turn.from}.`, "error", 6500);
+          } else {
+            pushToast(`Port switch outcome reconciled: ${turn.agent} is on ${currentAgent.port_type}. No switch was resubmitted.`, "warn", 6500);
           }
-          void refreshSnapshot(false);
         }
       } finally { checking = false; }
     }, 1400);
@@ -2178,7 +2194,7 @@ export function OfficeApp(props: OfficeAppProps) {
                       badgeTone="warn"
                       revision={snap().revision}
                       capturedRevision={sm().capturedRev}
-                      summary="The current port will be replaced. The switch waits up to 60 seconds for the running turn to finish."
+                      summary={headlessTarget() ? "The current port will be replaced. The switch waits up to 60 seconds for the running turn to finish. Any omitted model or effort is cleared to the provider default." : "The current port will be replaced. The switch waits up to 60 seconds for the running turn to finish."}
                       confirmLabel={`Confirm ${from()} → ${sm().to}`}
                       busy={portSwapBusy()}
                       onCancel={() => setPortSwapModal(null)}
@@ -2193,7 +2209,7 @@ export function OfficeApp(props: OfficeAppProps) {
                         <div class="off-callout-warn">This colleague is the office lead. The lead role stays after the switch.</div>
                       </Show>
                       <Show when={from() === "tmux" && headlessTarget()}>
-                        <div class="off-callout-warn">Unsent keystrokes and pending permission prompts in the live pane will be dropped.</div>
+                        <div class="off-callout-warn">Keystrokes typed but not sent and any pending permission prompt will be lost.</div>
                       </Show>
                       <Show when={headlessTarget()}>
                         <div class="off-port-swap-pickers">

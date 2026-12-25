@@ -67,7 +67,7 @@ def discover(api, host_lead):
             actions.add("attachments")
         if "board" in actions and "board_write" in grants:
             actions.add("ticket")
-        agents, models, contexts = {}, {}, set()
+        agents, models, efforts_by_cli, contexts = {}, {}, {}, set()
         for row in data["agent_details"]:
             n, port = row["agent"], row["port_type"]
             if not name(n) or port not in (*LIVE, "tmux"):
@@ -84,12 +84,11 @@ def discover(api, host_lead):
             tuning = caps.get("tuning") or {}
             raw_efforts = tuning.get("efforts", [])
             check(isinstance(raw_efforts, list))
-            switch_efforts = [effort for effort in raw_efforts if effort in ("low", "medium", "high")]
+            supported_efforts = [effort for effort in raw_efforts if effort in ("low", "medium", "high")]
             path = next((p for p in caps.get("paths", []) if p.get("path_id") == "envelope"), {})
             allowed = labels(targets.get(port, []))
             live = port in LIVE
             local = []
-            switch_model_options = []
             if ("submit" in allowed and kinds & {"*", "Message"} and {"conversations", "delivery"} <= actions
                     and path.get("status_lookup") == "delivery" and (not live or
                     path.get("supports_streaming") is True and path.get("supports_feed_resume") is True)):
@@ -122,16 +121,20 @@ def discover(api, host_lead):
                     safe_options = [m for m in options if isinstance(m, str) and text(m) == m
                                     and re.fullmatch(r"[\w+./:-]{1,160}", m)]
                     models.setdefault(row["cli"], set()).update(safe_options)
-                    if "switch_port" in actions and port in ("headless", "tmux"):
-                        switch_model_options = safe_options
+                    if live:
+                        efforts_by_cli.setdefault(row["cli"], set()).update(supported_efforts)
             raw_cluster = row.get("cluster")
             cluster = raw_cluster if name(raw_cluster) else None
             agents[n] = dict(name=n, port_type=port, cluster=cluster,
                              presence=presence(row.get("presence") or {}),
                              paused=row["paused"], delivery_unverified=bool(row.get("delivery_unverified")),
                              actions=local, attachment_max_bytes=attachment_limit if "attachments" in local else 0,
-                             switching=switching, cli=row.get("cli"), switch_models=switch_model_options,
-                             switch_efforts=switch_efforts if "switch_port" in local else [])
+                             switching=switching, cli=row.get("cli"), switch_models=[], switch_efforts=[])
+        if "switch_port" in actions:
+            for item in agents.values():
+                if item["port_type"] in ("headless", "tmux") and item["cli"] in CLIS:
+                    item["switch_models"] = sorted(models.get(item["cli"], set()))
+                    item["switch_efforts"] = sorted(efforts_by_cli.get(item["cli"], set()))
         lead = data.get("lead") or host_lead
         for n, item in agents.items():
             item["lead"] = n == lead

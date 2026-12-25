@@ -170,6 +170,31 @@ class FakeOffice:
             self.delivery_reasons[stream_id] = reason
             self.swap_pending[stream_id] = (agent, to_port)
 
+    def set_port(self, name, port):
+        row = self.agents[name]
+        row["port_type"] = port
+        live = port in ("headless", "openshell")
+        envelope = dict(path_id="envelope", status_lookup="delivery", supports_feed_resume=True,
+                        supports_activity=True, supports_streaming=live, supports_reattach=False,
+                        text_granularity="both" if live else "none", supports_cancel=live)
+        paths = [envelope]
+        if live:
+            paths.insert(0, dict(envelope, path_id="ag_ui", supports_feed_resume=False))
+        caps = row.get("capabilities") or {}
+        caps["paths"] = paths
+        caps["selected_path"] = paths[0]["path_id"]
+        caps["supports_new_session"] = live
+        caps["supports_history"] = live
+        tuning = caps.setdefault("tuning", {})
+        tuning["efforts"] = ["low", "medium", "high"] if live else []
+        row["capabilities"] = caps
+        if port == "headless":
+            row["model"] = "local-model"
+            row["effort"] = None
+            tuning["model"] = dict(mode="fixed", fixed="local-model", choices=[])
+        elif port == "tmux":
+            tuning["model"] = dict(mode="none", fixed=None, choices=[])
+
     def _enrol(self, name, port, cli, provider, model, effort):
         live = port in ("headless", "openshell")
         envelope = dict(path_id="envelope", status_lookup="delivery", supports_feed_resume=True,
@@ -305,7 +330,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if reason:
                     o.deliveries[sid] = "failed"
                 else:
-                    o.agents[agent_name]["port_type"] = destination
+                    o.set_port(agent_name, destination)
                     o.deliveries[sid] = "delivered"
                 o.agents[agent_name]["switching"] = None
                 o.publish("/events", event="presence", agent=agent_name,

@@ -456,8 +456,10 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                   </Pill>
                 </Show>
                 <Show when={props.agent.switching}>
-                  {(sw) => <Pill surface="gel" dot={true} size="sm">
-                    Switching {sw().from_port} → {sw().to_port} · {switchElapsed(sw().since, switchTick())}s
+                  {(sw) => <Pill surface="gel" dot={true} size="sm" class="off-switch-header-pill">
+                    {props.isMobile
+                      ? `${sw().from_port} → ${sw().to_port} · ${switchElapsed(sw().since, switchTick())}s`
+                      : `Switching ${sw().from_port} → ${sw().to_port} · ${switchElapsed(sw().since, switchTick())}s`}
                   </Pill>}
                 </Show>
                 <Show when={props.agent.delivery_unverified}>
@@ -861,6 +863,13 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             </button>
           </Show>
 
+          <Show when={props.agent.switching}>
+            {(sw) => <div class="off-port-transition-inline" role="status">
+              <span class="off-port-transition-label">Port transition</span>
+              <strong>Switching {sw().from_port} → {sw().to_port}</strong>
+              <span>{switchElapsed(sw().since, switchTick())}s · sending locked</span>
+            </div>}
+          </Show>
           <IntegratedComposer
             shellId="office-composer-shell"
             formId="office-composer-form"
@@ -871,9 +880,11 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             placeholder={
               props.agent.paused
                 ? `${props.agent.name} is paused — resume before messaging`
-                : canSend()
-                  ? `Message ${props.agent.name}…`
-                  : "Sending is unavailable with this token"
+                : props.agent.switching
+                  ? `Switching ${props.agent.switching.from_port} → ${props.agent.switching.to_port} (${switchElapsed(props.agent.switching.since, switchTick())}s) — sending locked`
+                  : canSend()
+                    ? `Message ${props.agent.name}…`
+                    : "Sending is unavailable with this token"
             }
             ariaLabel={`Message ${props.agent.name}`}
             disabled={!canSend() || props.sending}
@@ -892,7 +903,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             onStop={() => {
               if (props.activeTurn) props.onStop(props.activeTurn.turn_id);
             }}
-            hasProgressStrip={Boolean(isWorking() && props.activeTurn)}
+            hasProgressStrip={Boolean(props.agent.switching || (isWorking() && props.activeTurn))}
             progressStrip={
               <div
                 id="composer-pill-strip"

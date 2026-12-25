@@ -272,12 +272,21 @@
 
 .off-roster-action-row { display: flex; align-items: center; gap: 4px; }
 .off-roster-action-row > .off-roster-item { min-width: 0; flex: 1 1 auto; }
-.off-roster-swap { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 0; }
+.off-roster-swap { flex: 0 0 40px; width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .off-roster-switching { flex: 0 0 auto; }
+.off-switch-header-pill { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.off-port-transition-inline { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-bottom: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--text-primary); font-size: 12px; }
+.off-port-transition-inline .off-port-transition-label { color: var(--text-muted); font-size: 10px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; }
+.off-port-transition-inline > span:last-child { margin-left: auto; color: var(--text-secondary); }
 .off-port-swap-failure { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px auto; max-width: 900px; }
 .off-port-swap-pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .off-port-swap-pickers label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
 .off-port-swap-pickers select { min-height: 40px; padding: 0 10px; border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--bg-control); color: var(--text-primary); }
+@media (max-width: 768px), (pointer: coarse) {
+  .off-roster-swap { flex-basis: 44px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .off-port-transition-inline { align-items: flex-start; flex-direction: column; gap: 3px; padding: 8px 14px; }
+  .off-port-transition-inline > span:last-child { margin-left: 0; }
+}
 @media (max-width: 600px) {
   .off-port-swap-failure { align-items: stretch; flex-direction: column; }
   .off-port-swap-failure > button { min-height: 44px; }

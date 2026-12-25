@@ -663,6 +663,9 @@ class WebOffice(unittest.TestCase):
         accepted = self.b.call(C + "swap", data, status=202)
         self.assertEqual(self.o.switch_posts[-1][1], {"port_type": "headless", "model": "local-model", "effort": "high"})
         self.assertEqual(self.b.call(C + "delivery?turn_id=" + accepted["turn_id"])["state"], "delivered")
+        alice = next(agent for agent in self.snapshot()["agents"] if agent["name"] == "alice")
+        self.assertEqual(alice["switch_models"], ["local-model"])
+        self.assertEqual(alice["switch_efforts"], ["high", "low", "medium"])
 
         self.o.grants.remove("agents_switch_port")
         self.s.connection.refresh()
@@ -670,6 +673,19 @@ class WebOffice(unittest.TestCase):
                       action="switch_port", agent="eve", port_type="headless")
         self.b.call(C + "swap", denied, status=403)
         self.assertEqual(len(self.o.switch_posts), 1)
+
+    def test_successful_tmux_to_headless_swap_refreshes_live_capabilities(self):
+        self.o.grants.add("agents_switch_port")
+        self.s.connection.refresh()
+        before = self.snapshot()
+        accepted = self.b.call(C + "swap", dict(revision=before["revision"], dedup_key=key(),
+                    confirmed=True, action="switch_port", agent="alice", port_type="headless"), status=202)
+        custody = self.b.call(C + "delivery?turn_id=" + accepted["turn_id"])
+        self.assertEqual(custody["state"], "delivered")
+        alice = next(agent for agent in self.snapshot()["agents"] if agent["name"] == "alice")
+        self.assertEqual(alice["port_type"], "headless")
+        self.assertIn("send", alice["actions"])
+        self.assertIn("attachments", alice["actions"])
 
     def test_port_swap_delivery_reasons_are_bounded(self):
         self.o.grants.add("agents_switch_port")
