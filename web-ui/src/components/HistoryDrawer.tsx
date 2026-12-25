@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   ArrowUpRight,
+  AlertTriangle,
   Check,
   Clock,
   Copy,
@@ -12,6 +13,7 @@ import {
 import { RichContent } from "../shared/RichContent";
 import { InspectorPanel } from "../shared/InspectorPanel";
 import { copyText } from "../lib/clipboard";
+import { AttachmentRows } from "./AttachmentRows";
 import {
   formatLocalTimestamp,
   formatTooltipTimestamp,
@@ -40,6 +42,8 @@ interface HistoryDrawerProps {
   onOpenTimelineTab: () => void;
   onExpandBlock: (b: ExpandedBlockState) => void;
   onCopied: (ok: boolean) => void;
+  onDownloadAttachment: (item: import("../lib/types").AttachmentRef) => void;
+  unavailableAttachments?: Set<string>;
 }
 
 export function PillLoader(props: { label: string }) {
@@ -199,6 +203,7 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
               ? `${filteredRows().length} of ${props.rows.length} loaded`
               : "Past exchanges · newest first"}
           </span>
+          <span class="attachment-retained-pill">last 4 jobs retained</span>
           <button
             type="button"
             class="hd-refresh-btn"
@@ -304,6 +309,15 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                               </div>
                             </Show>
                           </button>
+
+                          <AttachmentRows items={row.attachments} unavailableIds={props.unavailableAttachments} onDownload={props.onDownloadAttachment} />
+                          <Show when={row.attachment_error}>
+                            <div class="turn-callout callout-warn attachment-error-callout">
+                              <AlertTriangle size={15} aria-hidden="true" />
+                              <strong>attachment_error:</strong>
+                              <span>{row.attachment_error}</span>
+                            </div>
+                          </Show>
 
                           <div class="hd-item-actions">
                             <button

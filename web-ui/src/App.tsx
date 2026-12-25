@@ -10,6 +10,7 @@ import {
 import { createStore, produce } from "solid-js/store";
 import {
   Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -51,7 +52,9 @@ import {
   ComposerQuickRow,
   type ComposerMenuKind,
 } from "./components/ComposerQuickRow";
-import { IntegratedComposer } from "./components/IntegratedComposer";
+import { ComposerStagedTray, IntegratedComposer } from "./components/IntegratedComposer";
+import type { StagedUpload } from "./components/IntegratedComposer";
+import { AttachmentRows } from "./components/AttachmentRows";
 import { ContextPanel, type InspectorTab } from "./components/ContextPanel";
 import { HistoryDrawer, PillLoader } from "./components/HistoryDrawer";
 import {
@@ -83,6 +86,7 @@ import {
 import {
   historyExchangeKey,
   type ActivityStep,
+  type AttachmentRef,
   type AssistantTurnEntry,
   type BannerItem,
   type ChatSnapshot,
@@ -180,6 +184,10 @@ export function App(props: AppProps = {}) {
   const [toasts, setToasts] = createStore<ToastItem[]>([]);
 
   const [draft, setDraft] = createSignal("");
+  const [stagedUploads, setStagedUploads] = createSignal<StagedUpload[]>([]);
+  const [unavailableAttachments, setUnavailableAttachments] = createSignal<Set<string>>(new Set());
+  const [dropOverlay, setDropOverlay] = createSignal(false);
+  const cancelledUploads = new Set<string>();
   const [pinnedToBottom, setPinnedToBottom] = createSignal(true);
   const [unreadStreamCount, setUnreadStreamCount] = createSignal(0);
   const [localThemeMode, setLocalThemeMode] = createSignal<ThemeMode>(
@@ -626,6 +634,8 @@ export function App(props: AppProps = {}) {
         e.warningText = null;
         e.errorText = null;
         e.canCheckStatus = false;
+        e.attachments = terminal.attachments || [];
+        e.attachmentError = terminal.attachment_error || null;
         e.steps.forEach((step) => {
           if (step.state !== "completed" && step.state !== "failed") {
             step.state =
@@ -1354,6 +1364,7 @@ export function App(props: AppProps = {}) {
           timestamp: "",
           completedAtIso: ex.completed_at || null,
           accepted: false,
+          attachments: (ex.attachments || []).filter((item) => item.direction === "in"),
         },
         {
           id: nextId("hasst"),
@@ -1376,6 +1387,8 @@ export function App(props: AppProps = {}) {
           canCheckStatus: false,
           checkInFlight: false,
           recoveredNote: null,
+          attachments: (ex.attachments || []).filter((item) => item.direction === "out"),
+          attachmentError: ex.attachment_error || null,
         },
       );
     }
@@ -1668,6 +1681,135 @@ export function App(props: AppProps = {}) {
     }
   }
 
+  const uploadFilesById = new Map<string, File>();
+  let uploadQueue = Promise.resolve();
+  function enqueueUpload(id: string): void {
+    uploadQueue = uploadQueue.then(() => uploadOne(id), () => uploadOne(id));
+  }
+  function isRasterPreview(file: File): boolean {
+    return ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type.toLowerCase());
+  }
+
+  async function uploadOne(id: string): Promise<void> {
+    const item = stagedUploads().find((x) => x.id === id);
+    const file = uploadFilesById.get(id);
+    const connId = activeConnId();
+    if (!item || !file || !connId) {
+      uploadFilesById.delete(id);
+      cancelledUploads.delete(id);
+      return;
+    }
+    setStagedUploads((rows) => rows.map((row) => row.id === id ? { ...row, status: "uploading", progress: 0, error: undefined, retryable: false } : row));
+    try {
+      const result = await gateway.uploadAttachment(connId, file, (progress) => {
+        setStagedUploads((rows) => rows.map((row) => row.id === id ? { ...row, progress } : row));
+      });
+      if (cancelledUploads.has(id)) {
+        if (result.ok && result.data?.attachment_id) await gateway.discardAttachment(connId, result.data.attachment_id);
+        uploadFilesById.delete(id);
+        cancelledUploads.delete(id);
+        return;
+      }
+      if (!result.ok || !result.data?.attachment_id) {
+        const retryable = result.status === 0 || result.status === 429 || result.status >= 500;
+        const error = retryable ? "Upload failed — retry is safe" : result.data?.error?.message || "Upload failed";
+        setStagedUploads((rows) => rows.map((row) => row.id === id ? { ...row, status: "error", retryable, error } : row));
+        pushToast(error, "error", 4200);
+        return;
+      }
+      setStagedUploads((rows) => rows.map((row) => row.id === id ? { ...row, status: "ready", progress: 100, attachmentId: result.data!.attachment_id } : row));
+    } catch {
+      if (cancelledUploads.has(id)) {
+        uploadFilesById.delete(id);
+        cancelledUploads.delete(id);
+        return;
+      }
+      const error = "Upload failed — retry is safe";
+      setStagedUploads((rows) => rows.map((row) => row.id === id ? { ...row, status: "error", retryable: true, error } : row));
+      pushToast(error, "error", 4200);
+    }
+  }
+
+  function pickAttachments(files: File[]): void {
+    const snap = snapshot();
+    const limits = snap?.attachment_limits;
+    const maxBytes = Math.min(limits?.max_bytes || 10 * 1024 * 1024, 10 * 1024 * 1024);
+    const maxPerRun = Math.min(limits?.max_per_run || 4, 4);
+    for (const file of files) {
+      if (stagedUploads().length >= maxPerRun) {
+        pushToast(`Up to ${maxPerRun} files can be attached.`, "warn", 4200);
+        break;
+      }
+      const id = nextId("upload");
+      const previewUrl = isRasterPreview(file) ? URL.createObjectURL(file) : undefined;
+      const badName = !file.name || file.name.startsWith(".") || file.name.startsWith("-") || /[\\/\u0000-\u001f]/.test(file.name) || file.name.trim() !== file.name || new TextEncoder().encode(file.name).length > 200;
+      const empty = file.size === 0;
+      const tooLarge = file.size > maxBytes;
+      const initial: StagedUpload = { id, filename: file.name || "attachment.bin", mimeType: file.type || "application/octet-stream", sizeBytes: file.size,
+        status: badName || empty || tooLarge ? "error" : "uploading", progress: 0, previewUrl,
+        error: badName ? "Filename is invalid" : empty ? "File is empty" : tooLarge ? "File exceeds 10 MiB" : undefined };
+      setStagedUploads((rows) => [...rows, initial]);
+      uploadFilesById.set(id, file);
+      if (badName || empty || tooLarge) pushToast(initial.error || "File cannot be attached.", "error", 4200);
+      else enqueueUpload(id);
+    }
+  }
+
+  function onStageDragOver(event: DragEvent): void {
+    if (sessionExpired() || !snapshot()?.effective_actions.includes("attachments")
+        || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    setDropOverlay(true);
+  }
+
+  function onStageDrop(event: DragEvent): void {
+    if (!snapshot()?.effective_actions.includes("attachments")) return;
+    event.preventDefault();
+    setDropOverlay(false);
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length) pickAttachments(files);
+  }
+
+  async function removeAttachment(id: string): Promise<void> {
+    const item = stagedUploads().find((x) => x.id === id);
+    if (!item) return;
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    if (item.status === "uploading") cancelledUploads.add(id);
+    if (item.attachmentId) {
+      const connId = activeConnId();
+      if (connId) {
+        const result = await gateway.discardAttachment(connId, item.attachmentId);
+        if (!result.ok) {
+          pushToast("Could not remove this staged file.", "warn", 4200);
+          return;
+        }
+      }
+    }
+    uploadFilesById.delete(id);
+    setStagedUploads((rows) => rows.filter((row) => row.id !== id));
+  }
+
+  async function downloadFile(item: AttachmentRef): Promise<void> {
+    const connId = activeConnId();
+    if (!connId) return;
+    const result = await gateway.downloadAttachment(connId, item.attachment_id);
+    if (!result.ok || !result.data) {
+      if (result.status === 404) {
+        setUnavailableAttachments((prior) => new Set(prior).add(item.attachment_id));
+      } else {
+        pushToast("Download failed.", "error", 4200);
+      }
+      return;
+    }
+    const url = URL.createObjectURL(result.data);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = item.filename;
+    link.rel = "noopener";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   async function submitPrompt(): Promise<void> {
     const snap = snapshot();
     const connId = activeConnId();
@@ -1675,7 +1817,10 @@ export function App(props: AppProps = {}) {
       return;
     }
     const text = draft();
-    if (!text.trim()) return;
+    const staged = stagedUploads();
+    if (!text.trim() && staged.length === 0) return;
+    if (staged.some((item) => item.status !== "ready" || !item.attachmentId)) return;
+    const attachmentIds = staged.map((item) => item.attachmentId!);
 
     if (!pendingDraftKey) {
       pendingDraftKey = randomHex32();
@@ -1695,6 +1840,8 @@ export function App(props: AppProps = {}) {
           timestamp: formatLocalTimestamp(sentAt),
           completedAtIso: sentAt.toISOString(),
           accepted: false,
+          attachments: staged.map((item) => ({ attachment_id: item.attachmentId!, filename: item.filename,
+            mime_type: item.mimeType, size_bytes: item.sizeBytes, direction: "in" as const })),
         });
       }),
     );
@@ -1714,7 +1861,7 @@ export function App(props: AppProps = {}) {
     };
 
     try {
-      const res = await gateway.sendPrompt(connId, text, dedupKey, revision);
+      const res = await gateway.sendPrompt(connId, text, dedupKey, revision, attachmentIds);
       if (res.ok && res.data?.turn_id) {
         pendingDraftKey = null;
         const tid = res.data.turn_id;
@@ -1728,6 +1875,9 @@ export function App(props: AppProps = {}) {
           );
         }
         if (pendingUserEntryId === userId) pendingUserEntryId = null;
+        for (const item of staged) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        staged.forEach((item) => uploadFilesById.delete(item.id));
+        setStagedUploads([]);
         return;
       }
 
@@ -2850,7 +3000,19 @@ export function App(props: AppProps = {}) {
           }
         >
         {/* Conversation Timeline + Floating Jump-to-Bottom Pill */}
-        <div class="chat-stage-wrap">
+        <div class="chat-stage-wrap" onDragOver={onStageDragOver} onDrop={onStageDrop}
+          onDragLeave={(event) => {
+            if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget as Node)) setDropOverlay(false);
+          }}>
+        <Show when={dropOverlay()}>
+          <div class="attachment-dropzone" aria-live="polite" role="status">
+            <div class="attachment-drop-card">
+              <strong>Drop files to attach to this prompt</strong>
+              <span>Up to 4 files per message · Max 10 MiB each</span>
+              <small>Drag &amp; drop / Paste</small>
+            </div>
+          </div>
+        </Show>
         <main
           id="chat"
           class="chat-stage"
@@ -3016,6 +3178,7 @@ export function App(props: AppProps = {}) {
                           data-history-key={entry.historyKey}
                           class={`turn-user-wrap ${entry.accepted ? "has-receipt" : ""} ${isHl() ? "is-jump-highlight" : ""}`}
                         >
+                          <AttachmentRows items={entry.attachments} direction="in" unavailableIds={unavailableAttachments()} onDownload={(item) => void downloadFile(item)} />
                           <div class="turn-user-bubble-box">
                             <div class="turn-user-pill">
                               <span class="sr-only">You: </span>
@@ -3252,6 +3415,11 @@ export function App(props: AppProps = {}) {
                           </Show>
                         </div>
 
+                        <AttachmentRows items={entry.attachments} direction="out" unavailableIds={unavailableAttachments()} onDownload={(item) => void downloadFile(item)} />
+                        <Show when={entry.attachmentError}>
+                          <div class="turn-callout callout-warn attachment-error-callout"><AlertTriangle size={15} aria-hidden="true" /><strong>attachment_error:</strong><span>{entry.attachmentError}</span></div>
+                        </Show>
+
                         <Show
                           when={
                             entry.warningText ||
@@ -3346,7 +3514,15 @@ export function App(props: AppProps = {}) {
           disabled={sessionExpired() || !snapshot()}
           working={Boolean(activeTurnId())}
           stopping={Boolean(activeTurnEntry()?.stopping)}
-          canSend={canSend()}
+          canSend={canSend() && stagedUploads().every((item) => item.status === "ready" && Boolean(item.attachmentId))}
+          hasAttachments={stagedUploads().length > 0 && stagedUploads().every((item) => item.status === "ready")}
+          sendDisabledReason={stagedUploads().some((item) => item.status === "uploading")
+            ? "Wait for uploads to finish before sending."
+            : stagedUploads().some((item) => item.status === "error")
+              ? "Retry or remove failed attachments before sending."
+              : undefined}
+          stagedTray={<ComposerStagedTray staged={stagedUploads()} maxPerRun={Math.min(snapshot()?.attachment_limits?.max_per_run || 4, 4)} onRemove={(id) => void removeAttachment(id)} onRetry={enqueueUpload} />}
+          onPasteFiles={pickAttachments}
           canStop={true}
           onStop={() => void requestStop(activeTurnId())}
           hasProgressStrip={Boolean(
@@ -3420,6 +3596,10 @@ export function App(props: AppProps = {}) {
                   )
                 }
                 onApplyEffort={(val) => void applySetting("effort", val)}
+                stagedUploads={stagedUploads()}
+                onPickAttachments={pickAttachments}
+                onRemoveAttachment={(id) => void removeAttachment(id)}
+                onRetryAttachment={enqueueUpload}
               />
             </Show>
           }
@@ -3476,6 +3656,8 @@ export function App(props: AppProps = {}) {
           onOpenExchangeTab={(ex) => openExchangeAsTab(ex)}
           onOpenTimelineTab={() => openHistoryTimelineTab()}
           onExpandBlock={(b) => setExpandedBlock(b)}
+          onDownloadAttachment={(item) => void downloadFile(item)}
+          unavailableAttachments={unavailableAttachments()}
           onCopied={(ok) =>
             pushToast(
               ok ? "Copied to clipboard" : "Copy failed",

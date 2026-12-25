@@ -53,6 +53,7 @@ class Feed:
         self.checks = []
         self.turn = None
         self.closed = False
+        self.projector = None
 
     def start(self, snapshot, recovery):
         self.snapshot = project(snapshot)
@@ -93,6 +94,8 @@ class Feed:
         tid = getattr(event, "turn_id", None)
         current = self.turn and tid == self.turn["turn_id"]
         data = project(event)
+        if self.projector is not None:
+            data = self.projector(event, data)
         if isinstance(event, core.StateChanged):
             self.snapshot = project(event.snapshot)
             data = {"snapshot": self.snapshot}

@@ -134,10 +134,25 @@ class WebUiStaticAssetsTests(unittest.TestCase):
             'Unrecognised alert kind ${al.kind.slice(0, 64)}',
             'Sandbox ready again',
             'off-kv-k">Cluster',
+            'X-H-UI-Filename',
+            'onStageDrop',
+            'onPasteFiles',
+            'Upload failed — retry is safe',
+            'File is empty',
+            'No longer available',
+            'last 4 jobs retained',
+            'Pending upload expires in 15 min',
+            'attachment_error',
+            'attachment_ids',
         ):
             self.assertIn(
                 src_required, combined_src, f"Missing expected contract symbol {src_required!r} in web-ui/src"
             )
+
+        attachment_rows = (WEB_UI_SRC_DIR / "components" / "AttachmentRows.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("<img", attachment_rows, "Received files must stay download-only.")
+        app_source = (WEB_UI_SRC_DIR / "App.tsx").read_text(encoding="utf-8")
+        self.assertIn('["image/png", "image/jpeg", "image/webp", "image/gif"]', app_source)
 
         # 2. Compiled static bundle must also stay free of storage, eval, document.write, and unsafe crypto.
         js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")

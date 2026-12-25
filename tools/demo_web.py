@@ -61,7 +61,8 @@ def _wait_ready(proc: subprocess.Popen[str], timeout_s: float) -> None:
 
 
 @contextmanager
-def launch_web_demo(*, bind=None, demo_bind=None, tls=False, ready_timeout_s=20.0):
+def launch_web_demo(*, bind=None, demo_bind=None, tls=False, ready_timeout_s=20.0,
+                    attachment_demo=False):
     """Keep the one-time launch link private until the scripted child is ready."""
     if bind is not None:
         address(bind)
@@ -70,7 +71,7 @@ def launch_web_demo(*, bind=None, demo_bind=None, tls=False, ready_timeout_s=20.
     if demo_bind is not None:
         demo_address(demo_bind, tls=tls)
     chosen_bind = demo_bind or bind or f"127.0.0.1:{_pick_loopback_port()}"
-    with scripted_agent() as backend, tempfile.TemporaryDirectory() as state_root:
+    with scripted_agent(attachment_demo=attachment_demo) as backend, tempfile.TemporaryDirectory() as state_root:
         launch_token = _new_launch_token(backend.token)
         boot = (
             "import sys\n"
@@ -127,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     addresses.add_argument("--bind", help="Explicit loopback bind.")
     addresses.add_argument("--demo-bind", help="Literal LAN address and port (requires --tls), or loopback for local checks.")
     parser.add_argument("--tls", action="store_true", help="Generate an ephemeral self-signed certificate with openssl.")
+    parser.add_argument("--attachments", action="store_true", help="Enable the scripted attachment states and responses.")
     parser.add_argument("--max-minutes", type=float, default=120, help="Lifetime in minutes (default 120).")
     args = parser.parse_args(argv)
 
@@ -142,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(sig, _handle_sig)
 
     try:
-        with launch_web_demo(bind=args.bind, demo_bind=args.demo_bind, tls=args.tls) as session:
+        with launch_web_demo(bind=args.bind, demo_bind=args.demo_bind, tls=args.tls,
+                             attachment_demo=args.attachments) as session:
             if stop:
                 return 0
             deadline = time.monotonic() + 60 * args.max_minutes

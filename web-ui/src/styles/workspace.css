@@ -2722,7 +2722,10 @@ kbd, .kbd-chip {
 }
 
 .toast-stack {
-  bottom: 84px;
+  top: 72px;
+  bottom: auto;
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
   max-width: min(360px, calc(100vw - 24px));
 }
 
@@ -4670,6 +4673,14 @@ kbd, .kbd-chip {
   padding: 12px 14px;
 }
 
+/* Anchor the attachment menu to the composer shell so it clears the staged tray and input. */
+.composer-integrated-shell:has(.cq-attach-popover) { position: relative; }
+.composer-integrated-shell:has(.cq-attach-popover) .cq-slot:has(.cq-attach-popover) { position: static; }
+.composer-integrated-shell:has(.cq-attach-popover) .cq-attach-popover {
+  left: 12px;
+  bottom: calc(100% + 8px);
+}
+
 .cq-attach-head {
   display: flex;
   align-items: center;
@@ -4696,6 +4707,94 @@ kbd, .kbd-chip {
   font-size: 12px;
   line-height: 1.44;
   color: var(--text-muted);
+}
+
+.cq-attach-actions { display: flex; gap: 7px; margin: 10px 0 7px; }
+.cq-attach-pick, .cq-attach-retry {
+  border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg-raised);
+  color: var(--text-primary); padding: 6px 10px; font-size: 11px; font-weight: 650; cursor: pointer;
+}
+.cq-attach-pick:disabled { opacity: .48; cursor: not-allowed; }
+.cq-attach-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; margin-top: 9px; }
+.cq-attach-item { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-surface); }
+.cq-attach-item.is-error { border-color: var(--danger-border, #d87979); }
+.cq-attach-thumb, .cq-attach-type { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 6px; object-fit: cover; background: var(--bg-raised); }
+.cq-attach-type { display: grid; place-items: center; color: var(--text-muted); font-size: 8px; font-weight: 800; }
+.cq-attach-info { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.cq-attach-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.cq-attach-info small { color: var(--text-muted); font-size: 9.5px; }
+.cq-attach-remove { border: 0; background: transparent; color: var(--text-muted); font-size: 18px; cursor: pointer; }
+.cq-attach-foot { margin-top: 8px; color: var(--text-muted); font-size: 10px; }
+.attachment-rows { display: grid; gap: 6px; max-width: min(520px, 100%); margin: 8px 0; }
+.attachment-row { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-surface); }
+.attachment-type { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--accent-text); background: var(--accent-soft); }
+.attachment-meta { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.attachment-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.attachment-meta small { color: var(--text-muted); font-size: 9.5px; }
+.attachment-download { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 5px 8px; background: var(--bg-raised); color: var(--text-primary); font-size: 10px; cursor: pointer; }
+.composer-dock { position: relative; }
+.attachment-dropzone { position: absolute; inset: 5px 12px 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent-border); border-radius: 18px; background: color-mix(in srgb, var(--bg-palette) 88%, transparent); color: var(--accent-text); font-size: 14px; font-weight: 700; pointer-events: none; }
+
+/* Attachment v1 staged tray, progress, and full-stage drop treatment. */
+.composer-staged-slot:empty { display: none; }
+.composer-staged-tray { display: grid; gap: 7px; padding: 1px 2px 8px; }
+.composer-staged-items { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.composer-staged-item { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: min(320px, 100%); padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 11px; background: var(--bg-raised); }
+.composer-staged-item.is-error { border-color: var(--danger-border); background: color-mix(in srgb, var(--danger-soft) 40%, var(--bg-raised)); }
+.composer-staged-item .cq-attach-thumb, .composer-staged-item .cq-attach-type { width: 34px; height: 34px; flex-basis: 34px; }
+.composer-staged-item .cq-attach-info { gap: 2px; }
+.composer-staged-item .cq-attach-info strong { font-size: 11px; }
+.composer-staged-item .cq-attach-info small { font-size: 10px; }
+.cq-upload-progress { display: block; width: 100%; height: 4px; accent-color: var(--accent); }
+.composer-staged-status { display: flex; justify-content: space-between; gap: 12px; color: var(--text-muted); font-size: 10px; }
+.composer-staged-status span:last-child { white-space: nowrap; }
+.cq-attach-pick { display: grid; justify-items: start; gap: 2px; min-width: 100px; min-height: 48px; text-align: left; }
+.cq-attach-pick strong { font-size: 12px; }
+.cq-attach-pick small { color: var(--text-muted); font-size: 10px; font-weight: 400; }
+.cq-attach-copy { margin-top: 6px; }
+.cq-attach-remove { min-width: 36px; min-height: 36px; border-radius: 8px; }
+.attachment-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; max-width: min(760px, 100%); margin: 8px 0; }
+.attachment-rows.is-in { align-self: flex-end; justify-items: end; }
+.attachment-row { min-width: 0; width: 100%; box-sizing: border-box; }
+.attachment-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-badges { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.attachment-type-badge, .attachment-direction { flex: 0 0 auto; padding: 3px 7px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-muted); background: var(--bg-raised); font-size: 9px; font-weight: 750; }
+.attachment-direction { color: var(--accent-text); background: var(--accent-soft); }
+.attachment-safe-note { color: var(--warn-text) !important; }
+.attachment-row.is-unavailable { opacity: .7; }
+.attachment-download:disabled { cursor: not-allowed; opacity: .68; }
+.attachment-retained-pill { flex: 0 0 auto; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--text-muted); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.attachment-error-callout { display: flex; align-items: center; justify-content: flex-start; gap: 6px; }
+.attachment-error-callout strong { font-size: 10px; }
+#history-drawer .attachment-rows { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
+#history-drawer .attachment-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  grid-template-areas: "icon meta download" "icon badges download";
+  align-items: center;
+  gap: 3px 7px;
+  padding: 7px;
+}
+#history-drawer .attachment-type { grid-area: icon; }
+#history-drawer .attachment-meta { grid-area: meta; }
+#history-drawer .attachment-badges { grid-area: badges; }
+#history-drawer .attachment-download { grid-area: download; max-width: 112px; white-space: normal; }
+.hd-subbar { flex-wrap: wrap; gap: 4px 8px; }
+.hd-subbar > span:first-child { flex: 1 1 130px; min-width: 0; }
+.attachment-stage-drop-target { position: absolute; inset: 0; pointer-events: none; }
+.chat-stage-wrap > .attachment-dropzone { position: absolute; inset: 12px; z-index: 40; display: grid; place-items: center; border: 2px dashed var(--accent-border); border-radius: 24px; background: color-mix(in srgb, var(--bg-canvas) 75%, transparent); }
+.attachment-drop-card { display: grid; justify-items: center; gap: 9px; max-width: min(440px, calc(100vw - 56px)); padding: 24px 30px; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-dialog); text-align: center; }
+.attachment-drop-card strong { font-size: 16px; }
+.attachment-drop-card span, .attachment-drop-card small { color: var(--text-muted); font-size: 12px; }
+
+@media (max-width: 768px), (pointer: coarse) {
+  .cq-attach-remove { min-width: 44px; min-height: 44px; }
+  .attachment-download { min-height: 44px; padding-inline: 12px; }
+  .attachment-rows { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
+  .attachment-row { min-height: 64px; }
+  .composer-staged-status { align-items: flex-start; flex-direction: column; gap: 2px; }
+  .composer-staged-items { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
+  .composer-staged-item { flex: 0 0 min(250px, 78vw); }
 }
 
 .cq-menu {

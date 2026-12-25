@@ -1,5 +1,6 @@
 import type {
   ConnectionItem,
+  AttachmentRef,
   HistoryPayload,
   SnapshotResponse,
   StatusCheckResult,
@@ -183,11 +184,57 @@ export function createGatewayClient(onExpired: () => void) {
     text: string,
     dedupKey: string,
     revision: number,
+    attachmentIds: string[] = [],
   ): Promise<ApiResult<{ turn_id?: string; error?: { code?: string; message?: string; scope?: string } }>> {
     return apiFetch(connBase(connId) + "/send", {
       method: "POST",
-      body: JSON.stringify({ text, dedup_key: dedupKey, revision }),
+      body: JSON.stringify({ text, dedup_key: dedupKey, revision, ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}) }),
     });
+  }
+
+  async function uploadAttachment(
+    connId: string,
+    file: File,
+    onProgress?: (percent: number) => void,
+  ): Promise<ApiResult<AttachmentRef & { error?: { code?: string; message?: string } }>> {
+    const path = connBase(connId) + "/attachments";
+    return new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", path, true);
+      request.withCredentials = true;
+      request.timeout = 125000;
+      if (csrfToken) request.setRequestHeader("X-H-UI-CSRF", csrfToken);
+      request.setRequestHeader("X-H-UI-Filename", encodeURIComponent(file.name));
+      request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress?.(Math.min(100, Math.round(event.loaded * 100 / event.total)));
+      };
+      const finish = () => {
+        let data: (AttachmentRef & { error?: { code?: string; message?: string } }) | null = null;
+        try { data = JSON.parse(request.responseText); } catch { data = null; }
+        if (request.status === 401) onExpired();
+        resolve({ ok: request.status >= 200 && request.status < 300,
+          status: request.status || 0, data });
+      };
+      request.onload = finish;
+      request.onerror = finish;
+      request.ontimeout = finish;
+      request.onabort = finish;
+      request.send(file);
+    });
+  }
+
+  async function discardAttachment(connId: string, attachmentId: string): Promise<ApiResult> {
+    return apiFetch(connBase(connId) + "/attachments/" + encodeURIComponent(attachmentId), { method: "DELETE" });
+  }
+
+  async function downloadAttachment(connId: string, attachmentId: string): Promise<ApiResult<Blob>> {
+    const path = connBase(connId) + "/attachments/" + encodeURIComponent(attachmentId);
+    const resp = await window.fetch(path, { credentials: "same-origin", method: "GET",
+      headers: csrfToken ? { "X-H-UI-CSRF": csrfToken } : {} });
+    if (resp.status === 401) { onExpired(); return { ok: false, status: resp.status, data: null }; }
+    if (!resp.ok) return { ok: false, status: resp.status, data: null };
+    return { ok: true, status: resp.status, data: await resp.blob() };
   }
 
   async function stopTurn(connId: string, turnId: string): Promise<ApiResult> {
@@ -254,6 +301,9 @@ export function createGatewayClient(onExpired: () => void) {
     getConnections,
     getSnapshot,
     sendPrompt,
+    uploadAttachment,
+    discardAttachment,
+    downloadAttachment,
     stopTurn,
     applySetting,
     getUsage,

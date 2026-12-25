@@ -9,7 +9,7 @@ import {
   X,
 } from "lucide-solid";
 import type { ChatSnapshot, ProviderInfo } from "../lib/types";
-import { ComposerAttachSlot } from "./IntegratedComposer";
+import { ComposerAttachSlot, type StagedUpload } from "./IntegratedComposer";
 
 export type ComposerMenuKind = "attach" | "cli" | "effort" | null;
 
@@ -21,6 +21,10 @@ interface ComposerQuickRowProps {
   onOpenMenuChange: (menu: ComposerMenuKind) => void;
   onApplyCli: (value: string) => void;
   onApplyEffort: (value: string | null) => void;
+  stagedUploads: StagedUpload[];
+  onPickAttachments: (files: File[]) => void;
+  onRemoveAttachment: (id: string) => void;
+  onRetryAttachment: (id: string) => void;
 }
 
 const FILTER_THRESHOLD = 6;
@@ -133,6 +137,13 @@ export function ComposerQuickRow(props: ComposerQuickRowProps) {
       <ComposerAttachSlot
         open={props.openMenu === "attach"}
         onToggle={() => toggleMenu("attach")}
+        staged={props.stagedUploads}
+        maxBytes={props.snapshot?.attachment_limits?.max_bytes || 10 * 1024 * 1024}
+        maxPerRun={props.snapshot?.attachment_limits?.max_per_run || 4}
+        disabled={props.sessionExpired || !actions().has("attachments")}
+        onPick={props.onPickAttachments}
+        onRemove={props.onRemoveAttachment}
+        onRetry={props.onRetryAttachment}
       />
 
       {/* 2. CLI Switch Menu */}
