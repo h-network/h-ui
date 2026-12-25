@@ -20,6 +20,11 @@ def project(value):
     data = asdict(value)
     data.pop("chat_id", None)
     data.pop("run_id", None)
+    if isinstance(value, core.Exchange):
+        if not data.get("attachments"):
+            data.pop("attachments", None)
+        if data.get("attachment_error") is None:
+            data.pop("attachment_error", None)
     if isinstance(value, core.ChatSnapshot):
         data["effective_actions"] = sorted(value.effective_actions)
         for provider in data["providers"]:

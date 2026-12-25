@@ -1,7 +1,8 @@
 """Values shared by the single-session controller and its caller."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 
 class ControllerError(Exception):
@@ -63,6 +64,30 @@ class HistoryLimits:
 
 
 @dataclass(frozen=True)
+class AttachmentLimits:
+    max_bytes: int
+    max_per_run: int
+    max_pending: int
+    ttl_seconds: int
+
+
+@dataclass(frozen=True)
+class AttachmentRef:
+    attachment_id: str
+    filename: str
+    mime_type: str
+    size_bytes: int
+    direction: str
+
+
+@dataclass(frozen=True)
+class AttachmentDownload:
+    filename: str | None
+    mime_type: str
+    size_bytes: int | None
+
+
+@dataclass(frozen=True)
 class Tuning:
     model: str | None = None
     effort: str | None = None
@@ -85,6 +110,7 @@ class ChatSnapshot:
     activity_enabled: bool
     active_turn_id: str | None
     effective_actions: frozenset[str]
+    attachment_limits: AttachmentLimits | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +119,8 @@ class Exchange:
     prompt: str
     response: str
     completed_at: str
+    attachments: tuple[AttachmentRef, ...] = ()
+    attachment_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +154,8 @@ class StatusCheckResult:
     error_code: str | None = None
     error_message: str | None = None
     storage_failed: bool = False
+    attachments: tuple[AttachmentRef, ...] = ()
+    attachment_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +183,21 @@ class GetHistory(Intent):
 class SubmitPrompt(Intent):
     text: str
     dedup_key: str
+    attachment_ids: tuple[str, ...] = ()
+    return_attachments: bool = False
+
+
+@dataclass(frozen=True)
+class UploadAttachment(Intent):
+    filename: str
+    stream: Any = field(repr=False)
+    size_bytes: int
+    mime_type: str | None = None
+
+
+@dataclass(frozen=True)
+class DiscardAttachment(Intent):
+    attachment_id: str
 
 
 @dataclass(frozen=True)
@@ -283,3 +328,5 @@ class TurnTerminal(TurnEvent):
     error_message: str | None = None
     storage_failed: bool = False
     can_check_status: bool = False
+    attachments: tuple[AttachmentRef, ...] = ()
+    attachment_error: str | None = None
