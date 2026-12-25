@@ -48,11 +48,13 @@ export function AttachmentRows(props: {
             <span class="attachment-type" aria-hidden="true"><FileText size={15} /></span>
             <span class="attachment-meta">
               <strong>{item.filename}</strong>
-              <small>{item.mime_type} · {humanSize(item.size_bytes)}</small>
+              <small>{humanSize(item.size_bytes)}</small>
               <Show when={scriptable(item)}><small class="attachment-safe-note">No inline preview</small></Show>
             </span>
-            <span class="attachment-type-badge">{fileType(item)}</span>
-            <span class="attachment-direction">{item.direction === "in" ? "IN" : "OUT"}</span>
+            <span class="attachment-badges">
+              <span class="attachment-type-badge">{fileType(item)}</span>
+              <span class="attachment-direction">{item.direction === "in" ? "IN" : "OUT"}</span>
+            </span>
             <button type="button" class="attachment-download" disabled={unavailable()}
               onClick={() => props.onDownload(item)}
               aria-label={unavailable() ? `${item.filename}: no longer available` : `Download ${item.filename}`}>

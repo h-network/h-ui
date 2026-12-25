@@ -2722,7 +2722,10 @@ kbd, .kbd-chip {
 }
 
 .toast-stack {
-  bottom: 84px;
+  top: 72px;
+  bottom: auto;
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
   max-width: min(360px, calc(100vw - 24px));
 }
 
@@ -4670,6 +4673,14 @@ kbd, .kbd-chip {
   padding: 12px 14px;
 }
 
+/* Anchor the attachment menu to the composer shell so it clears the staged tray and input. */
+.composer-integrated-shell:has(.cq-attach-popover) { position: relative; }
+.composer-integrated-shell:has(.cq-attach-popover) .cq-slot:has(.cq-attach-popover) { position: static; }
+.composer-integrated-shell:has(.cq-attach-popover) .cq-attach-popover {
+  left: 12px;
+  bottom: calc(100% + 8px);
+}
+
 .cq-attach-head {
   display: flex;
   align-items: center;
@@ -4745,14 +4756,31 @@ kbd, .kbd-chip {
 .attachment-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; max-width: min(760px, 100%); margin: 8px 0; }
 .attachment-rows.is-in { align-self: flex-end; justify-items: end; }
 .attachment-row { min-width: 0; width: 100%; box-sizing: border-box; }
+.attachment-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-badges { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .attachment-type-badge, .attachment-direction { flex: 0 0 auto; padding: 3px 7px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-muted); background: var(--bg-raised); font-size: 9px; font-weight: 750; }
 .attachment-direction { color: var(--accent-text); background: var(--accent-soft); }
 .attachment-safe-note { color: var(--warn-text) !important; }
 .attachment-row.is-unavailable { opacity: .7; }
 .attachment-download:disabled { cursor: not-allowed; opacity: .68; }
 .attachment-retained-pill { flex: 0 0 auto; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--text-muted); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
-.attachment-error-callout { display: flex; align-items: center; gap: 6px; }
+.attachment-error-callout { display: flex; align-items: center; justify-content: flex-start; gap: 6px; }
 .attachment-error-callout strong { font-size: 10px; }
+#history-drawer .attachment-rows { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
+#history-drawer .attachment-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  grid-template-areas: "icon meta download" "icon badges download";
+  align-items: center;
+  gap: 3px 7px;
+  padding: 7px;
+}
+#history-drawer .attachment-type { grid-area: icon; }
+#history-drawer .attachment-meta { grid-area: meta; }
+#history-drawer .attachment-badges { grid-area: badges; }
+#history-drawer .attachment-download { grid-area: download; max-width: 112px; white-space: normal; }
+.hd-subbar { flex-wrap: wrap; gap: 4px 8px; }
+.hd-subbar > span:first-child { flex: 1 1 130px; min-width: 0; }
 .attachment-stage-drop-target { position: absolute; inset: 0; pointer-events: none; }
 .chat-stage-wrap > .attachment-dropzone { position: absolute; inset: 12px; z-index: 40; display: grid; place-items: center; border: 2px dashed var(--accent-border); border-radius: 24px; background: color-mix(in srgb, var(--bg-canvas) 75%, transparent); }
 .attachment-drop-card { display: grid; justify-items: center; gap: 9px; max-width: min(440px, calc(100vw - 56px)); padding: 24px 30px; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-dialog); text-align: center; }
@@ -4765,6 +4793,8 @@ kbd, .kbd-chip {
   .attachment-rows { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
   .attachment-row { min-height: 64px; }
   .composer-staged-status { align-items: flex-start; flex-direction: column; gap: 2px; }
+  .composer-staged-items { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
+  .composer-staged-item { flex: 0 0 min(250px, 78vw); }
 }
 
 .cq-menu {

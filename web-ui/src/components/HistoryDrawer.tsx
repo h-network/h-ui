@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   ArrowUpRight,
+  AlertTriangle,
   Check,
   Clock,
   Copy,
@@ -311,7 +312,11 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
 
                           <AttachmentRows items={row.attachments} unavailableIds={props.unavailableAttachments} onDownload={props.onDownloadAttachment} />
                           <Show when={row.attachment_error}>
-                            <div class="turn-callout callout-warn">A reply file could not be attached ({row.attachment_error}).</div>
+                            <div class="turn-callout callout-warn attachment-error-callout">
+                              <AlertTriangle size={15} aria-hidden="true" />
+                              <strong>attachment_error:</strong>
+                              <span>{row.attachment_error}</span>
+                            </div>
                           </Show>
 
                           <div class="hd-item-actions">
