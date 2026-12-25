@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import select
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,156 @@ class WebOffice(unittest.TestCase):
             self.send(agent, status=403)
         self.assertFalse(self.o.writes)
 
+    def test_office_attachment_upload_envelope_conversations_download_and_policy(self):
+        snap = self.snapshot()
+        self.assertTrue(self.s.connection.attachment_owner)
+        self.assertIn("attachments", snap["actions"])
+        eve = next(a for a in snap["agents"] if a["name"] == "eve")
+        self.assertIn("attachments", eve["actions"])
+        payload = b"office attachment bytes\x00\xff"
+        with self.b.open(C + "attachments", payload, method="POST", headers={
+            "Content-Type": "application/octet-stream",
+            "X-H-UI-Filename": "office-file.bin",
+        }) as upload:
+            self.assertEqual(upload.status, 201)
+            staged = json.loads(upload.read())
+        self.assertEqual(staged["size_bytes"], len(payload))
+        self.assertEqual(staged["direction"], "out")
+        self.assertNotIn(payload.decode("latin1"), str(staged))
+        office_spool = self.s.connection.attachment_refs[staged["attachment_id"]]["path"]
+        self.assertEqual(self.s.connection.attachment_dir.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(office_spool.stat().st_mode & 0o777, 0o600)
+
+        write = self.payload(agent="eve", attachment_id=staged["attachment_id"])
+        accepted = self.b.call(C + "attachment", write, status=202)
+        self.assertEqual(accepted["phase"], "admitted")
+        self.assertEqual(len(self.o.attachment_posts), 1)
+        dest, backend_key, filename, mime, sent_bytes, caption = self.o.attachment_posts[0]
+        self.assertEqual((dest, filename, mime, sent_bytes, caption),
+                         ("eve", "office-file.bin", "application/octet-stream", payload, None))
+        self.assertRegex(backend_key, "^[a-f0-9]{32}$")
+        self.assertEqual(self.b.call(C + "attachment", write, status=202), accepted)
+        self.assertEqual(len(self.o.attachment_posts), 1)
+        state = b"".join(path.read_bytes() for path in Path(self.tmp.name).rglob("*.json"))
+        self.assertNotIn(payload, state)
+        sent_page = self.b.call(C + "conversations?limit=25")
+        sent_row = next(item for item in sent_page["messages"] if item["stream_id"] == accepted["stream_id"])
+        self.assertEqual(sent_row["attachments"][0]["attachment_id"], staged["attachment_id"])
+        self.assertEqual(sent_row["attachments"][0]["direction"], "in")
+        self.assertEqual(self.b.call(C + "delivery?stream_id=" + accepted["stream_id"])["state"], "delivered")
+
+        incoming = b"incoming office file"
+        incoming_id = self.o.reply_attachment("bob", "reply.txt", incoming, "text/plain", "file caption")
+        page = self.b.call(C + "conversations?limit=25&after=" + sent_page["next_cursor"])
+        rows = list(page["messages"])
+        next_cursor = page["next_cursor"]
+        while not any(item["stream_id"] == incoming_id for item in rows):
+            page = self.b.call(C + "conversations?limit=25&after=" + next_cursor)
+            if not page["messages"]:
+                break
+            rows.extend(page["messages"])
+            next_cursor = page["next_cursor"]
+        row = next(item for item in rows if item["stream_id"] == incoming_id)
+        self.assertEqual(row["text"], "file caption")
+        self.assertEqual(row["attachments"][0]["filename"], "reply.txt")
+        self.assertEqual(row["attachments"][0]["direction"], "out")
+        self.assertNotIn("content_base64", str(row))
+        alias = row["attachments"][0]["attachment_id"]
+        with self.b.open(C + "attachments/" + alias) as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn("attachment;", response.headers["Content-Disposition"])
+            self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+            self.assertEqual(response.read(), incoming)
+        with self.b.open(C + "attachments/" + alias, headers={"X-H-UI-CSRF": None}) as denied_download:
+            self.assertEqual(denied_download.status, 403)
+        with self.b.open(C + "attachments/" + staged["attachment_id"], method="DELETE",
+                         headers={"X-H-UI-CSRF": None}) as denied_discard:
+            self.assertEqual(denied_discard.status, 403)
+        self.assertEqual(next(item for item in rows if item["stream_id"] == incoming_id)["attachments"][0]["attachment_id"], alias)
+
+        bad_id = secrets.token_hex(16)
+        self.o.publish("/messages", kind="Attachment", stream_id=bad_id, source="bob", destination="api",
+                       ts="2026-12-21T00:00:00Z", payload={"filename": "bad.bin", "mime_type": "application/octet-stream",
+                       "content_base64": "not-base64", "surprise": "must-not-project"})
+        bad = self.b.call(C + "conversations?limit=100&after=" + page["next_cursor"])
+        invalid = next(item for item in bad["messages"] if item["stream_id"] == bad_id)
+        self.assertEqual(invalid["attachment_error"], "invalid_reply_file")
+        self.assertNotIn("content_base64", str(invalid))
+        self.assertNotIn("surprise", str(invalid))
+
+        svg_id = self.o.reply_attachment("bob", "unsafe.svg", b"<svg></svg>", "image/svg+xml")
+        svg_page = self.b.call(C + "conversations?limit=100&after=" + bad["next_cursor"])
+        svg = next(item for item in svg_page["messages"] if item["stream_id"] == svg_id)
+        with self.b.open(C + "attachments/" + svg["attachments"][0]["attachment_id"]) as response:
+            self.assertEqual(response.headers.get_content_type(), "image/svg+xml")
+            self.assertIn("attachment;", response.headers["Content-Disposition"])
+            self.assertNotIn("inline", response.headers["Content-Disposition"].lower())
+            self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+
+        with self.b.open(C + "attachments", b"x", method="POST", headers={"X-H-UI-CSRF": None}) as no_csrf:
+            self.assertEqual(no_csrf.status, 403)
+        self.o.grants.remove("attachments")
+        self.b.call(C + "attachments", b"x", method="POST", headers={
+            "Content-Type": "application/octet-stream", "X-H-UI-Filename": "blocked.bin",
+        }, status=409)
+        self.assertNotIn("attachments", self.snapshot()["actions"])
+
+    def test_office_attachment_envelope_limit_unknown_admission_and_target_gate(self):
+        snap = self.snapshot()
+        eve = next(a for a in snap["agents"] if a["name"] == "eve")
+        maximum = eve["attachment_max_bytes"]
+        self.assertGreater(maximum, 600_000)
+        payload = bytes(range(251)) * 2400
+        self.assertLessEqual(len(payload), maximum)
+        with self.b.open(C + "attachments", payload, method="POST", headers={
+            "Content-Type": "application/octet-stream", "X-H-UI-Filename": "large.bin",
+        }) as upload:
+            self.assertEqual(upload.status, 201)
+            staged = json.loads(upload.read())
+        request = self.payload(agent="eve", attachment_id=staged["attachment_id"])
+        self.o.faults.append("unknown_outcome")
+        unknown = self.b.call(C + "attachment", request, status=503)
+        self.assertEqual(unknown["error"]["code"], "admission_unknown")
+        self.b.call(C + "attachment", request, status=409)
+        self.assertEqual(len(self.o.attachment_posts), 1)
+        self.assertEqual(len(self.o.posts), 1)
+        # A fresh user action gets a fresh key. The server sees the exact streamed bytes once.
+        next_upload = self.b.open(C + "attachments", payload, method="POST", headers={
+            "Content-Type": "application/octet-stream", "X-H-UI-Filename": "large.bin",
+        })
+        self.assertEqual(next_upload.status, 201)
+        next_ref = json.loads(next_upload.read())
+        self.b.call(C + "attachment", self.payload(agent="eve", attachment_id=next_ref["attachment_id"]), status=202)
+        self.assertEqual(self.o.attachment_posts[-1][4], payload)
+        self.assertEqual(len(self.o.attachment_posts), 2)
+        self.o.agents["eve"]["capabilities"]["supports_attachments"] = False
+        self.assertNotIn("attachments", next(a for a in self.snapshot()["agents"] if a["name"] == "eve")["actions"])
+        self.b.call(C + "attachment", self.payload(agent="eve", attachment_id=next_ref["attachment_id"]), status=403)
+        self.assertEqual(len(self.o.attachment_posts), 2)
+
+    def test_office_attachment_file_actions_use_distinct_keys_and_current_revisions(self):
+        refs = []
+        for filename, payload in (("first.bin", b"first"), ("second.bin", b"second")):
+            with self.b.open(C + "attachments", payload, method="POST", headers={
+                "Content-Type": "application/octet-stream", "X-H-UI-Filename": filename,
+            }) as upload:
+                refs.append(json.loads(upload.read()))
+        revision = self.snapshot()["revision"]
+        first = self.b.call(C + "attachment", dict(agent="eve", attachment_id=refs[0]["attachment_id"],
+            revision=revision, dedup_key=key()), status=202)
+        stale = self.b.call(C + "attachment", dict(agent="eve", attachment_id=refs[1]["attachment_id"],
+            revision=revision, dedup_key=key()), status=409)
+        self.assertEqual(stale["error"]["code"], "stale_revision")
+        next_revision = self.snapshot()["revision"]
+        second = self.b.call(C + "attachment", dict(agent="eve", attachment_id=refs[1]["attachment_id"],
+            revision=next_revision, dedup_key=key()), status=202)
+        self.assertNotEqual(first["stream_id"], second["stream_id"])
+        keys = [entry[1] for entry in self.o.attachment_posts]
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(len(set(keys)), 2)
+
     def test_invalid_identity_and_startup_grants_fail_closed(self):
         self.o.grants.remove("events_stream")
         with self.assertRaises(ValueError):
@@ -103,7 +254,7 @@ class WebOffice(unittest.TestCase):
         self.assertTrue(self.s.connection.feed.closed)
 
     def test_grant_revocation_hides_and_refuses_actions(self):
-        self.o.grants.difference_update({"coops", "agents_admin", "alerts", "messages_feed", "board_write"})
+        self.o.grants.difference_update({"coops", "agents_admin", "alerts", "messages_feed", "board_write", "attachments"})
         snap = self.snapshot()
         self.assertEqual(set(snap["actions"]), {"board", "delivery"})
         self.assertNotIn("hire_models", snap)

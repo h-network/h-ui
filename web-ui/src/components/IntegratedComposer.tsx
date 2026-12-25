@@ -190,6 +190,7 @@ export interface StagedUpload {
   error?: string;
   retryable?: boolean;
   progress?: number;
+  submitted?: boolean;
 }
 
 export function ComposerStagedTray(props: {
@@ -212,7 +213,8 @@ export function ComposerStagedTray(props: {
               <Show when={item.status === "uploading"}><progress class="cq-upload-progress" max="100" value={item.progress || 0} aria-label={`Uploading ${item.filename}: ${Math.round(item.progress || 0)} percent`} /></Show>
             </span>
             <Show when={item.status === "error" && item.retryable}>
-              <button type="button" class="cq-attach-retry" onClick={() => props.onRetry(item.id)}>Retry</button>
+              <button type="button" class="cq-attach-retry" aria-label={`Retry uploading ${item.filename}`}
+                onClick={() => props.onRetry(item.id)}>Retry</button>
             </Show>
             <button type="button" class="cq-attach-remove" aria-label={`Remove ${item.filename}`} title={`Remove ${item.filename}`} onClick={() => props.onRemove(item.id)}>×</button>
           </div>}</For>

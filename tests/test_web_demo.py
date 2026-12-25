@@ -107,6 +107,27 @@ class DemoPolicy(unittest.TestCase):
             self.assertEqual(len(terminal["attachments"]), 2)
             self.assertEqual(terminal["attachment_error"], "too_many_files")
 
+    def test_office_attachment_demo_exposes_conversations_and_file_admission(self):
+        target = bind()
+        with launch_web_demo(bind=target, attachment_demo=True, office_demo=True) as demo:
+            browser = Browser(target)
+            browser.login(demo.launch_token)
+            snap = browser.call("/api/connections/office/snapshot")
+            self.assertIn("attachments", snap["actions"])
+            files = browser.call("/api/connections/office/conversations?limit=25")
+            self.assertTrue(any(message.get("attachments") for message in files["messages"]))
+            item = browser.open("/api/connections/office/attachments", b"demo file", method="POST", headers={
+                "Content-Type": "application/octet-stream", "X-H-UI-Filename": "demo.bin",
+            })
+            self.assertEqual(item.status, 201)
+            ref = json.loads(item.read())
+            state = browser.call("/api/connections/office/snapshot")
+            sent = browser.call("/api/connections/office/attachment", {
+                "agent": "alice", "attachment_id": ref["attachment_id"],
+                "revision": state["revision"], "dedup_key": "1234567890abcdef1234567890abcdef",
+            }, status=202)
+            self.assertEqual(sent["phase"], "admitted")
+
 
 @unittest.skipUnless(os.environ.get("H_UI_AGENT_SOURCE"), "requires scripted single-serve")
 class ScriptedDemo(unittest.TestCase):

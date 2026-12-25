@@ -9,6 +9,7 @@ from ..events import encode
 from ..gateway import identifier
 from ..policy import Problem, require
 from .api import ID, TOKEN_ID, check, cursor, matches, name, permit, text
+from h_ui import core
 
 
 def rows(obj, key):
@@ -112,15 +113,41 @@ def ticket(item):
     return result
 
 
-def conversation(item):
+def conversation(item, office=None, sid=None):
     check(matches(ID, item.get("stream_id")))
-    return {"from": text(item.get("source"), 63), "to": text(item.get("destination"), 63),
-            "ts": text(item.get("ts"), 64), "stream_id": item["stream_id"], "text": text(item.get("text")),
-            **{k: item[k] if matches(ID, item.get(k)) else None for k in ("correlation_id", "in_reply_to")}}
+    kind = item.get("kind")
+    payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+    content = item.get("text")
+    if kind == "Attachment":
+        content = ""
+    if kind == "Message" and isinstance(payload.get("text"), str):
+        content = payload["text"]
+    result = {"from": text(item.get("source"), 63), "to": text(item.get("destination"), 63),
+              "ts": text(item.get("ts"), 64), "stream_id": item["stream_id"], "text": text(content),
+              **{k: item[k] if matches(ID, item.get(k)) else None for k in ("correlation_id", "in_reply_to")}}
+    if kind == "Attachment":
+        result["kind"] = "Attachment"
+        result["text"] = text(payload.get("caption"), 4096)
+        if office is None or sid is None or "attachments" not in office.roster.actions:
+            result["attachment_error"] = "invalid_reply_file"
+        else:
+            projected, error = office.inbound_attachment(sid, item["stream_id"], item,
+                                                         office.roster.attachment_limit)
+            if projected:
+                result["attachments"] = [projected]
+            if error:
+                result["attachment_error"] = error
+    else:
+        attachment_error = item.get("attachment_error")
+        if isinstance(attachment_error, str) and attachment_error in core.ATTACHMENT_ERRORS:
+            result["attachment_error"] = attachment_error
+    return result
 
 
 class Views:
-    def read(self, action, query):
+    def read(self, action, query, sid=None):
+        if sid is not None:
+            self.bind_session(sid)
         self.refresh()
         if action == "snapshot":
             require(not query)
@@ -142,11 +169,14 @@ class Views:
             require(query.keys() <= {"after", "limit"})
             after = query.get("after")
             require(after is None or cursor(after))
-            page = self.api.page("/messages", after, limit(query))
-            messages = [conversation(item) for item in page]
+            count = limit(query)
+            page_limit = min(count, 1) if "attachments" in self.roster.actions else count
+            page = self.api.page("/messages", after, page_limit)
+            messages = [conversation(item, self, sid) for item in page]
             with self.lock:
                 self.visible.extend(item["stream_id"] for item in messages)
-            return dict(messages=messages, next_cursor=page[-1]["cursor"] if page else after)
+            return dict(messages=messages, next_cursor=page[-1]["cursor"] if page else after,
+                        has_more=len(page) >= page_limit)
         require(action == "delivery")
         with self.lock:
             if query.keys() == {"turn_id"}:

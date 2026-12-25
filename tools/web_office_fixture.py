@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from collections import defaultdict
+import base64
 import json
 import re
 import secrets
@@ -21,12 +22,13 @@ def _id():
 class FakeOffice:
     """Scripted operator office with an implicit api mailbox and two colleagues."""
 
-    def __init__(self):
+    def __init__(self, *, attachment_demo=False):
         self.token = secrets.token_hex(24)
         self.office = "demo/private"
         self.grants = {"overview", "agents_read", "agents_admin", "providers", "board_read",
                        "board_write", "documents", "usage", "alerts", "messages_feed", "events_stream",
                        "deliveries", "broadcast", "offices", "coops", "terminal_watch"}
+        self.grants.add("attachments")
         self.target_grants = {port: ["submit", "cancel", "contexts", "attachments"]
                               for port in ("headless", "openshell")}
         self.target_grants["tmux"] = ["submit", "attachments", "activity_stream", "terminal_watch"]
@@ -50,6 +52,7 @@ class FakeOffice:
         self.null_watermark = False
         self.calls = []
         self.posts = []
+        self.attachment_posts = []
         self.faults = []
         self.admissions = {}
         self.deliveries = {}
@@ -63,6 +66,8 @@ class FakeOffice:
         self.url = "http://127.0.0.1:%d" % self.server.server_port
         self.thread = threading.Thread(target=self.server.serve_forever, args=(.03,), daemon=True)
         self.thread.start()
+        if attachment_demo:
+            self.seed_attachment_demo()
 
     def __enter__(self):
         return self
@@ -102,6 +107,32 @@ class FakeOffice:
         self.publish("/messages", **feed)
         self.publish("/events", event="message", **feed)
         return sid
+
+    def reply_attachment(self, agent, filename, data, mime_type="application/octet-stream", caption="", *, stream_id=None):
+        sid = stream_id or _id()
+        payload = {"filename": filename, "mime_type": mime_type,
+                   "content_base64": base64.b64encode(data).decode("ascii")}
+        if caption:
+            payload["caption"] = caption
+        row = dict(kind="Attachment", stream_id=sid, cursor="", ts=TS, source=agent, destination="api",
+                   correlation_id=_id(), in_reply_to=None, payload=payload)
+        self.publish("/agents/api/messages", **row)
+        self.publish("/messages", **row)
+        self.deliveries[sid] = "delivered"
+        self.publish("/events", event="message", stream_id=sid, source=agent, destination="api")
+        return sid
+
+    def seed_attachment_demo(self):
+        self.lead = "alice"
+        self.reply_attachment("alice", "office-summary.csv", b"name,total\nalice,3\nbob,5\n",
+                              "text/csv", "Here is the office summary.")
+        self.reply_attachment("bob", "diagram.svg", b"<svg><script>hidden</script></svg>",
+                              "image/svg+xml", "This file stays download-only.")
+        bad = dict(kind="Attachment", stream_id=_id(), cursor="", ts=TS, source="bob", destination="api",
+                   correlation_id=_id(), in_reply_to=None,
+                   payload={"filename": "invalid.bin", "mime_type": "application/octet-stream",
+                            "content_base64": "not-base64", "extra": "never projected"})
+        self.publish("/messages", **bad)
 
     def alert(self, agent, kind="blocked", *, alert_id=None, legacy=False):
         row = dict(v=1, agent=agent, kind=kind, ts=TS, writer="watchdog")
@@ -325,6 +356,19 @@ class _Handler(BaseHTTPRequestHandler):
             kind, payload = body.get("kind"), body.get("payload")
         if not isinstance(payload, dict) or not kind:
             return self.respond(422, {})
+        if kind == "Attachment":
+            if (set(payload) - {"filename", "mime_type", "content_base64", "caption"}
+                    or not {"filename", "mime_type", "content_base64"} <= payload.keys()
+                    or not isinstance(payload.get("content_base64"), str)):
+                return self.respond(422, {})
+            try:
+                raw_file = base64.b64decode(payload["content_base64"], validate=True)
+            except Exception:
+                return self.respond(422, {})
+            if not raw_file or len(raw_file) > 10 * 1024 * 1024:
+                return self.respond(422, {})
+            o.attachment_posts.append((name, key, payload["filename"], payload["mime_type"], raw_file,
+                                       payload.get("caption")))
         if name == "host":
             if "agents_admin" not in o.grants:
                 return self.respond(403, {})
@@ -361,6 +405,10 @@ class _Handler(BaseHTTPRequestHandler):
             o.deliveries[result["stream_id"]] = "delivered"
             if name == "host":
                 o.agents[payload["agent"]]["paused"] = kind == "PauseAgent"
+            elif kind == "Attachment":
+                o.publish("/messages", kind="Attachment", stream_id=result["stream_id"],
+                          source="api", destination=name, correlation_id=result["correlation_id"],
+                          in_reply_to=None, payload=payload, ts=TS)
             elif o.fault("early_run"):
                 o.run(name, result["stream_id"], "assistant.delta", 1, text="early")
         if o.fault("early_reply"):

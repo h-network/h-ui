@@ -245,7 +245,11 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     result = conn.read(action, query)
                 return self._json(200, result)
-            return self._json(*self.server.connection.write(action, data))
+            if hasattr(conn, "write_with_session"):
+                result = conn.write_with_session(action, data, sid)
+            else:
+                result = conn.write(action, data)
+            return self._json(*result)
         finally:
             if not urgent:
                 self.server.actions.release()
@@ -257,8 +261,11 @@ class Handler(BaseHTTPRequestHandler):
         if not length or not re.fullmatch(r"[1-9][0-9]{0,9}", length):
             raise Problem(411, "length_required", "A valid Content-Length is required.")
         size = int(length)
-        snap = conn.controller.dispatch(core.GetSnapshot(conn.controller.chat))
-        limits = snap.attachment_limits
+        if hasattr(conn, "upload_limits"):
+            limits = conn.upload_limits(sid)
+        else:
+            snap = conn.controller.dispatch(core.GetSnapshot(conn.controller.chat))
+            limits = snap.attachment_limits
         max_bytes = min(limits.max_bytes, 10 * 1024 * 1024) if limits else 0
         if not max_bytes:
             raise Problem(409, "disabled", "Attachments are unavailable.")

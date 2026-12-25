@@ -4678,7 +4678,7 @@ kbd, .kbd-chip {
 .composer-integrated-shell:has(.cq-attach-popover) .cq-slot:has(.cq-attach-popover) { position: static; }
 .composer-integrated-shell:has(.cq-attach-popover) .cq-attach-popover {
   left: 12px;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 24px);
 }
 
 .cq-attach-head {
@@ -4788,7 +4788,7 @@ kbd, .kbd-chip {
 .attachment-drop-card span, .attachment-drop-card small { color: var(--text-muted); font-size: 12px; }
 
 @media (max-width: 768px), (pointer: coarse) {
-  .cq-attach-remove { min-width: 44px; min-height: 44px; }
+  .cq-attach-remove, .cq-attach-retry { min-width: 44px; min-height: 44px; }
   .attachment-download { min-height: 44px; padding-inline: 12px; }
   .attachment-rows { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
   .attachment-row { min-height: 64px; }

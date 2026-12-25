@@ -2,6 +2,7 @@
 import { randomHex32 } from "../lib/gateway";
 import type {
   AlertsResponse,
+  AttachmentRef,
   ApiErrorInfo,
   BoardResponse,
   BoardTicket,
@@ -191,6 +192,79 @@ export function createOfficeApi(
     });
   }
 
+  function sendAttachment(
+    agent: string,
+    attachmentId: string,
+    dedupKey: string,
+    revision: number,
+  ) {
+    return req<{ turn_id: string; phase: string; stream_id: string }>(BASE + "/attachment", {
+      method: "POST",
+      body: { agent, attachment_id: attachmentId, dedup_key: dedupKey, revision },
+    });
+  }
+
+  function uploadAttachment(
+    file: File,
+    onProgress: (progress: number) => void,
+  ): Promise<OfficeApiResult<AttachmentRef>> {
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", BASE + "/attachments", true);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+      xhr.setRequestHeader("X-H-UI-Filename", encodeURIComponent(file.name));
+      if (csrfToken) xhr.setRequestHeader("X-H-UI-CSRF", csrfToken);
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.max(0, Math.min(100, Math.round(event.loaded * 100 / event.total))));
+        }
+      };
+      xhr.onload = () => {
+        let parsed: unknown = null;
+        try { parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null; } catch { parsed = null; }
+        if (xhr.status === 401) onExpired();
+        const error = parsed && typeof parsed === "object" && "error" in parsed
+          ? (parsed as { error?: ApiErrorInfo }).error || null : null;
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve({ ok: true, status: xhr.status, data: parsed as AttachmentRef, error: null });
+        } else {
+          resolve({ ok: false, status: xhr.status, data: null, error: error || {
+            code: "http_" + xhr.status,
+            message: "Attachment upload failed (HTTP " + xhr.status + ").",
+          } });
+        }
+      };
+      xhr.onerror = () => resolve({ ok: false, status: 0, data: null, error: {
+        code: "network_error", message: "Upload failed — retry is safe.",
+      } });
+      xhr.ontimeout = () => resolve({ ok: false, status: 0, data: null, error: {
+        code: "network_error", message: "Upload failed — retry is safe.",
+      } });
+      xhr.timeout = 120000;
+      xhr.send(file);
+    });
+  }
+
+  async function discardAttachment(attachmentId: string): Promise<OfficeApiResult<{ deleted: string }>> {
+    return req(BASE + "/attachments/" + encodeURIComponent(attachmentId), { method: "DELETE" });
+  }
+
+  async function downloadAttachment(attachmentId: string): Promise<OfficeApiResult<Blob>> {
+    try {
+      const resp = await window.fetch(BASE + "/attachments/" + encodeURIComponent(attachmentId), {
+        credentials: "same-origin",
+      });
+      if (resp.status === 401) onExpired();
+      if (!resp.ok) return { ok: false, status: resp.status, data: null, error: {
+        code: "http_" + resp.status, message: "Attachment download failed (HTTP " + resp.status + ").",
+      } };
+      return { ok: true, status: resp.status, data: await resp.blob(), error: null };
+    } catch {
+      return { ok: false, status: 0, data: null, error: { code: "network_error", message: "Attachment download failed." } };
+    }
+  }
+
   function stopTurn(turnId: string) {
     return req<{ stopping: boolean }>(BASE + "/stop", {
       method: "POST",
@@ -375,6 +449,10 @@ export function createOfficeApi(
     getBoard,
     getCoops,
     sendMessage,
+    sendAttachment,
+    uploadAttachment,
+    discardAttachment,
+    downloadAttachment,
     stopTurn,
     createTicket,
     mutateTicket,

@@ -1,6 +1,6 @@
 # Attachments (`attachments`)
 
-- **Status:** `approved` (operator, 2026-12-25; no production code written yet)
+- **Status:** `approved` (operator, 2026-12-25; single-agent Web implementation merged, office Web implementation in review)
 - **Active revision:** `v1`
 - **Tokens:** [../../docs/DESIGN-TOKENS.md](../../docs/DESIGN-TOKENS.md)
 - **Process:** [../../docs/DESIGN-PROCESS.md](../../docs/DESIGN-PROCESS.md)
