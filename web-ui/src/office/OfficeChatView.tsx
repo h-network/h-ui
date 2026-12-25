@@ -19,6 +19,7 @@ import {
   Square,
 } from "lucide-solid";
 import { AgentAvatar, type AvatarMood } from "../components/AgentAvatar";
+import { AttachmentRows } from "../components/AttachmentRows";
 import { formatStepCount } from "../lib/activity";
 import { copyText } from "../lib/clipboard";
 import type {
@@ -42,12 +43,15 @@ import {
 } from "../shared/UnifiedHeader";
 import {
   ComposerAttachSlot,
+  ComposerStagedTray,
   IntegratedComposer,
 } from "../components/IntegratedComposer";
+import type { StagedUpload } from "../components/IntegratedComposer";
 import type {
   AgentBoard,
   DeliveryCustody,
   LocalChatMessage,
+  AttachmentRef,
   OfficeAgent,
   OfficeTheme,
   OfficeTurn,
@@ -83,7 +87,11 @@ export interface OfficeChatViewProps {
   onMobileBack: () => void;
   onLoadOlderHistory: () => void;
   onReloadHistory: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, agentName: string) => void;
+  onSendAttachment: (agentName: string, attachment: AttachmentRef) => Promise<"accepted" | "rejected" | "uncertain">;
+  onUploadAttachment: (file: File, onProgress: (progress: number) => void) => Promise<AttachmentRef>;
+  onDiscardAttachment: (attachmentId: string) => Promise<boolean>;
+  onDownloadAttachment: (item: AttachmentRef) => Promise<"downloaded" | "missing" | "failed">;
   onStop: (turnId: string) => void;
   onCheckDelivery: (turnId: string) => void;
   onOpenBoard: () => void;
@@ -126,9 +134,14 @@ function presenceTitle(state: string): string {
 }
 
 export function OfficeChatView(props: OfficeChatViewProps) {
-  const [draft, setDraft] = createSignal("");
+  const [draftsByAgent, setDraftsByAgent] = createSignal<Record<string, string>>({});
   const [inspTab, setInspTab] = createSignal<"agent" | "history" | "tickets">("agent");
   const [attachOpen, setAttachOpen] = createSignal(false);
+  const [stagedByAgent, setStagedByAgent] = createSignal<Record<string, StagedUpload[]>>({});
+  const [sendingFilesByAgent, setSendingFilesByAgent] = createSignal<Record<string, boolean>>({});
+  const [dropOverlay, setDropOverlay] = createSignal(false);
+  const [unavailableFiles, setUnavailableFiles] = createSignal<Set<string>>(new Set());
+  const uploadFiles = new Map<string, File>();
   const [colleagueMenuOpen, setColleagueMenuOpen] = createSignal(false);
   const [scrolledUp, setScrolledUp] = createSignal(false);
   const [unseenCount, setUnseenCount] = createSignal(0);
@@ -178,6 +191,99 @@ export function OfficeChatView(props: OfficeChatViewProps) {
 
   const activeActivitySteps = createMemo(() => toActivitySteps(props.activeTools));
 
+  const maxBytes = () => Math.min(props.agent.attachment_max_bytes || 0, 10 * 1024 * 1024);
+  const maxFileMiB = () => Math.ceil(maxBytes() / (1024 * 1024));
+  const canAttach = createMemo(() => props.agent.actions.includes("attachments") && maxBytes() > 0);
+  const draft = () => draftsByAgent()[props.agent.name] || "";
+  const staged = () => stagedByAgent()[props.agent.name] || [];
+  const sendingFiles = () => Boolean(sendingFilesByAgent()[props.agent.name]);
+
+  function setDraftFor(agentName: string, value: string) {
+    setDraftsByAgent((current) => ({ ...current, [agentName]: value }));
+  }
+
+  function updateStaged(agentName: string, update: (items: StagedUpload[]) => StagedUpload[]) {
+    setStagedByAgent((current) => ({ ...current, [agentName]: update(current[agentName] || []) }));
+  }
+
+  function setSendingFilesFor(agentName: string, value: boolean) {
+    setSendingFilesByAgent((current) => ({ ...current, [agentName]: value }));
+  }
+
+  function chooseFiles(files: File[]) {
+    const agentName = props.agent.name;
+    const max = maxBytes();
+    for (const file of files) {
+      if ((stagedByAgent()[agentName] || []).length >= 4) {
+        props.onToast?.("Up to 4 files can be attached.", "warn");
+        break;
+      }
+      const badName = !file.name || file.name.startsWith(".") || file.name.startsWith("-")
+        || /[\\/\u0000-\u001f]/.test(file.name) || file.name.trim() !== file.name
+        || new TextEncoder().encode(file.name).length > 200;
+      const error = badName ? "Filename is invalid" : file.size === 0 ? "File is empty"
+        : file.size > max ? "File exceeds the attachment size limit" : undefined;
+      const id = `office-upload-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const previewUrl = ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type.toLowerCase())
+        ? URL.createObjectURL(file) : undefined;
+      const row: StagedUpload = { id, filename: file.name || "attachment.bin", mimeType: file.type || "application/octet-stream",
+        sizeBytes: file.size, status: error ? "error" : "uploading", progress: 0, previewUrl,
+        error, retryable: Boolean(error && !badName && file.size > 0 && file.size <= max) };
+      updateStaged(agentName, (cur) => [...cur, row]);
+      uploadFiles.set(id, file);
+      if (error) {
+        props.onToast?.(error, "error");
+        continue;
+      }
+      void uploadOne(agentName, id, file);
+    }
+  }
+
+  async function uploadOne(agentName: string, id: string, file: File) {
+    try {
+      const ref = await props.onUploadAttachment(file, (progress) => updateStaged(agentName, (cur) => cur.map((item) =>
+        item.id === id ? { ...item, progress } : item)));
+      updateStaged(agentName, (cur) => cur.map((item) => item.id === id
+        ? { ...item, status: "ready", attachmentId: ref.attachment_id, progress: 100, error: undefined } : item));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Upload failed — retry is safe.";
+      const retryable = Boolean(error && typeof error === "object" && "retryable" in error
+        && (error as { retryable?: boolean }).retryable);
+      updateStaged(agentName, (cur) => cur.map((item) => item.id === id
+        ? { ...item, status: "error", error: retryable ? "Upload failed — retry is safe" : message, retryable } : item));
+      props.onToast?.(retryable ? "Upload failed — retry is safe" : message, "error");
+    }
+  }
+
+  async function removeStaged(id: string) {
+    const agentName = props.agent.name;
+    const item = (stagedByAgent()[agentName] || []).find((row) => row.id === id);
+    if (!item) return;
+    if (item.attachmentId && !item.submitted && !(await props.onDiscardAttachment(item.attachmentId))) {
+      props.onToast?.("Could not remove this staged file.", "warn");
+      return;
+    }
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    uploadFiles.delete(id);
+    updateStaged(agentName, (cur) => cur.filter((row) => row.id !== id));
+  }
+
+  function retryUpload(id: string) {
+    const agentName = props.agent.name;
+    const item = (stagedByAgent()[agentName] || []).find((row) => row.id === id);
+    if (!item || item.status !== "error" || !item.retryable) return;
+    const file = uploadFiles.get(id);
+    if (file) {
+      updateStaged(agentName, (cur) => cur.map((row) => row.id === id ? { ...row, status: "uploading", progress: 0 } : row));
+      void uploadOne(agentName, id, file);
+    }
+  }
+
+  async function downloadFile(item: AttachmentRef) {
+    const result = await props.onDownloadAttachment(item);
+    if (result === "missing") setUnavailableFiles((old) => new Set(old).add(item.attachment_id));
+  }
+
   async function handleCopyReply(msgId: string, text: string) {
     const ok = await copyText(text);
     setCopiedMsgId(msgId);
@@ -221,16 +327,60 @@ export function OfficeChatView(props: OfficeChatViewProps) {
   });
 
   function submit() {
-    const text = draft().trim();
-    if (!text || !canSend() || props.sending) return;
-    setDraft("");
+    const agentName = props.agent.name;
+    const text = (draftsByAgent()[agentName] || "").trim();
+    const files = stagedByAgent()[agentName] || [];
+    if ((!text && files.length === 0) || !canSend() || props.sending || sendingFilesByAgent()[agentName]
+      || files.some((item) => item.status !== "ready" || !item.attachmentId)) return;
+    setDraftFor(agentName, "");
     setAttachOpen(false);
-    props.onSend(text);
+    if (files.length === 0) props.onSend(text, agentName);
+    else void (async () => {
+      setSendingFilesFor(agentName, true);
+      let uncertain = false;
+      for (const item of files) {
+        const status = await props.onSendAttachment(agentName, { attachment_id: item.attachmentId!, filename: item.filename,
+          mime_type: item.mimeType, size_bytes: item.sizeBytes, direction: "in" });
+        if (status === "accepted") {
+          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+          uploadFiles.delete(item.id);
+          updateStaged(agentName, (cur) => cur.filter((row) => row.id !== item.id));
+        } else {
+          updateStaged(agentName, (cur) => cur.map((row) => row.id === item.id
+            ? { ...row, status: "error", retryable: false, submitted: status === "uncertain",
+                error: status === "uncertain" ? "Admission outcome unknown — check Conversations before repeating." : "Office refused this file." }
+            : row));
+          if (status === "uncertain") { uncertain = true; break; }
+        }
+      }
+      if (!uncertain && text) props.onSend(text, agentName);
+      else if (uncertain && text) setDraftFor(agentName, text);
+      setSendingFilesFor(agentName, false);
+    })();
     queueMicrotask(scrollToBottom);
   }
 
   return (
-    <div class="off-stage-col">
+    <div class="off-stage-col office-attachment-stage"
+      onDragOver={(event) => {
+        if (event.dataTransfer?.types.includes("Files")) { event.preventDefault(); if (canAttach()) setDropOverlay(true); }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropOverlay(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault(); setDropOverlay(false);
+        if (!canAttach()) return;
+        const files = Array.from(event.dataTransfer?.files || []);
+        if (files.length) chooseFiles(files);
+      }}>
+      <Show when={dropOverlay()}>
+        <div class="attachment-dropzone office-drop-overlay" role="status">
+          <div class="attachment-drop-card"><strong>Drop files to attach to this prompt</strong>
+            <span>Up to 4 files per message · Max {maxFileMiB()} MiB each</span><span>Drag &amp; drop · Paste</span>
+          </div>
+        </div>
+      </Show>
       <UnifiedHeader
         left={
           <>
@@ -605,6 +755,13 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                               />
                             </Show>
 
+                            <AttachmentRows items={msg.attachments} direction="out"
+                              unavailableIds={unavailableFiles()} onDownload={(item) => void downloadFile(item)} />
+                            <Show when={msg.attachment_error}>
+                              <div class="turn-callout attachment-error-callout"><span aria-hidden="true">⚠</span>
+                                <strong>attachment_error:</strong><span>{msg.attachment_error}</span></div>
+                            </Show>
+
                             <Show
                               when={
                                 msg.phase === "admission_unknown" ||
@@ -635,7 +792,11 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                       }
                     >
                       <div class="off-msg-user-row">
-                        <div class="off-msg-user-bubble">{msg.text}</div>
+                        <div class="off-msg-user-content">
+                          <AttachmentRows items={msg.attachments} direction="in"
+                            unavailableIds={unavailableFiles()} onDownload={(item) => void downloadFile(item)} />
+                          <Show when={msg.text}><div class="off-msg-user-bubble">{msg.text}</div></Show>
+                        </div>
                       </div>
                     </Show>
                   )}
@@ -662,7 +823,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             formId="office-composer-form"
             inputId="office-prompt-input"
             value={draft()}
-            onInput={(v) => setDraft(v)}
+            onInput={(v) => setDraftFor(props.agent.name, v)}
             onSubmit={submit}
             placeholder={
               props.agent.paused
@@ -675,7 +836,15 @@ export function OfficeChatView(props: OfficeChatViewProps) {
             disabled={!canSend() || props.sending}
             working={Boolean(isWorking() && props.activeTurn)}
             stopping={Boolean(props.activeTurn?.stopping)}
-            canSend={canSend() && !props.sending}
+            canSend={canSend() && !props.sending && !sendingFiles()
+              && staged().every((item) => item.status === "ready" && Boolean(item.attachmentId))}
+            hasAttachments={staged().length > 0}
+            sendDisabledReason={staged().some((item) => item.status !== "ready")
+              ? "Upload or remove each staged file before sending."
+              : sendingFiles() ? "Files are being sent in order." : undefined}
+            stagedTray={<ComposerStagedTray staged={staged()} maxPerRun={4}
+              onRemove={(id) => void removeStaged(id)} onRetry={retryUpload} />}
+            onPasteFiles={canAttach() ? chooseFiles : undefined}
             canStop={canStop()}
             onStop={() => {
               if (props.activeTurn) props.onStop(props.activeTurn.turn_id);
@@ -741,7 +910,13 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                 <ComposerAttachSlot
                   open={attachOpen()}
                   onToggle={() => setAttachOpen((v) => !v)}
-                  copy="File attachments are not enabled on the embedded office web gateway yet."
+                  disabled={!canAttach() || props.sending || sendingFiles()}
+                  maxBytes={maxBytes()}
+                  maxPerRun={4}
+                  staged={staged()}
+                  onPick={chooseFiles}
+                  onRemove={(id) => void removeStaged(id)}
+                  onRetry={retryUpload}
                 />
 
                 <span

@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-solid";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { AttachmentRows } from "../components/AttachmentRows";
 import { ModalDialog } from "../shared/ModalDialog";
 import { Pill } from "../shared/Pill";
 import {
@@ -18,6 +19,7 @@ import {
 import { agentMood, providerColorHint } from "./OfficeChatView";
 import type {
   AgentBoard,
+  AttachmentRef,
   BoardTicket,
   ConversationMessage,
   DeliveryCustody,
@@ -738,6 +740,7 @@ export function ConversationsView(props: {
   isMobile: boolean;
   onLoadOlder: () => void;
   onLookupStream: (streamId: string) => void;
+  onDownloadAttachment: (item: AttachmentRef) => Promise<"downloaded" | "missing" | "failed">;
   onOpenChat: (agent: string) => void;
 }) {
   const [filter, setFilter] = createSignal("");
@@ -752,6 +755,7 @@ export function ConversationsView(props: {
             m.from.toLowerCase().includes(q) ||
             m.to.toLowerCase().includes(q) ||
             m.text.toLowerCase().includes(q) ||
+            Boolean(m.attachments?.some((item) => item.filename.toLowerCase().includes(q))) ||
             m.stream_id.toLowerCase().includes(q) ||
             (m.correlation_id || "").toLowerCase().includes(q),
         )
@@ -932,6 +936,10 @@ export function ConversationsView(props: {
 
                     <div class="off-thread-excerpt">
                       <strong>{th.messages[0].from}:</strong> {th.messages[0].text}
+                      <AttachmentRows items={th.messages[0].attachments} direction={th.messages[0].to === "api" ? "in" : "out"}
+                        onDownload={(item) => void props.onDownloadAttachment(item)} />
+                      <Show when={th.messages[0].attachment_error}><div class="turn-callout callout-warn attachment-error-callout">
+                        <span aria-hidden="true">⚠</span><strong>attachment_error:</strong><span>{th.messages[0].attachment_error}</span></div></Show>
                     </div>
 
                     <Show when={th.messages.length > 1}>
@@ -939,6 +947,20 @@ export function ConversationsView(props: {
                         {(reply) => (
                           <div class="off-thread-reply">
                             <strong>{reply.from}:</strong> {reply.text}
+                            <AttachmentRows items={reply.attachments} direction={reply.to === "api" ? "in" : "out"}
+                              onDownload={(item) => void props.onDownloadAttachment(item)} />
+                            <Show when={props.canDelivery}>
+                              <div class="off-inline-flex">
+                                <Show when={props.deliveryCache[reply.stream_id]}>
+                                  {(custody) => <span class={"off-mpill is-" + custody().state}>{custody().state}</span>}
+                                </Show>
+                                <button type="button" class="off-btn off-btn-xs" onClick={(event) => {
+                                  event.stopPropagation(); props.onLookupStream(reply.stream_id);
+                                }}>Check delivery</button>
+                              </div>
+                            </Show>
+                            <Show when={reply.attachment_error}><div class="turn-callout callout-warn attachment-error-callout">
+                              <span aria-hidden="true">⚠</span><strong>attachment_error:</strong><span>{reply.attachment_error}</span></div></Show>
                           </div>
                         )}
                       </For>

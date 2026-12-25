@@ -30,6 +30,7 @@ class Request:
     body: dict | None
     status: int = 202
     method: str = "POST"
+    attachment: dict | None = None
 
 
 def public_id(row):
@@ -37,7 +38,7 @@ def public_id(row):
 
 
 class Actions:
-    def write(self, route, data):
+    def write(self, route, data, sid=None):
         if route == "stop":
             return self.stop(data)
         key = identifier(data.get("dedup_key"))
@@ -49,7 +50,7 @@ class Actions:
                 permit(not self.stopped.is_set())
                 journal = self.journal
                 agent = data.get("agent")
-                op = "send" if route == "send" else data.get("action")
+                op = "send" if route == "send" else "attachment" if route == "attachment" else data.get("action")
                 require(isinstance(op, str))
                 if route == "ticket":
                     permit("ticket" in self.roster.actions)
@@ -60,15 +61,17 @@ class Actions:
                         self.target(agent, op)
                     else:
                         permit(op in self.roster.actions)
-                if route != "send":
+                if route not in ("send", "attachment"):
                     require(data.get("confirmed") is True)
                 previous = next((r for r in journal.rows if r["key"] == key), None)
                 if previous:
                     if previous["digest"] != digest or route != "send":
-                        raise Problem(409, "duplicate", "Action already claimed.")
-                    self.target(agent, "send")
+                        if route != "attachment" or previous["digest"] != digest:
+                            raise Problem(409, "duplicate", "Action already claimed.")
+                    self.target(agent, "attachments" if route == "attachment" else "send")
                     if previous.get("stream"):
-                        return 202, dict(turn_id=previous["turn_id"], phase="admitted")
+                        return 202, dict(turn_id=previous["turn_id"], phase="admitted",
+                                          **({"stream_id": previous["stream"]} if route == "attachment" else {}))
                     raise Problem(409, previous["phase"], "Already processed.", **public_id(previous))
                 if data["revision"] != journal.revision:
                     raise Problem(409, "stale_revision", "Refresh the office snapshot.")
@@ -78,6 +81,8 @@ class Actions:
                     row["agent"] = agent
                 if route == "send":
                     request = self.message(data, row)
+                elif route == "attachment":
+                    request = self.attachment(data, row, sid)
                 elif route == "ticket":
                     request = self.change_ticket(data, row)
                 else:
@@ -89,21 +94,43 @@ class Actions:
                         raise Problem(503, "busy", "Too many pending messages.")
                     journal.rows.remove(victim)
                 journal.rows.append(row)
-                journal.save(changed=True)
+                try:
+                    journal.save(changed=True)
+                except Exception:
+                    journal.rows.remove(row)
+                    if request.attachment:
+                        with self.attachment_lock:
+                            request.attachment["item"]["claimed"] = False
+                    raise
                 if route == "send":
                     self.sending = agent
             try:
-                reply = self.api.json(request.path, method=request.method, body=request.body,
-                                      status=request.status, key=row.get("backend_key"))
+                if route == "attachment":
+                    info = request.attachment
+                    with open(info["item"]["path"], "rb", buffering=0) as source:
+                        reply = self.api.send_attachment(request.path, info["filename"], info["mime_type"],
+                                                         source, info["size_bytes"], key=row["backend_key"],
+                                                         status=request.status)
+                else:
+                    reply = self.api.json(request.path, method=request.method, body=request.body,
+                                          status=request.status, key=row.get("backend_key"))
                 with self.lock:
                     result = self.accept(reply, data, row, request.status)
                     journal.save()
+                    if route == "attachment":
+                        self.finish_attachment(request.attachment["item"], admitted=True, stream_id=row["stream"])
                     return request.status, result
             except Problem as exc:
                 unknown = exc.status == 503 or (exc.status == 409 and "backend_key" in row)
                 with self.lock:
                     row["phase"] = "admission_unknown" if unknown else "rejected"
                     journal.save()
+                    if route == "attachment":
+                        if unknown:
+                            self.finish_attachment(request.attachment["item"], admitted=True)
+                        else:
+                            with self.attachment_lock:
+                                request.attachment["item"]["claimed"] = False
                 if unknown:
                     raise Problem(exc.status, "admission_unknown", "Check office state before acting again.",
                                   **public_id(row)) from None
@@ -114,6 +141,21 @@ class Actions:
                         self.sending = None
                         self.early.clear()
                         self.reconcile.set()
+
+    def attachment(self, data, row, sid):
+        require(data.keys() == {"agent", "attachment_id", "revision", "dedup_key"})
+        agent = row.get("agent")
+        permit(sid is not None)
+        item, target = self.claim_attachment(sid, identifier(data["attachment_id"]), agent)
+        row.update(attachment_id=item["alias"], backend_key=secrets.token_hex(16), port=target["port_type"])
+        body_size = self.api.attachment_body_size(item["ref"].filename, item["ref"].mime_type,
+                                                  item["ref"].size_bytes)
+        if body_size > self.roster.envelope_limit:
+            item["claimed"] = False
+            raise Problem(413, "too_large", "Attachment exceeds the office envelope limit.")
+        return Request(f"/agents/{agent}/envelopes", None,
+                       attachment={"item": item, "filename": item["ref"].filename,
+                                   "mime_type": item["ref"].mime_type, "size_bytes": item["ref"].size_bytes})
 
     def message(self, data, row):
         require(data.keys() == {"agent", "text", "revision", "dedup_key"})
@@ -206,7 +248,7 @@ class Actions:
             row["phase"] = "revoked"
             return dict(id=row["token_id"], revoked=True)
         agent = row["agent"]
-        if op not in ("send", "pause", "resume"):
+        if op not in ("send", "attachment", "pause", "resume"):
             check(result.get("agent") == agent)
         if status == 200:
             check(isinstance(result.get("ticket"), dict) and result["ticket"].get("id") == row["ticket_id"]
@@ -217,12 +259,15 @@ class Actions:
         check(matches(ID, result.get("stream_id")))
         if op == "create":
             check(result.get("id") == row["ticket_id"] and result.get("status") == "queued")
-        if op == "send":
+        if op in ("send", "attachment"):
             check(matches(ID, result.get("correlation_id")))
-        row.update(stream=result["stream_id"], phase="admitted" if op == "send" else "queued")
+        row.update(stream=result["stream_id"], phase="admitted" if op in ("send", "attachment") else "queued")
         if op == "send":
             if row["port"] == "tmux":
                 self.chats.setdefault(agent, deque(maxlen=50)).append(dict(role="user", content=data["text"]))
+        if op == "attachment":
+            return dict(**public_id(row), phase="admitted", stream_id=row["stream"])
+        if op == "send":
             for event in self.early:
                 if event.get("stream_id") == row["stream"]:
                     self.run_event(row, event)

@@ -5,6 +5,7 @@ import time
 
 from ..policy import Problem
 from .actions import Actions
+from .attachments import Attachments
 from .api import API, ID, matches, name, permit
 from .feed import OfficeFeed, Subscription
 from .journal import Journal
@@ -12,11 +13,11 @@ from .reads import Views
 from .roster import discover
 
 
-class Office(Actions, Views, Subscription):
+class Office(Attachments, Actions, Views, Subscription):
     base = "/api/connections/office/"
     reads = {"snapshot", "events", "history", "board", "conversations", "alerts", "delivery", "coops"}
     queries = reads - {"snapshot", "coops"}
-    writes = {"send", "stop", "ticket", "admin"}
+    writes = {"send", "attachment", "stop", "ticket", "admin"}
     max_fields = 3
 
     def __init__(self, config):
@@ -24,6 +25,7 @@ class Office(Actions, Views, Subscription):
         self.roster = discover(self.api, self.lead)
         self.public = dict(id="office", kind="h-mesh", label=self.roster.office)
         self.journal = Journal(config, self.roster.office)
+        self.init_attachments(config)
         self.lock = threading.RLock()
         self.discovery = threading.Lock()
         self.mutations = threading.Lock()
@@ -35,6 +37,13 @@ class Office(Actions, Views, Subscription):
         self.refresh_at = time.monotonic() + 15
         self.replaying = True
         self.start()
+
+    def close(self):
+        self.clear_session(self.attachment_owner)
+        super().close()
+
+    def write_with_session(self, route, data, sid):
+        return self.write(route, data, sid=sid)
 
     def target(self, agent, action=None):
         permit(name(agent))

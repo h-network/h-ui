@@ -1,5 +1,6 @@
 """Private loopback transport. Only the gateway constructs paths and headers."""
 from contextlib import contextmanager
+import base64
 import http.client
 import json
 import re
@@ -105,19 +106,99 @@ class API:
                 self.pending.pop(conn, None)
 
     def json(self, path, **options):
+        max_bytes = options.pop("max_bytes", 8 * 1024**2)
         with self.open(path, **options) as response:
-            raw = response.read(8 * 1024**2 + 1)
-            check(len(raw) <= 8 * 1024**2 and not response.length)
+            raw = response.read(max_bytes + 1)
+            check(len(raw) <= max_bytes and not response.length)
             data = json.loads(raw)
             check(isinstance(data, dict))
             return data
+
+    def send_attachment(self, path, filename, mime_type, source, size_bytes, *, key, status=202):
+        """Send one bounded Attachment envelope without materializing base64 in memory."""
+        prefix, suffix = self.attachment_frame(filename, mime_type)
+        encoded_size = ((size_bytes + 2) // 3) * 4
+        body_size = len(prefix) + encoded_size + len(suffix)
+        headers = {"Authorization": "Bearer " + self.token, "Accept": "application/json",
+                   "Content-Type": "application/json", "Content-Length": str(body_size),
+                   "Idempotency-Key": key}
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=5)
+        with self.lock:
+            check(not self.closed)
+            self.pending[conn] = None
+        try:
+            conn.putrequest("POST", path)
+            for name, value in headers.items():
+                conn.putheader(name, value)
+            conn.endheaders()
+            conn.send(prefix)
+            remaining = size_bytes
+            carry = b""
+            encoded = 0
+            while remaining:
+                raw = source.read(min(49152, remaining))
+                if not raw:
+                    raise Problem(503, "unavailable", "Attachment spool ended during send.")
+                remaining -= len(raw)
+                data = carry + raw
+                complete = len(data) - (len(data) % 3)
+                if complete:
+                    chunk = base64.b64encode(data[:complete])
+                    conn.send(chunk)
+                    encoded += len(chunk)
+                carry = data[complete:]
+            if source.read(1) != b"":
+                raise Problem(503, "unavailable", "Attachment spool changed during send.")
+            if carry:
+                chunk = base64.b64encode(carry)
+                conn.send(chunk)
+                encoded += len(chunk)
+            check(encoded == encoded_size)
+            conn.send(suffix)
+            with self.lock:
+                check(not self.closed)
+                self.pending[conn] = conn.sock
+            with conn.getresponse() as response:
+                if response.status != status:
+                    code = response.status
+                    if code in (401, 403):
+                        raise Problem(502, "backend_access", "Office access denied.")
+                    if code in (400, 404, 409, 410, 413, 422):
+                        raise Problem(code, "office_conflict" if code == 409 else "refused", "Office refused request.")
+                    raise Problem(503, "unavailable", "Office unavailable.")
+                raw = response.read(8 * 1024**2 + 1)
+                check(len(raw) <= 8 * 1024**2 and not response.length)
+                data = json.loads(raw)
+                check(isinstance(data, dict))
+                return data
+        except Problem:
+            raise
+        except (ValueError, RecursionError, OSError, http.client.HTTPException):
+            raise Problem(503, "unavailable", "Office response interrupted.") from None
+        finally:
+            conn.close()
+            with self.lock:
+                self.pending.pop(conn, None)
+
+    @staticmethod
+    def attachment_frame(filename, mime_type):
+        filename_json = json.dumps(filename, ensure_ascii=True).encode("ascii")
+        mime_json = json.dumps(mime_type, ensure_ascii=True).encode("ascii")
+        return (b'{"kind":"Attachment","payload":{"filename":' + filename_json
+                + b',"mime_type":' + mime_json + b',"content_base64":"', b'"}}')
+
+    @classmethod
+    def attachment_body_size(cls, filename, mime_type, size_bytes):
+        prefix, suffix = cls.attachment_frame(filename, mime_type)
+        return len(prefix) + ((size_bytes + 2) // 3) * 4 + len(suffix)
 
     def page(self, path, after=None, limit=100):
         query = "?limit=" + str(limit)
         if after is not None:
             check(cursor(after))
             query += "&after=" + after
-        data = self.json(path + query)
+        large_mailbox = path in ("/messages", "/agents/api/messages")
+        data = self.json(path + query, max_bytes=16 * 1024**2 if large_mailbox else 8 * 1024**2)
         if path == "/agents/api/messages":
             check(data.get("agent") == "api")
         rows = data.get(path.rsplit("/", 1)[-1])
@@ -131,8 +212,9 @@ class API:
         return rows
 
     def drain(self, path, after=None):
+        page_limit = 1 if path in ("/agents/api/messages", "/messages") else 100
         for _ in range(128):
-            rows = self.page(path, after)
+            rows = self.page(path, after, page_limit)
             if not rows:
                 return
             yield from rows

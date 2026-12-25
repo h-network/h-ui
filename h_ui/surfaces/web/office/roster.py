@@ -26,9 +26,12 @@ class Roster:
     registry: frozenset
     limit: int
     mark: str | None
+    attachment_limit: int
+    envelope_limit: int
 
     def permissions(self):
         return (self.actions, self.registry, self.models, self.limit, self.contexts,
+                self.attachment_limit, self.envelope_limit,
                 {k: (v["port_type"], v["paused"], v["actions"]) for k, v in self.agents.items()})
 
 
@@ -46,13 +49,20 @@ def discover(api, host_lead):
         grants = labels(caps["grants"]["office_grants"])
         permit({"agents_read", "events_stream"} <= grants)
         targets = caps["grants"]["target_grants_by_port_type"]
-        limit = caps["limits"]["envelope_bytes"]
+        raw_limits = caps["limits"]
+        limit = raw_limits["envelope_bytes"]
+        attachment_raw = raw_limits.get("attachment_bytes")
+        attachment_limit = (min(attachment_raw, 10 * 1024 * 1024, max(0, (limit - 512) * 3 // 4))
+                            if type(attachment_raw) is int and attachment_raw > 0 else 0)
         mark = data["events_cursor"]
         check(type(limit) is int and limit > 0 and (mark is None or cursor(mark)))
         registry = labels(data["agents"])
         actions = {a for a, grant in (("conversations", "messages_feed"), ("delivery", "deliveries"),
                    ("alerts", "alerts"), ("board", "board_read"), ("hire", "agents_admin"),
                    ("coops", "coops"), ("coop_create", "coops"), ("coop_revoke", "coops")) if grant in grants}
+        can_attach = bool(attachment_limit and "attachments" in grants and kinds & {"*", "Attachment"})
+        if can_attach:
+            actions.add("attachments")
         if "board" in actions and "board_write" in grants:
             actions.add("ticket")
         agents, models, contexts = {}, {}, set()
@@ -71,6 +81,9 @@ def discover(api, host_lead):
                     path.get("supports_streaming") is True and path.get("supports_feed_resume") is True)):
                 if not row["paused"]:
                     local.append("send")
+                    if (can_attach and "attachments" in allowed
+                            and caps.get("supports_attachments") is True):
+                        local.append("attachments")
                 if live and "cancel" in allowed and path.get("supports_cancel") is True:
                     local.append("stop")
                 if not live:
@@ -96,13 +109,13 @@ def discover(api, host_lead):
             agents[n] = dict(name=n, port_type=port, cluster=cluster,
                              presence=presence(row.get("presence") or {}),
                              paused=row["paused"], delivery_unverified=bool(row.get("delivery_unverified")),
-                             actions=local)
+                             actions=local, attachment_max_bytes=attachment_limit if "attachments" in local else 0)
         lead = data.get("lead", host_lead)
         if "hire" in actions and name(lead) and lead in agents and (not host_lead or host_lead == lead):
             for n in agents:
                 if n != lead:
                     agents[n]["actions"].append("retire")
         return Roster(office, actions, agents, contexts, {k: sorted(v) for k, v in models.items()},
-                      registry, min(limit, 1048576), mark)
+                      registry, min(limit, 1048576), mark, attachment_limit, limit)
     except (TypeError, KeyError, AttributeError):
         check(False)

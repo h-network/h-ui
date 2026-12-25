@@ -4675,6 +4675,7 @@ kbd, .kbd-chip {
 
 /* Anchor the attachment menu to the composer shell so it clears the staged tray and input. */
 .composer-integrated-shell:has(.cq-attach-popover) { position: relative; }
+.composer-integrated-shell:has(.cq-attach-popover) .composer-quick-row { position: static; }
 .composer-integrated-shell:has(.cq-attach-popover) .cq-slot:has(.cq-attach-popover) { position: static; }
 .composer-integrated-shell:has(.cq-attach-popover) .cq-attach-popover {
   left: 12px;
@@ -4754,7 +4755,8 @@ kbd, .kbd-chip {
 .cq-attach-copy { margin-top: 6px; }
 .cq-attach-remove { min-width: 36px; min-height: 36px; border-radius: 8px; }
 .attachment-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; max-width: min(760px, 100%); margin: 8px 0; }
-.attachment-rows.is-in { align-self: flex-end; justify-items: end; }
+.attachment-rows:has(> :only-child), .off-thread-card .attachment-rows { grid-template-columns: minmax(0, 1fr); }
+.attachment-rows.is-in { align-self: flex-end; justify-items: end; width: fit-content; }
 .attachment-row { min-width: 0; width: 100%; box-sizing: border-box; }
 .attachment-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-badges { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
@@ -4788,7 +4790,7 @@ kbd, .kbd-chip {
 .attachment-drop-card span, .attachment-drop-card small { color: var(--text-muted); font-size: 12px; }
 
 @media (max-width: 768px), (pointer: coarse) {
-  .cq-attach-remove { min-width: 44px; min-height: 44px; }
+  .cq-attach-remove, .cq-attach-retry { min-width: 44px; min-height: 44px; }
   .attachment-download { min-height: 44px; padding-inline: 12px; }
   .attachment-rows { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
   .attachment-row { min-height: 64px; }

@@ -53,6 +53,7 @@ import {
 } from "./OfficeViews";
 import type {
   AgentBoard,
+  AttachmentRef,
   CliKind,
   ConversationMessage,
   CoopCreateResponse,
@@ -493,8 +494,62 @@ export function OfficeApp(props: OfficeAppProps) {
         return [...prev, ...deduped];
       });
       setConvCursor(res.data.next_cursor);
-      setConvHasMore(incoming.length >= 25);
+      setConvHasMore(Boolean(res.data.has_more));
     }
+  }
+
+  async function uploadOfficeAttachment(file: File, onProgress: (progress: number) => void): Promise<AttachmentRef> {
+    const res = await api.uploadAttachment(file, onProgress);
+    if (res.ok && res.data) return res.data;
+    const error = new Error(res.error?.message || "Upload failed — retry is safe.") as Error & { retryable?: boolean };
+    error.retryable = res.status === 0 || res.status === 429 || res.status >= 500;
+    throw error;
+  }
+
+  async function discardOfficeAttachment(id: string): Promise<boolean> {
+    const res = await api.discardAttachment(id);
+    if (res.ok || res.status === 404) return true;
+    pushToast(res.error?.message || "Could not remove this staged file.", "warn");
+    return false;
+  }
+
+  async function downloadOfficeAttachment(item: AttachmentRef): Promise<"downloaded" | "missing" | "failed"> {
+    const res = await api.downloadAttachment(item.attachment_id);
+    if (!res.ok || !res.data) {
+      if (res.status === 404) return "missing";
+      pushToast("Attachment download failed.", "error");
+      return "failed";
+    }
+    const url = URL.createObjectURL(res.data);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = item.filename;
+    link.rel = "noopener";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return "downloaded";
+  }
+
+  async function handleSendAttachment(agent: string, ref: AttachmentRef): Promise<"accepted" | "rejected" | "uncertain"> {
+    const snap = snapshot();
+    if (!snap) return "rejected";
+    const res = await api.sendAttachment(agent, ref.attachment_id, newDedupKey(), snap.revision);
+    if (res.ok && res.data) {
+      setChats((prev) => ({ ...prev, [agent]: [...(prev[agent] || []), {
+        id: "file-" + res.data!.stream_id, role: "user", text: "", ts: nowTime(), streamId: res.data!.stream_id,
+        attachments: [{ ...ref, direction: "in" }],
+      }] }));
+      await refreshSnapshot(false);
+      return "accepted";
+    }
+    if (res.error?.code === "admission_unknown" || res.status === 0) {
+      pushToast("File admission outcome unknown — check Conversations before repeating.", "warn", 5000);
+      void refreshSnapshot(false);
+      return "uncertain";
+    }
+    if (res.error?.code === "stale_revision") await refreshSnapshot(false);
+    pushToast(res.error?.message || "Office refused this file.", "error");
+    return "rejected";
   }
 
   async function refreshAlerts() {
@@ -583,6 +638,8 @@ export function OfficeApp(props: OfficeAppProps) {
           turn_id?: string;
           stream_id?: string;
           text?: string;
+          attachments?: AttachmentRef[];
+          attachment_error?: string;
         };
         if (data.refresh === "conversations") {
           if (view() === "conversations" || view() === "overview") {
@@ -590,42 +647,40 @@ export function OfficeApp(props: OfficeAppProps) {
           }
           return;
         }
-        if (data.agent && data.turn_id && typeof data.text === "string") {
+        if (data.agent && (typeof data.text === "string" || data.attachments?.length || data.attachment_error)) {
           const agentName = data.agent;
           const turnId = data.turn_id;
-          const finalText = data.text;
+          const finalText = typeof data.text === "string" ? data.text : "";
           const sid = data.stream_id;
-          setSnapshot((prev) => {
+          if (turnId) setSnapshot((prev) => {
             if (!prev) return prev;
-            return {
-              ...prev,
-              turns: prev.turns.map((t) =>
-                t.turn_id === turnId
-                  ? { ...t, phase: "answered", draft: undefined }
-                  : t,
-              ),
-            };
+            return { ...prev, turns: prev.turns.map((t) =>
+              t.turn_id === turnId ? { ...t, phase: "answered", draft: undefined } : t) };
           });
           setChats((prev) => {
             const list = [...(prev[agentName] || [])];
-            const idx = list.findIndex((m) => m.turnId === turnId);
+            const idx = turnId ? list.findIndex((m) => m.turnId === turnId) : -1;
             if (idx >= 0) {
               list[idx] = {
                 ...list[idx],
-                text: finalText,
+                text: finalText || list[idx].text,
                 phase: "answered",
                 streamId: sid,
                 uncertain: false,
+                attachments: data.attachments || list[idx].attachments,
+                attachment_error: data.attachment_error,
               };
             } else {
               list.push({
-                id: "mail-" + turnId,
+                id: "mail-" + (sid || newDedupKey()),
                 role: "assistant",
                 text: finalText,
                 ts: nowTime(),
                 turnId,
                 streamId: sid,
                 phase: "answered",
+                attachments: data.attachments,
+                attachment_error: data.attachment_error,
               });
             }
             return { ...prev, [agentName]: list };
@@ -776,9 +831,9 @@ export function OfficeApp(props: OfficeAppProps) {
     if (v === "admin-coops") void refreshCoops();
   });
 
-  async function handleSend(text: string) {
+  async function handleSend(text: string, agentName: string) {
     const snap = snapshot();
-    const ag = activeAgentObj();
+    const ag = snap?.agents.find((agent) => agent.name === agentName);
     if (!snap || !ag) return;
     setSending(true);
     setBanner(null);
@@ -1817,7 +1872,11 @@ export function OfficeApp(props: OfficeAppProps) {
                           void loadHistory(ag().name, meta()?.nextCursor)
                         }
                         onReloadHistory={() => void loadHistory(ag().name, null)}
-                        onSend={(txt) => void handleSend(txt)}
+                        onSend={(txt, agentName) => void handleSend(txt, agentName)}
+                        onSendAttachment={(agentName, ref) => handleSendAttachment(agentName, ref)}
+                        onUploadAttachment={uploadOfficeAttachment}
+                        onDiscardAttachment={discardOfficeAttachment}
+                        onDownloadAttachment={downloadOfficeAttachment}
                         onStop={(tid) => void handleStop(tid)}
                         onCheckDelivery={(tid) =>
                           void checkDelivery({ turn_id: tid })
@@ -1852,6 +1911,7 @@ export function OfficeApp(props: OfficeAppProps) {
                     onLookupStream={(sid) =>
                       void checkDelivery({ stream_id: sid })
                     }
+                    onDownloadAttachment={downloadOfficeAttachment}
                     onOpenChat={(ag) => {
                       setSelectedAgent(ag);
                       setView("chat");

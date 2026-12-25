@@ -2,6 +2,7 @@
 
 export type OfficeAction =
   | "alerts"
+  | "attachments"
   | "board"
   | "conversations"
   | "coop_create"
@@ -12,6 +13,7 @@ export type OfficeAction =
   | "ticket";
 
 export type AgentAction =
+  | "attachments"
   | "send"
   | "stop"
   | "history"
@@ -38,6 +40,7 @@ export interface OfficeAgent {
   presence: OfficePresence;
   delivery_unverified: boolean;
   actions: AgentAction[];
+  attachment_max_bytes?: number;
 }
 
 export interface OfficeTurn {
@@ -81,11 +84,23 @@ export interface ConversationMessage {
   correlation_id: string | null;
   in_reply_to: string | null;
   text: string;
+  kind?: "Attachment";
+  attachments?: AttachmentRef[];
+  attachment_error?: string | null;
+}
+
+export interface AttachmentRef {
+  attachment_id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  direction: "in" | "out";
 }
 
 export interface ConversationsResponse {
   messages: ConversationMessage[];
   next_cursor: string | null;
+  has_more: boolean;
 }
 
 export interface DeliveryCustody {
@@ -200,6 +215,8 @@ export interface LocalChatMessage {
   tools?: ToolStepItem[];
   stopping?: boolean;
   uncertain?: boolean;
+  attachments?: AttachmentRef[];
+  attachment_error?: string | null;
 }
 
 export type OfficeView =

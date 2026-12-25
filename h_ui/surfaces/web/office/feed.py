@@ -80,11 +80,33 @@ class Subscription:
                     return
                 route, payload = item.get("l2"), item.get("payload")
                 sid = item.get("stream_id")
-                if (item.get("kind") == "Message" and isinstance(route, dict) and isinstance(payload, dict)
-                        and route.get("destination") == "api" and matches(ID, sid)
-                        and isinstance(payload.get("text"), str) and payload["text"].strip()):
+                if (isinstance(route, dict) and isinstance(payload, dict)
+                        and route.get("destination") == "api" and matches(ID, sid)):
                     row = self.owned(route.get("source"), item.get("in_reply_to"))
-                    if row and self.once(("mail", sid)):
+                    if item.get("kind") == "Attachment":
+                        if self.attachment_owner is None:
+                            return
+                        if self.once(("mail", sid)):
+                            if "attachments" in self.roster.actions:
+                                ref, error = self.inbound_attachment(self.attachment_owner, sid, item,
+                                                                     self.roster.attachment_limit)
+                            else:
+                                ref, error = None, "invalid_reply_file"
+                            content = text(payload.get("caption"), 4096)
+                            if row:
+                                row["phase"] = "answered"
+                                self.journal.save()
+                                self.drafts.pop(row["turn_id"], None)
+                            data = dict(agent=route["source"], stream_id=sid, text=content)
+                            if row:
+                                data["turn_id"] = row["turn_id"]
+                            if ref:
+                                data["attachments"] = [ref]
+                            if error:
+                                data["attachment_error"] = error
+                            self.feed.publish("message", data)
+                    elif (item.get("kind") == "Message" and isinstance(payload.get("text"), str)
+                          and payload["text"].strip() and row and self.once(("mail", sid))):
                         content = text(payload["text"], 2**20)
                         if row["port"] == "tmux":
                             self.chats.setdefault(row["agent"], deque(maxlen=50)).append(
