@@ -156,6 +156,21 @@
   padding-top: 0;
 }
 
+/* Keep the file picker above the complete composer, including its staged tray. */
+.composer-dock.is-integrated .composer-integrated-shell:has(.cq-attach-popover) {
+  position: relative;
+}
+.composer-dock.is-integrated .composer-integrated-shell:has(.cq-attach-popover) .composer-quick-row {
+  position: static;
+}
+.composer-dock.is-integrated .composer-integrated-shell:has(.cq-attach-popover) .cq-slot:has(.cq-attach-popover) {
+  position: static;
+}
+.composer-dock.is-integrated .composer-integrated-shell:has(.cq-attach-popover) .cq-attach-popover {
+  left: 12px;
+  bottom: calc(100% + 8px);
+}
+
 .composer-dock.is-integrated .cq-slot {
   position: relative;
   z-index: 30;

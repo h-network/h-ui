@@ -97,6 +97,9 @@ export interface OfficeChatViewProps {
   onOpenBoard: () => void;
   onOpenAdmin: () => void;
   onRequestPauseResume: (action: "pause" | "resume") => void;
+  onRequestPortSwap?: (port: "headless" | "tmux") => void;
+  swapFailure?: { from: "headless" | "tmux"; to: "headless" | "tmux"; reason: "drain_timeout" | "invalid_state" | "host_error" } | null;
+  onRetryPortSwap?: () => void;
   onToast?: (text: string, tone?: SharedToastItem["tone"]) => void;
 }
 
@@ -133,9 +136,21 @@ function presenceTitle(state: string): string {
   return state.charAt(0).toUpperCase() + state.slice(1);
 }
 
+function switchElapsed(since: string, now: number): number {
+  const start = Date.parse(since);
+  return Number.isFinite(start) ? Math.max(0, Math.floor((now - start) / 1000)) : 0;
+}
+
 export function OfficeChatView(props: OfficeChatViewProps) {
   const [draftsByAgent, setDraftsByAgent] = createSignal<Record<string, string>>({});
   const [inspTab, setInspTab] = createSignal<"agent" | "history" | "tickets">("agent");
+  const [switchTick, setSwitchTick] = createSignal(Date.now());
+
+  createEffect(() => {
+    if (!props.agent.switching) return;
+    const timer = window.setInterval(() => setSwitchTick(Date.now()), 1000);
+    onCleanup(() => window.clearInterval(timer));
+  });
   const [attachOpen, setAttachOpen] = createSignal(false);
   const [stagedByAgent, setStagedByAgent] = createSignal<Record<string, StagedUpload[]>>({});
   const [sendingFilesByAgent, setSendingFilesByAgent] = createSignal<Record<string, boolean>>({});
@@ -164,7 +179,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
   });
 
   const canSend = createMemo(
-    () => !props.agent.paused && props.agent.actions.includes("send"),
+    () => !props.agent.paused && !props.agent.switching && props.agent.actions.includes("send"),
   );
   const canStop = createMemo(() => {
     const t = props.activeTurn;
@@ -175,8 +190,8 @@ export function OfficeChatView(props: OfficeChatViewProps) {
         props.agent.actions.includes("stop"),
     );
   });
-  const canPause = createMemo(() => props.agent.actions.includes("pause"));
-  const canResume = createMemo(() => props.agent.actions.includes("resume"));
+  const canPause = createMemo(() => !props.agent.switching && props.agent.actions.includes("pause"));
+  const canResume = createMemo(() => !props.agent.switching && props.agent.actions.includes("resume"));
   const isWorking = createMemo(
     () =>
       Boolean(
@@ -440,6 +455,11 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                     Paused
                   </Pill>
                 </Show>
+                <Show when={props.agent.switching}>
+                  {(sw) => <Pill surface="gel" dot={true} size="sm">
+                    Switching {sw().from_port} → {sw().to_port} · {switchElapsed(sw().since, switchTick())}s
+                  </Pill>}
+                </Show>
                 <Show when={props.agent.delivery_unverified}>
                   <Pill surface="matte" tone="warn" size="xs">
                     Delivery unverified
@@ -550,6 +570,20 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                       <Play size={13} />
                     </button>
                   </Show>
+                  <Show when={props.agent.actions.includes("switch_port") && !props.agent.switching}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="hui-menu-item is-primary"
+                      onClick={() => {
+                        setColleagueMenuOpen(false);
+                        props.onRequestPortSwap?.(props.agent.port_type === "tmux" ? "headless" : "tmux");
+                      }}
+                    >
+                      <span>Switch to {props.agent.port_type === "tmux" ? "headless" : "tmux"}…</span>
+                      <RefreshCw size={13} />
+                    </button>
+                  </Show>
                   <button
                     type="button"
                     role="menuitem"
@@ -628,6 +662,15 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                     {props.historyLoading ? "Loading…" : "Load older turns"}
                   </button>
                 </div>
+              </Show>
+
+              <Show when={props.swapFailure}>
+                {(failure) => <div class="off-callout-warn off-port-swap-failure" role="status">
+                  <div><strong>Port switch stopped · {failure().reason}</strong><br />{props.agent.name} remains on {failure().from}.</div>
+                  <button type="button" class="off-btn" onClick={() => props.onRetryPortSwap?.()}>
+                    Retry {failure().from} → {failure().to}
+                  </button>
+                </div>}
               </Show>
 
               <Show
@@ -910,7 +953,7 @@ export function OfficeChatView(props: OfficeChatViewProps) {
                 <ComposerAttachSlot
                   open={attachOpen()}
                   onToggle={() => setAttachOpen((v) => !v)}
-                  disabled={!canAttach() || props.sending || sendingFiles()}
+                  disabled={!canAttach() || Boolean(props.agent.switching) || props.sending || sendingFiles()}
                   maxBytes={maxBytes()}
                   maxPerRun={4}
                   staged={staged()}
@@ -997,6 +1040,19 @@ export function OfficeChatView(props: OfficeChatViewProps) {
         >
           <div class="off-insp-scroll">
             <Show when={inspTab() === "agent"}>
+              <Show when={(props.agent.port_type === "headless" || props.agent.port_type === "tmux") && !props.agent.actions.includes("switch_port")}>
+                <div class="off-insp-card">
+                  <div class="off-insp-card-head"><span>Port &amp; Access</span><Pill surface="matte" tone="neutral" size="xs">Read-only</Pill></div>
+                  <p class="off-muted-copy">Port switching is unavailable with this token.</p>
+                </div>
+              </Show>
+              <Show when={props.agent.switching}>
+                {(sw) => <div class="off-insp-card off-port-switch-card" role="status">
+                  <div class="off-insp-card-head"><span>Port transition</span><Pill surface="gel" dot={true} size="xs">In progress</Pill></div>
+                  <strong>Switching {sw().from_port} → {sw().to_port}</strong>
+                  <p class="off-muted-copy">Send, pause and retire are locked while the transition is checked.</p>
+                </div>}
+              </Show>
               <div class="off-insp-card">
                 <div class="off-insp-card-head">
                   <span>Activity Bottle</span>

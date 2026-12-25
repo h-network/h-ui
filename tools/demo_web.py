@@ -62,7 +62,7 @@ def _wait_ready(proc: subprocess.Popen[str], timeout_s: float) -> None:
 
 @contextmanager
 def launch_web_demo(*, bind=None, demo_bind=None, tls=False, ready_timeout_s=20.0,
-                    attachment_demo=False, office_demo=False):
+                    attachment_demo=False, office_demo=False, swap_demo=False):
     """Keep the one-time launch link private until the scripted child is ready."""
     if bind is not None:
         address(bind)
@@ -73,7 +73,7 @@ def launch_web_demo(*, bind=None, demo_bind=None, tls=False, ready_timeout_s=20.
     chosen_bind = demo_bind or bind or f"127.0.0.1:{_pick_loopback_port()}"
     if office_demo:
         from tools.web_office_fixture import FakeOffice
-        backend_context = FakeOffice(attachment_demo=attachment_demo)
+        backend_context = FakeOffice(attachment_demo=attachment_demo, swap_demo=swap_demo)
     else:
         backend_context = scripted_agent(attachment_demo=attachment_demo)
     with backend_context as backend, tempfile.TemporaryDirectory() as state_root:
@@ -135,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tls", action="store_true", help="Generate an ephemeral self-signed certificate with openssl.")
     parser.add_argument("--attachments", action="store_true", help="Enable the scripted attachment states and responses.")
     parser.add_argument("--office", action="store_true", help="Run the scripted office mode.")
+    parser.add_argument("--swap", action="store_true", help="Seed the office port-switch states.")
     parser.add_argument("--max-minutes", type=float, default=120, help="Lifetime in minutes (default 120).")
     args = parser.parse_args(argv)
 
@@ -151,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with launch_web_demo(bind=args.bind, demo_bind=args.demo_bind, tls=args.tls,
-                             attachment_demo=args.attachments, office_demo=args.office) as session:
+                             attachment_demo=args.attachments, office_demo=args.office or args.swap,
+                             swap_demo=args.swap) as session:
             if stop:
                 return 0
             deadline = time.monotonic() + 60 * args.max_minutes

@@ -196,6 +196,14 @@ export function OfficeApp(props: OfficeAppProps) {
     capturedRev: number;
   }>(null);
   const [chatPauseBusy, setChatPauseBusy] = createSignal(false);
+  const [portSwapModal, setPortSwapModal] = createSignal<null | { agent: string; to: "headless" | "tmux"; capturedRev: number }>(null);
+  const [portSwapModel, setPortSwapModel] = createSignal("");
+  const [portSwapEffort, setPortSwapEffort] = createSignal<EffortKind | "">("");
+  const [portSwapBusy, setPortSwapBusy] = createSignal(false);
+  const [swapFailures, setSwapFailures] = createSignal<Record<string, { from: "headless" | "tmux"; to: "headless" | "tmux"; reason: "drain_timeout" | "invalid_state" | "host_error" }>>({});
+  const handledSwapStreams = new Set<string>();
+  const watchedSwapTargets = new Map<string, { agent: string; from: "headless" | "tmux"; to: "headless" | "tmux" }>();
+  let swapRecoverySeeded = false;
 
   const api = createOfficeApi(
     props.initialCsrf,
@@ -225,6 +233,7 @@ export function OfficeApp(props: OfficeAppProps) {
       s.actions.includes("coops") ||
       s.actions.includes("coop_create") ||
       s.actions.includes("coop_revoke") ||
+      s.actions.includes("switch_port") ||
       s.agents.some(
         (a) =>
           a.actions.includes("pause") ||
@@ -589,13 +598,14 @@ export function OfficeApp(props: OfficeAppProps) {
         const data = JSON.parse(ev.data) as {
           agent: string;
           presence: OfficeAgent["presence"];
+          switching?: OfficeAgent["switching"];
         };
         setSnapshot((prev) => {
           if (!prev) return prev;
           return {
             ...prev,
             agents: prev.agents.map((a) =>
-              a.name === data.agent ? { ...a, presence: data.presence } : a,
+              a.name === data.agent ? { ...a, presence: data.presence, ...(Object.prototype.hasOwnProperty.call(data, "switching") ? { switching: data.switching ?? null } : {}) } : a,
             ),
           };
         });
@@ -1063,6 +1073,69 @@ export function OfficeApp(props: OfficeAppProps) {
     handleMutationError(res.error);
     return false;
   }
+
+  async function handlePortSwap(agent: string, to: "headless" | "tmux", model: string, effort: EffortKind | "", capturedRev: number): Promise<boolean> {
+    const res = await api.switchAgentPort(agent, to, { ...(to === "headless" && model ? { model } : {}), ...(to === "headless" && effort ? { effort } : {}) }, newDedupKey(), capturedRev);
+    if (res.ok && res.data) {
+      setSwapFailures((prev) => { const next = { ...prev }; delete next[agent]; return next; });
+      pushToast(`Port switch queued: ${res.data.from_port_type} → ${res.data.port_type}.`, "info", 3500);
+      void refreshSnapshot(false);
+      return true;
+    }
+    if (res.status === 409 && res.error?.code !== "stale_revision") {
+      setBanner({ tone: "warn", text: "Port switch conflict. Refresh the roster to check whether a switch is already running before trying again." });
+      void refreshSnapshot(false);
+      return false;
+    }
+    handleMutationError(res.error);
+    return false;
+  }
+
+  createEffect(() => {
+    const currentSnapshot = snapshot();
+    if (!currentSnapshot) return;
+    if (!swapRecoverySeeded) {
+      for (const turn of currentSnapshot.turns) {
+        if (turn.op !== "switch_port" || !turn.stream || !turn.agent) continue;
+        if (currentSnapshot.agents.find((agent) => agent.name === turn.agent)?.switching?.stream_id === turn.stream) {
+          if (turn.from_port && turn.to_port) watchedSwapTargets.set(turn.stream, { agent: turn.agent, from: turn.from_port, to: turn.to_port });
+        } else {
+          handledSwapStreams.add(turn.stream);
+        }
+      }
+      swapRecoverySeeded = true;
+    }
+    for (const agent of currentSnapshot.agents) {
+      if (agent.switching?.stream_id) watchedSwapTargets.set(agent.switching.stream_id, {
+        agent: agent.name, from: agent.switching.from_port, to: agent.switching.to_port,
+      });
+    }
+    const active = [...watchedSwapTargets.entries()].map(([stream, target]) => ({ stream, ...target }));
+    if (!active.length) return;
+    let checking = false;
+    const timer = window.setInterval(async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        for (const turn of active) {
+          const streamId = turn.stream;
+          if (handledSwapStreams.has(streamId)) continue;
+          const result = await api.getDelivery({ stream_id: streamId });
+          if (!result.ok || !result.data || ["queued", "delivering", "unresolved", "unknown"].includes(result.data.state)) continue;
+          handledSwapStreams.add(streamId);
+          if (result.data.state === "delivered") {
+            setSwapFailures((prev) => { const next = { ...prev }; delete next[turn.agent]; return next; });
+            pushToast(`Port switch complete: ${turn.agent} is now ${turn.to}.`, "ok", 4200);
+          } else if (result.data.reason) {
+            setSwapFailures((prev) => ({ ...prev, [turn.agent]: { from: turn.from, to: turn.to, reason: result.data!.reason! } }));
+            pushToast(`Port switch stopped (${result.data.reason}). ${turn.agent} remains on ${turn.from}.`, "error", 6500);
+          }
+          void refreshSnapshot(false);
+        }
+      } finally { checking = false; }
+    }, 1400);
+    onCleanup(() => window.clearInterval(timer));
+  });
 
   async function handleRetire(
     agent: string,
@@ -1542,6 +1615,7 @@ export function OfficeApp(props: OfficeAppProps) {
                                   ? "is-idle"
                                   : "is-neutral";
                           return (
+                            <div class="off-roster-action-row">
                             <button
                               type="button"
                               class={"off-roster-item " + (isSelected() ? "is-active" : "")}
@@ -1568,6 +1642,20 @@ export function OfficeApp(props: OfficeAppProps) {
                               </div>
                               <span class={"off-mpill " + pillTone()}>{stateTxt()}</span>
                             </button>
+                            <Show when={ag.actions.includes("switch_port") && !ag.switching}>
+                              <button type="button" class="off-btn off-btn-xs off-roster-swap"
+                                aria-label={`Switch ${ag.name} to ${ag.port_type === "tmux" ? "headless" : "tmux"}`}
+                                title={`Switch to ${ag.port_type === "tmux" ? "headless" : "tmux"}`}
+                                onClick={() => {
+                                  setPortSwapModel("");
+                                  setPortSwapEffort("");
+                                  setPortSwapModal({ agent: ag.name, to: ag.port_type === "tmux" ? "headless" : "tmux", capturedRev: snap().revision });
+                                }}>⇄</button>
+                            </Show>
+                            <Show when={ag.switching}>
+                              <span class="off-mpill is-working off-roster-switching">Switching</span>
+                            </Show>
+                            </div>
                           );
                         }}
                       </For>
@@ -1893,6 +1981,19 @@ export function OfficeApp(props: OfficeAppProps) {
                             capturedRev: snap().revision,
                           })
                         }
+                        onRequestPortSwap={(to) => {
+                          setPortSwapModel("");
+                          setPortSwapEffort("");
+                          setPortSwapModal({ agent: ag().name, to, capturedRev: snap().revision });
+                        }}
+                        swapFailure={swapFailures()[ag().name] || null}
+                        onRetryPortSwap={() => {
+                          const failure = swapFailures()[ag().name];
+                          if (!failure) return;
+                          setPortSwapModel("");
+                          setPortSwapEffort("");
+                          setPortSwapModal({ agent: ag().name, to: failure.to, capturedRev: snap().revision });
+                        }}
                         onToast={(text, tone) => pushToast(text, tone)}
                       />
                     );
@@ -2064,6 +2165,58 @@ export function OfficeApp(props: OfficeAppProps) {
                       }}
                     />
                   )}
+                </Show>
+
+                <Show when={portSwapModal()}>
+                  {(sm) => {
+                    const target = () => snap().agents.find((agent) => agent.name === sm().agent);
+                    const from = () => target()?.port_type || "headless";
+                    const headlessTarget = () => sm().to === "headless";
+                    return <ConfirmModal
+                      title={`Switch ${sm().agent}: ${from()} → ${sm().to}?`}
+                      badge="Port change"
+                      badgeTone="warn"
+                      revision={snap().revision}
+                      capturedRevision={sm().capturedRev}
+                      summary="The current port will be replaced. The switch waits up to 60 seconds for the running turn to finish."
+                      confirmLabel={`Confirm ${from()} → ${sm().to}`}
+                      busy={portSwapBusy()}
+                      onCancel={() => setPortSwapModal(null)}
+                      onConfirm={async () => {
+                        setPortSwapBusy(true);
+                        const ok = await handlePortSwap(sm().agent, sm().to, portSwapModel(), portSwapEffort(), sm().capturedRev);
+                        setPortSwapBusy(false);
+                        if (ok) setPortSwapModal(null);
+                      }}
+                    >
+                      <Show when={target()?.lead || leadName() === sm().agent}>
+                        <div class="off-callout-warn">This colleague is the office lead. The lead role stays after the switch.</div>
+                      </Show>
+                      <Show when={from() === "tmux" && headlessTarget()}>
+                        <div class="off-callout-warn">Unsent keystrokes and pending permission prompts in the live pane will be dropped.</div>
+                      </Show>
+                      <Show when={headlessTarget()}>
+                        <div class="off-port-swap-pickers">
+                          <Show when={(target()?.switch_models || []).length > 0}>
+                            <label>Model
+                              <select class="off-select" value={portSwapModel()} onChange={(event) => setPortSwapModel(event.currentTarget.value)}>
+                                <option value="">Default model</option>
+                                <For each={target()?.switch_models || []}>{(model) => <option value={model}>{model}</option>}</For>
+                              </select>
+                            </label>
+                          </Show>
+                          <Show when={(target()?.switch_efforts || []).length > 0}>
+                            <label>Effort
+                              <select class="off-select" value={portSwapEffort()} onChange={(event) => setPortSwapEffort(event.currentTarget.value as EffortKind | "")}>
+                                <option value="">Default effort</option>
+                                <For each={target()?.switch_efforts || []}>{(effort) => <option value={effort}>{effort}</option>}</For>
+                              </select>
+                            </label>
+                          </Show>
+                        </div>
+                      </Show>
+                    </ConfirmModal>;
+                  }}
                 </Show>
 
                 <CommandPalette

@@ -196,8 +196,22 @@ class Subscription:
         actions = self.roster.actions
         if kind == "presence" and isinstance(agent, str) and agent in self.roster.agents:
             current = presence(item)
+            switching = item.get("switching")
+            has_switching = "switching" in item
+            if has_switching and switching is not None:
+                if (not isinstance(switching, dict) or switching.get("from") not in ("headless", "tmux")
+                        or switching.get("to") not in ("headless", "tmux")
+                        or not matches(ID, switching.get("stream_id"))):
+                    return
+                switching = dict(from_port=switching["from"], to_port=switching["to"],
+                                 since=text(switching.get("since"), 64), stream_id=switching["stream_id"])
+            if has_switching:
+                self.roster.agents[agent]["switching"] = switching
             self.roster.agents[agent]["presence"] = current
-            self.feed.publish("presence", dict(agent=agent, presence=current))
+            event = dict(agent=agent, presence=current)
+            if has_switching:
+                event["switching"] = switching
+            self.feed.publish("presence", event)
         elif kind == "alert" and "alerts" in actions:
             info = alert(item)
             if info and self.once(("alert", info["alert_id"] or (source, item["cursor"]))):

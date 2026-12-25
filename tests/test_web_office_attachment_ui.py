@@ -11,6 +11,7 @@ class WebOfficeAttachmentUi(unittest.TestCase):
     def setUpClass(cls):
         cls.views = (ROOT / "web-ui/src/office/OfficeViews.tsx").read_text(encoding="utf-8")
         cls.chat = (ROOT / "web-ui/src/office/OfficeChatView.tsx").read_text(encoding="utf-8")
+        cls.composer_css = (ROOT / "web-ui/src/styles/composer.css").read_text(encoding="utf-8")
 
     def test_thread_custody_is_not_duplicated_and_errors_are_warned(self):
         self.assertNotIn("onLookupStream(th.messages[0].stream_id)", self.views)
@@ -29,6 +30,10 @@ class WebOfficeAttachmentUi(unittest.TestCase):
         self.assertIn("const maxFileMiB = () => Math.ceil(maxBytes() / (1024 * 1024));", self.chat)
         self.assertIn("Max {maxFileMiB()} MiB each", self.chat)
         self.assertNotIn("Max 10 MiB each", self.chat)
+
+    def test_attachment_popover_uses_the_outer_composer_as_its_anchor(self):
+        self.assertIn(".composer-integrated-shell:has(.cq-attach-popover) {\n  position: relative;", self.composer_css)
+        self.assertIn(".composer-integrated-shell:has(.cq-attach-popover) .composer-quick-row {\n  position: static;", self.composer_css)
 
 
 if __name__ == "__main__":

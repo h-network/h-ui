@@ -624,6 +624,91 @@ class WebOffice(unittest.TestCase):
         self.assertEqual(len([p for p in self.o.posts if p[0] == "eve"]), 1)
         self.assertFalse(any("retained" in p.read_text() for p in Path(self.tmp.name).rglob("*.json")))
 
+    def test_port_swap_is_grant_gated_confirmed_and_idempotent(self):
+        self.o.grants.add("agents_switch_port")
+        self.s.connection.refresh()
+        before = self.snapshot()
+        eve = next(agent for agent in before["agents"] if agent["name"] == "eve")
+        self.assertIn("switch_port", before["actions"])
+        self.assertIn("switch_port", eve["actions"])
+        invalid_tmux = dict(revision=before["revision"], dedup_key=key(), confirmed=True,
+                            action="switch_port", agent="eve", port_type="tmux", model="local-model")
+        self.b.call(C + "swap", invalid_tmux, status=400)
+        data = dict(revision=before["revision"], dedup_key=key(), confirmed=True,
+                    action="switch_port", agent="eve", port_type="tmux")
+        accepted = self.b.call(C + "swap", data, status=202)
+        repeated = self.b.call(C + "swap", data, status=202)
+        self.assertEqual(accepted["stream_id"], repeated["stream_id"])
+        self.assertEqual(len(self.o.switch_posts), 1)
+        agent, body, backend_key = self.o.switch_posts[0]
+        self.assertEqual((agent, body), ("eve", {"port_type": "tmux"}))
+        self.assertTrue(backend_key)
+        row = next(turn for turn in self.snapshot()["turns"] if turn["turn_id"] == accepted["turn_id"])
+        self.assertEqual((row["op"], row["from_port"], row["to_port"]), ("switch_port", "headless", "tmux"))
+        custody = self.b.call(C + "delivery?turn_id=" + accepted["turn_id"])
+        self.assertEqual(custody["state"], "delivered")
+        wait(lambda: next(a for a in self.snapshot()["agents"] if a["name"] == "eve")["port_type"] == "tmux")
+
+    def test_port_swap_headless_options_failures_and_grant_denial(self):
+        self.o.grants.add("agents_switch_port")
+        self.o.agents["bob"]["capabilities"]["tuning"]["model"] = {"mode": "allowed", "choices": ["local-model"]}
+        self.o.agents["bob"]["capabilities"]["tuning"]["efforts"] = ["low", "medium", "high"]
+        self.s.connection.refresh()
+        before = self.snapshot()
+        invalid_model = dict(revision=before["revision"], dedup_key=key(), confirmed=True,
+                             action="switch_port", agent="bob", port_type="headless", model="not-advertised")
+        self.b.call(C + "swap", invalid_model, status=400)
+        data = dict(revision=before["revision"], dedup_key=key(), confirmed=True,
+                    action="switch_port", agent="bob", port_type="headless", model="local-model", effort="high")
+        accepted = self.b.call(C + "swap", data, status=202)
+        self.assertEqual(self.o.switch_posts[-1][1], {"port_type": "headless", "model": "local-model", "effort": "high"})
+        self.assertEqual(self.b.call(C + "delivery?turn_id=" + accepted["turn_id"])["state"], "delivered")
+
+        self.o.grants.remove("agents_switch_port")
+        self.s.connection.refresh()
+        denied = dict(revision=self.snapshot()["revision"], dedup_key=key(), confirmed=True,
+                      action="switch_port", agent="eve", port_type="headless")
+        self.b.call(C + "swap", denied, status=403)
+        self.assertEqual(len(self.o.switch_posts), 1)
+
+    def test_port_swap_delivery_reasons_are_bounded(self):
+        self.o.grants.add("agents_switch_port")
+        self.s.connection.refresh()
+        self.o.faults.append("swap_drain_timeout")
+        data = dict(revision=self.snapshot()["revision"], dedup_key=key(), confirmed=True,
+                    action="switch_port", agent="eve", port_type="tmux")
+        accepted = self.b.call(C + "swap", data, status=202)
+        custody = self.b.call(C + "delivery?turn_id=" + accepted["turn_id"])
+        self.assertEqual((custody["state"], custody["reason"]), ("failed", "drain_timeout"))
+
+    def test_inflight_port_swap_projects_and_locks_colleague_actions(self):
+        self.o.grants.add("agents_switch_port")
+        stream_id = key()
+        self.o.agents["eve"]["switching"] = {"from": "headless", "to": "tmux", "since": "2026-12-25T00:00:00Z", "stream_id": stream_id}
+        self.s.connection.refresh()
+        eve = next(agent for agent in self.snapshot()["agents"] if agent["name"] == "eve")
+        self.assertEqual(eve["switching"], {"from_port": "headless", "to_port": "tmux",
+                                             "since": "2026-12-25T00:00:00Z", "stream_id": stream_id})
+        self.assertNotIn("send", eve["actions"])
+        self.assertNotIn("pause", eve["actions"])
+        self.assertNotIn("retire", eve["actions"])
+        conflict = dict(revision=self.snapshot()["revision"], dedup_key=key(), confirmed=True,
+                        action="switch_port", agent="eve", port_type="tmux")
+        self.b.call(C + "swap", conflict, status=409)
+
+    def test_lost_port_swap_admission_is_unknown_and_never_resubmitted(self):
+        self.o.grants.add("agents_switch_port")
+        self.s.connection.refresh()
+        data = dict(revision=self.snapshot()["revision"], dedup_key=key(), confirmed=True,
+                    action="switch_port", agent="eve", port_type="tmux")
+        self.o.faults.append("lost_202")
+        result = self.b.call(C + "swap", data, status=503)["error"]
+        self.assertEqual(result["code"], "admission_unknown")
+        self.b.call(C + "swap", data, status=409)
+        self.assertEqual(len(self.o.switch_posts), 1)
+        row = next(turn for turn in self.snapshot()["turns"] if turn["turn_id"] == result["turn_id"])
+        self.assertEqual(row["phase"], "admission_unknown")
+
     def watchdog(self, kind, **fields):
         row = dict(kind=kind, ts="2026-12-23T00:10:00.000Z", v=1, writer="watchdog",
                    severity="omit", message="omit", text="omit", **fields)

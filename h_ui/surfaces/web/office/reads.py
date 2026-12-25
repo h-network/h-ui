@@ -186,15 +186,21 @@ class Views:
             else:
                 require(query.keys() == {"stream_id"})
                 sid = identifier(query["stream_id"])
-                permit("conversations" in self.roster.actions and sid in self.visible)
+                swap_owned = any(row.get("op") == "switch_port" and row.get("stream") == sid
+                                  for row in self.journal.rows)
+                switching = any((agent.get("switching") or {}).get("stream_id") == sid
+                                for agent in self.roster.agents.values())
+                permit(("conversations" in self.roster.actions and sid in self.visible) or swap_owned or switching)
         return self.custody(sid)
 
     def custody(self, sid):
         data = self.api.json("/deliveries/" + sid)
         states = ("queued", "delivering", "delivered", "failed", "unresolved", "partial", "unknown")
+        reason = data.get("reason")
         check(data.get("stream_id") == sid and data.get("state") in states
-              and data.get("confirmation") in (None, "pending", "unverified"))
-        return dict(state=data["state"], confirmation=data.get("confirmation"))
+              and data.get("confirmation") in (None, "pending", "unverified")
+              and reason in (None, "drain_timeout", "invalid_state", "host_error"))
+        return dict(state=data["state"], confirmation=data.get("confirmation"), reason=reason)
 
     def coops(self):
         return [dict(id=c["id"], participant=c["participant"], kinds=["Message"])

@@ -270,6 +270,20 @@
   cursor: pointer;
 }
 
+.off-roster-action-row { display: flex; align-items: center; gap: 4px; }
+.off-roster-action-row > .off-roster-item { min-width: 0; flex: 1 1 auto; }
+.off-roster-swap { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 0; }
+.off-roster-switching { flex: 0 0 auto; }
+.off-port-swap-failure { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px auto; max-width: 900px; }
+.off-port-swap-pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.off-port-swap-pickers label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
+.off-port-swap-pickers select { min-height: 40px; padding: 0 10px; border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--bg-control); color: var(--text-primary); }
+@media (max-width: 600px) {
+  .off-port-swap-failure { align-items: stretch; flex-direction: column; }
+  .off-port-swap-failure > button { min-height: 44px; }
+  .off-port-swap-pickers { grid-template-columns: minmax(0, 1fr); }
+}
+
 .off-roster-item:hover {
   background: var(--bg-control-hover);
 }

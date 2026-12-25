@@ -4673,15 +4673,6 @@ kbd, .kbd-chip {
   padding: 12px 14px;
 }
 
-/* Anchor the attachment menu to the composer shell so it clears the staged tray and input. */
-.composer-integrated-shell:has(.cq-attach-popover) { position: relative; }
-.composer-integrated-shell:has(.cq-attach-popover) .composer-quick-row { position: static; }
-.composer-integrated-shell:has(.cq-attach-popover) .cq-slot:has(.cq-attach-popover) { position: static; }
-.composer-integrated-shell:has(.cq-attach-popover) .cq-attach-popover {
-  left: 12px;
-  bottom: calc(100% + 8px);
-}
-
 .cq-attach-head {
   display: flex;
   align-items: center;

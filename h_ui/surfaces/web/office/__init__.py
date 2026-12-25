@@ -17,7 +17,7 @@ class Office(Attachments, Actions, Views, Subscription):
     base = "/api/connections/office/"
     reads = {"snapshot", "events", "history", "board", "conversations", "alerts", "delivery", "coops"}
     queries = reads - {"snapshot", "coops"}
-    writes = {"send", "attachment", "stop", "ticket", "admin"}
+    writes = {"send", "attachment", "stop", "ticket", "admin", "swap"}
     max_fields = 3
 
     def __init__(self, config):
@@ -88,8 +88,10 @@ class Office(Attachments, Actions, Views, Subscription):
                     self.feed.publish("reset", {})
                 else:
                     for n, target in new.agents.items():
-                        if old.agents[n]["presence"] != target["presence"]:
-                            self.feed.publish("presence", dict(agent=n, presence=target["presence"]))
+                        previous = old.agents[n]
+                        if previous["presence"] != target["presence"] or previous.get("switching") != target.get("switching"):
+                            self.feed.publish("presence", dict(agent=n, presence=target["presence"],
+                                                                 switching=target.get("switching")))
                 return new
 
     def snapshot(self):
@@ -99,9 +101,9 @@ class Office(Attachments, Actions, Views, Subscription):
                 if row["op"] == "send" and ("conversations" not in self.roster.actions
                         or row["agent"] not in self.roster.agents):
                     continue
-                if row["op"] != "send" and row["phase"] != "admission_unknown" and row["op"] != "create":
+                if row["op"] != "send" and row["phase"] != "admission_unknown" and row["op"] not in ("create", "switch_port"):
                     continue
-                view = {k: row[k] for k in ("turn_id", "agent", "phase", "op", "ticket_id", "stopping") if k in row}
+                view = {k: row[k] for k in ("turn_id", "agent", "phase", "op", "ticket_id", "stopping", "stream", "from_port", "to_port") if k in row}
                 if row["turn_id"] in self.drafts:
                     view["draft"] = self.drafts[row["turn_id"]]
                 turns.append(view)
