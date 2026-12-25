@@ -206,9 +206,9 @@ export function AdminAgentsView(props: {
               <For each={props.snapshot.agents}>
                 {(ag) => {
                   const isLead = () => ag.name === props.leadName;
-                  const canPause = () => ag.actions.includes("pause");
-                  const canResume = () => ag.actions.includes("resume");
-                  const canRetire = () => ag.actions.includes("retire");
+                  const canPause = () => !ag.switching && ag.actions.includes("pause");
+                  const canResume = () => !ag.switching && ag.actions.includes("resume");
+                  const canRetire = () => !ag.switching && ag.actions.includes("retire");
                   return (
                     <div class="off-admin-row">
                       <div class="off-inline-flex off-min-0">
@@ -241,6 +241,9 @@ export function AdminAgentsView(props: {
                           <div class="off-mono off-dim-sm">
                             {ag.port_type} · actions: {ag.actions.join(", ")}
                           </div>
+                          <Show when={ag.switching}>
+                            {(sw) => <div class="off-mpill is-working">Switching {sw().from_port} → {sw().to_port}</div>}
+                          </Show>
                         </div>
                       </div>
                       <div class="off-inline-flex">

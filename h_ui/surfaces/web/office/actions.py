@@ -50,11 +50,16 @@ class Actions:
                 permit(not self.stopped.is_set())
                 journal = self.journal
                 agent = data.get("agent")
-                op = "send" if route == "send" else "attachment" if route == "attachment" else data.get("action")
+                op = ("send" if route == "send" else "attachment" if route == "attachment" else
+                      "switch_port" if route == "swap" else data.get("action"))
                 require(isinstance(op, str))
                 if route == "ticket":
                     permit("ticket" in self.roster.actions)
                     require(op in ("note", "hold", "cancel", "reopen", "create"))
+                elif route == "swap":
+                    permit("switch_port" in self.roster.actions)
+                    require(op == "switch_port")
+                    self.target(agent, "switch_port")
                 elif route == "admin":
                     require(op in ("pause", "resume", "retire", "hire", "coop_create", "coop_revoke"))
                     if op in ("pause", "resume", "retire"):
@@ -66,12 +71,13 @@ class Actions:
                 previous = next((r for r in journal.rows if r["key"] == key), None)
                 if previous:
                     if previous["digest"] != digest or route != "send":
-                        if route != "attachment" or previous["digest"] != digest:
+                        if route not in ("attachment", "swap") or previous["digest"] != digest:
                             raise Problem(409, "duplicate", "Action already claimed.")
-                    self.target(agent, "attachments" if route == "attachment" else "send")
+                    action = "attachments" if route == "attachment" else "switch_port" if route == "swap" else "send"
+                    self.target(agent, action)
                     if previous.get("stream"):
                         return 202, dict(turn_id=previous["turn_id"], phase="admitted",
-                                          **({"stream_id": previous["stream"]} if route == "attachment" else {}))
+                                          **({"stream_id": previous["stream"]} if route in ("attachment", "swap") else {}))
                     raise Problem(409, previous["phase"], "Already processed.", **public_id(previous))
                 if data["revision"] != journal.revision:
                     raise Problem(409, "stale_revision", "Refresh the office snapshot.")
@@ -85,6 +91,8 @@ class Actions:
                     request = self.attachment(data, row, sid)
                 elif route == "ticket":
                     request = self.change_ticket(data, row)
+                elif route == "swap":
+                    request = self.switch_port(data, row)
                 else:
                     request = self.admin(data, row)
                 if len(journal.rows) >= 512:
@@ -234,6 +242,26 @@ class Actions:
         row["token_id"] = data["token_id"]
         return Request("/coops/" + data["token_id"], None, 200, "DELETE")
 
+    def switch_port(self, data, row):
+        fields(data, {"agent", "port_type"}, {"model", "effort"})
+        agent = row["agent"]
+        target = self.target(agent, "switch_port")
+        destination = data["port_type"]
+        require(destination in ("headless", "tmux") and destination != target["port_type"])
+        body = {"port_type": destination}
+        if destination == "headless":
+            choices = target.get("switch_models", [])
+            if "model" in data:
+                require(data["model"] in choices)
+                body["model"] = data["model"]
+            if "effort" in data:
+                require(data["effort"] in target.get("switch_efforts", []))
+                body["effort"] = data["effort"]
+        else:
+            require("model" not in data and "effort" not in data)
+        row.update(backend_key=secrets.token_hex(16), from_port=target["port_type"], to_port=destination)
+        return Request(f"/agents/{agent}/port", body)
+
     def accept(self, result, data, row, status):
         op = row["op"]
         if op == "coop_create":
@@ -250,6 +278,9 @@ class Actions:
         agent = row["agent"]
         if op not in ("send", "attachment", "pause", "resume"):
             check(result.get("agent") == agent)
+        if op == "switch_port":
+            check(result.get("from_port_type") == row["from_port"]
+                  and result.get("port_type") == row["to_port"])
         if status == 200:
             check(isinstance(result.get("ticket"), dict) and result["ticket"].get("id") == row["ticket_id"]
                   and result.get("state") in ("todo", "doing", "hold", "done"))
@@ -262,6 +293,10 @@ class Actions:
         if op in ("send", "attachment"):
             check(matches(ID, result.get("correlation_id")))
         row.update(stream=result["stream_id"], phase="admitted" if op in ("send", "attachment") else "queued")
+        if op == "switch_port":
+            row["phase"] = "admitted"
+            return dict(turn_id=row["turn_id"], phase="admitted", stream_id=row["stream"],
+                        from_port_type=row["from_port"], port_type=row["to_port"])
         if op == "send":
             if row["port"] == "tmux":
                 self.chats.setdefault(agent, deque(maxlen=50)).append(dict(role="user", content=data["text"]))

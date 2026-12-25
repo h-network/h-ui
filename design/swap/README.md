@@ -1,6 +1,6 @@
 # Headless / tmux Port Swap (`swap`)
 
-- **Status:** `approved` (operator, 2026-12-25; no production code written yet)
+- **Status:** `approved`; Office Web v1 implementation is on the current work branch.
 - **Active revision:** `v1`
 - **Contract reference:** `h-mesh` `develop` `d63b049` (`POST /agents/{agent}/port`, grant `agents_switch_port`, `GET /agents` + SSE `presence` `switching` object, `GET /deliveries/{stream_id}`)
 - **Tokens:** [../../docs/DESIGN-TOKENS.md](../../docs/DESIGN-TOKENS.md)

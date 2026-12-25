@@ -377,6 +377,29 @@ export function createOfficeApi(
     });
   }
 
+  function switchAgentPort(
+    agent: string,
+    portType: "headless" | "tmux",
+    options: { model?: string; effort?: EffortKind },
+    dedupKey: string,
+    revision: number,
+  ) {
+    const body: Record<string, unknown> = {
+      action: "switch_port",
+      agent,
+      port_type: portType,
+      dedup_key: dedupKey,
+      revision,
+      confirmed: true,
+    };
+    if (portType === "headless" && options.model) body.model = options.model;
+    if (portType === "headless" && options.effort) body.effort = options.effort;
+    return req<{ turn_id: string; phase: string; stream_id: string; from_port_type: "headless" | "tmux"; port_type: "headless" | "tmux" }>(
+      BASE + "/swap",
+      { method: "POST", body },
+    );
+  }
+
   function retireAgent(
     agent: string,
     typedName: string,
@@ -458,6 +481,7 @@ export function createOfficeApi(
     mutateTicket,
     hireAgent,
     pauseOrResumeAgent,
+    switchAgentPort,
     retireAgent,
     createCoop,
     revokeCoop,

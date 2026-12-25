@@ -128,6 +128,24 @@ class DemoPolicy(unittest.TestCase):
             }, status=202)
             self.assertEqual(sent["phase"], "admitted")
 
+    def test_swap_demo_exposes_grant_inflight_and_failed_delivery_states(self):
+        target = bind()
+        with launch_web_demo(bind=target, office_demo=True, swap_demo=True) as demo:
+            browser = Browser(target)
+            browser.login(demo.launch_token)
+            snapshot = browser.call("/api/connections/office/snapshot")
+            self.assertIn("switch_port", snapshot["actions"])
+            switching = [agent for agent in snapshot["agents"] if agent.get("switching")]
+            self.assertEqual(len(switching), 3)
+            self.assertTrue(all("switch_port" in agent["actions"] for agent in switching))
+            expected = {"alice": "drain_timeout", "bob": "invalid_state", "eve": "host_error"}
+            for agent in switching:
+                result = browser.call("/api/connections/office/delivery?stream_id=" + agent["switching"]["stream_id"])
+                self.assertEqual((result["state"], result["reason"]), ("failed", expected[agent["name"]]))
+                refreshed = browser.call("/api/connections/office/snapshot")
+                current = next(item for item in refreshed["agents"] if item["name"] == agent["name"])
+                self.assertEqual(current["port_type"], agent["switching"]["from_port"] if "from_port" in agent["switching"] else agent["port_type"])
+
 
 @unittest.skipUnless(os.environ.get("H_UI_AGENT_SOURCE"), "requires scripted single-serve")
 class ScriptedDemo(unittest.TestCase):

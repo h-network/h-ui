@@ -10,7 +10,8 @@ export type OfficeAction =
   | "coops"
   | "delivery"
   | "hire"
-  | "ticket";
+  | "ticket"
+  | "switch_port";
 
 export type AgentAction =
   | "attachments"
@@ -19,7 +20,8 @@ export type AgentAction =
   | "history"
   | "pause"
   | "resume"
-  | "retire";
+  | "retire"
+  | "switch_port";
 
 export type PortType = "headless" | "openshell" | "tmux";
 export type CliKind = "claude" | "codex" | "agy" | "grok";
@@ -41,6 +43,10 @@ export interface OfficeAgent {
   delivery_unverified: boolean;
   actions: AgentAction[];
   attachment_max_bytes?: number;
+  cli?: CliKind | null;
+  switching?: { from_port: "headless" | "tmux"; to_port: "headless" | "tmux"; since: string; stream_id: string } | null;
+  switch_models?: string[];
+  switch_efforts?: EffortKind[];
 }
 
 export interface OfficeTurn {
@@ -51,6 +57,9 @@ export interface OfficeTurn {
   ticket_id?: string;
   draft?: string;
   stopping?: boolean;
+  stream?: string;
+  from_port?: "headless" | "tmux";
+  to_port?: "headless" | "tmux";
 }
 
 export interface OfficeSnapshot {
@@ -113,6 +122,7 @@ export interface DeliveryCustody {
     | "partial"
     | "unknown";
   confirmation: null | "pending" | "unverified";
+  reason?: "drain_timeout" | "invalid_state" | "host_error" | null;
 }
 
 export interface OfficeAlert {

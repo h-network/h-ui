@@ -22,13 +22,15 @@ def _id():
 class FakeOffice:
     """Scripted operator office with an implicit api mailbox and two colleagues."""
 
-    def __init__(self, *, attachment_demo=False):
+    def __init__(self, *, attachment_demo=False, swap_demo=False):
         self.token = secrets.token_hex(24)
         self.office = "demo/private"
         self.grants = {"overview", "agents_read", "agents_admin", "providers", "board_read",
                        "board_write", "documents", "usage", "alerts", "messages_feed", "events_stream",
                        "deliveries", "broadcast", "offices", "coops", "terminal_watch"}
         self.grants.add("attachments")
+        if swap_demo:
+            self.grants.add("agents_switch_port")
         self.target_grants = {port: ["submit", "cancel", "contexts", "attachments"]
                               for port in ("headless", "openshell")}
         self.target_grants["tmux"] = ["submit", "attachments", "activity_stream", "terminal_watch"]
@@ -37,6 +39,11 @@ class FakeOffice:
         self.lead = None
         self._enrol("alice", "tmux", "claude", None, None, None)
         self._enrol("bob", "tmux", "claude", None, None, None)
+        if swap_demo:
+            self._enrol("bob", "headless", "claude", "local", "local-model", None)
+            self._enrol("eve", "tmux", "claude", None, None, None)
+            self.lead = "alice"
+            self.agents["alice"]["lead"] = True
         for name in ("api", "host"):
             self.agents[name] = dict(agent=name, port_type=name, cli=None, provider=None, model=None,
                                      effort=None, presence=dict(state="unknown", since="", last_activity=""),
@@ -52,10 +59,13 @@ class FakeOffice:
         self.null_watermark = False
         self.calls = []
         self.posts = []
+        self.switch_posts = []
         self.attachment_posts = []
         self.faults = []
         self.admissions = {}
         self.deliveries = {}
+        self.delivery_reasons = {}
+        self.swap_pending = {}
         self.frames = {"/events": [], "/messages": [], "/alerts": [], "/agents/api/messages": []}
         self.streams = []
         self.active_streams = {}
@@ -68,6 +78,8 @@ class FakeOffice:
         self.thread.start()
         if attachment_demo:
             self.seed_attachment_demo()
+        if swap_demo:
+            self.seed_swap_demo()
 
     def __enter__(self):
         return self
@@ -145,6 +157,44 @@ class FakeOffice:
     def add_live(self, name, port_type="headless"):
         self._enrol(name, port_type, "claude", "local", "local-model", None)
 
+    def seed_swap_demo(self):
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 18))
+        for agent, from_port, to_port, reason in (
+            ("alice", "tmux", "headless", "drain_timeout"),
+            ("bob", "headless", "tmux", "invalid_state"),
+            ("eve", "tmux", "headless", "host_error"),
+        ):
+            stream_id = _id()
+            self.agents[agent]["switching"] = {"from": from_port, "to": to_port, "since": since, "stream_id": stream_id}
+            self.deliveries[stream_id] = "delivering"
+            self.delivery_reasons[stream_id] = reason
+            self.swap_pending[stream_id] = (agent, to_port)
+
+    def set_port(self, name, port):
+        row = self.agents[name]
+        row["port_type"] = port
+        live = port in ("headless", "openshell")
+        envelope = dict(path_id="envelope", status_lookup="delivery", supports_feed_resume=True,
+                        supports_activity=True, supports_streaming=live, supports_reattach=False,
+                        text_granularity="both" if live else "none", supports_cancel=live)
+        paths = [envelope]
+        if live:
+            paths.insert(0, dict(envelope, path_id="ag_ui", supports_feed_resume=False))
+        caps = row.get("capabilities") or {}
+        caps["paths"] = paths
+        caps["selected_path"] = paths[0]["path_id"]
+        caps["supports_new_session"] = live
+        caps["supports_history"] = live
+        tuning = caps.setdefault("tuning", {})
+        tuning["efforts"] = ["low", "medium", "high"] if live else []
+        row["capabilities"] = caps
+        if port == "headless":
+            row["model"] = "local-model"
+            row["effort"] = None
+            tuning["model"] = dict(mode="fixed", fixed="local-model", choices=[])
+        elif port == "tmux":
+            tuning["model"] = dict(mode="none", fixed=None, choices=[])
+
     def _enrol(self, name, port, cli, provider, model, effort):
         live = port in ("headless", "openshell")
         envelope = dict(path_id="envelope", status_lookup="delivery", supports_feed_resume=True,
@@ -153,7 +203,7 @@ class FakeOffice:
         paths = [envelope]
         if live:
             paths.insert(0, dict(envelope, path_id="ag_ui", supports_feed_resume=False))
-        tuning = dict(accounts=self.accounts.get(cli, []), efforts=[], profile_fixed=True, profiles=[],
+        tuning = dict(accounts=self.accounts.get(cli, []), efforts=["low", "medium", "high"] if live else [], profile_fixed=True, profiles=[],
                       model=dict(mode="fixed" if live and model else "none", fixed=model if live else None, choices=[]))
         caps = dict(paths=paths, selected_path=paths[0]["path_id"], supports_new_session=live,
                     supports_attachments=True, supports_attachment_context=False, supports_history=live,
@@ -274,8 +324,22 @@ class _Handler(BaseHTTPRequestHandler):
             data = dict(agent=match[1], context=match[2], turns=o.histories[match[1], match[2]])
         elif path.startswith("/deliveries/"):
             sid = path.split("/")[-1]
+            if sid in o.swap_pending:
+                agent_name, destination = o.swap_pending.pop(sid)
+                reason = o.delivery_reasons.get(sid)
+                if reason:
+                    o.deliveries[sid] = "failed"
+                else:
+                    o.set_port(agent_name, destination)
+                    o.deliveries[sid] = "delivered"
+                o.agents[agent_name]["switching"] = None
+                o.publish("/events", event="presence", agent=agent_name,
+                          previous_state=o.agents[agent_name]["presence"]["state"],
+                          **o.agents[agent_name]["presence"], switching=None)
             data = {"stream_id": sid, "state": o.deliveries.get(sid, "unknown"),
                     "locations": [], "confirmation": None}
+            if sid in o.delivery_reasons:
+                data["reason"] = o.delivery_reasons[sid]
         elif path in ("/alerts", "/agents/api/messages", "/messages") or path.endswith("/activity"):
             start = int((after or "0-0").split("-")[0])
             rows = o.frames.get(path, [])[start:start + int(query.get("limit", ["100"])[0])]
@@ -327,6 +391,42 @@ class _Handler(BaseHTTPRequestHandler):
             if self.office.fault("lost_202"):
                 return
             return self.respond(202, dict(agent=match[1], run_id=match[2], status="cancel_requested"))
+        swap = re.fullmatch(r"/agents/([a-z0-9-]+)/port", self.path)
+        if swap:
+            agent_name = swap[1]
+            o = self.office
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+            agent = o.agents.get(agent_name)
+            destination = body.get("port_type") if isinstance(body, dict) else None
+            keys = self.headers.get_all("Idempotency-Key", [])
+            if "agents_switch_port" not in o.grants:
+                return self.respond(403, {})
+            if (not isinstance(body, dict) or not agent or agent.get("port_type") not in ("headless", "tmux")
+                    or destination not in ("headless", "tmux") or destination == agent.get("port_type")
+                    or body.keys() - {"port_type", "model", "effort"}
+                    or destination == "tmux" and ("model" in body or "effort" in body)
+                    or "model" in body and body["model"] != "local-model"
+                    or "effort" in body and body["effort"] not in ("low", "medium", "high")
+                    or len(keys) != 1 or not re.fullmatch("[!-~]{1,128}", keys[0])):
+                return self.respond(400, {})
+            o.switch_posts.append((agent_name, dict(body), keys[0]))
+            if agent.get("switching"):
+                return self.respond(409, {})
+            stream_id = _id()
+            source = agent["port_type"]
+            agent["switching"] = {"from": source, "to": destination, "since": TS, "stream_id": stream_id}
+            o.deliveries[stream_id] = "delivering"
+            reason = next((name for name in ("drain_timeout", "invalid_state", "host_error")
+                           if o.fault("swap_" + name)), None)
+            if reason:
+                o.delivery_reasons[stream_id] = reason
+            o.swap_pending[stream_id] = (agent_name, destination)
+            o.publish("/events", event="presence", agent=agent_name,
+                      previous_state=agent["presence"]["state"], **agent["presence"], switching=agent["switching"])
+            if o.fault("lost_202"):
+                return
+            return self.respond(202, {"agent": agent_name, "from_port_type": source,
+                                      "port_type": destination, "stream_id": stream_id})
         if self.path == "/coops":
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             tid = secrets.token_hex(8)
