@@ -72,4 +72,8 @@
 
 ## Revision Log
 
-- `v1` (`approved`): Initial cross-platform attachments draw model (16 PNGs + editable `src/`) covering Web h-agent, Office Web, macOS, iPadOS, iPhone, and Telegram in Dark and Light themes. Pending operator review and sign-off.
+- `v1` (`approved`): Initial cross-platform attachments draw model (16 PNGs + editable `src/`) covering Web h-agent, Office Web, macOS, iPadOS, iPhone, and Telegram in Dark and Light themes.
+
+## Build Notes
+- Staged-tray thumbnails come from the local file the user picked (raster types only, never SVG); they are not served by the gateway.
+- Inbound and history attachment rows show the type icon with filename, size and a download action. Inline raster previews of received files are a later pass; the gateway serves attachments as downloads only.
