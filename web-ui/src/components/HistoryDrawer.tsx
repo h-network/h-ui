@@ -12,6 +12,7 @@ import {
 import { RichContent } from "../shared/RichContent";
 import { InspectorPanel } from "../shared/InspectorPanel";
 import { copyText } from "../lib/clipboard";
+import { AttachmentRows } from "./AttachmentRows";
 import {
   formatLocalTimestamp,
   formatTooltipTimestamp,
@@ -40,6 +41,7 @@ interface HistoryDrawerProps {
   onOpenTimelineTab: () => void;
   onExpandBlock: (b: ExpandedBlockState) => void;
   onCopied: (ok: boolean) => void;
+  onDownloadAttachment: (item: import("../lib/types").AttachmentRef) => void;
 }
 
 export function PillLoader(props: { label: string }) {
@@ -304,6 +306,11 @@ export function HistoryDrawer(props: HistoryDrawerProps) {
                               </div>
                             </Show>
                           </button>
+
+                          <AttachmentRows items={row.attachments} onDownload={props.onDownloadAttachment} />
+                          <Show when={row.attachment_error}>
+                            <div class="turn-callout callout-warn">A reply file could not be attached ({row.attachment_error}).</div>
+                          </Show>
 
                           <div class="hd-item-actions">
                             <button

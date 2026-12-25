@@ -1,6 +1,6 @@
 /* Shared Compact Integrated Composer (single container, slim toolbar inside).
    Used identically by both h-agent web chat and h-mesh office web chat. */
-import { Show, type JSX } from "solid-js";
+import { For, Show, createSignal, type JSX } from "solid-js";
 import { ArrowUp, Plus, Square } from "lucide-solid";
 
 export interface IntegratedComposerProps {
@@ -17,6 +17,8 @@ export interface IntegratedComposerProps {
   working?: boolean;
   stopping?: boolean;
   canSend: boolean;
+  hasAttachments?: boolean;
+  onDropFiles?: (files: File[]) => void;
   canStop?: boolean;
   onStop?: () => void;
   hasProgressStrip?: boolean;
@@ -28,20 +30,37 @@ export interface IntegratedComposerProps {
 }
 
 export function IntegratedComposer(props: IntegratedComposerProps) {
+  const [dragOver, setDragOver] = createSignal(false);
   const showStop = () =>
     Boolean(props.working && props.canStop !== false && props.onStop);
 
   function handleSubmit(ev?: Event) {
     if (ev) ev.preventDefault();
     if (showStop()) return;
-    if (!props.canSend || props.disabled || !props.value.trim()) return;
+    if (!props.canSend || props.disabled || (!props.value.trim() && !props.hasAttachments)) return;
     props.onSubmit();
   }
 
   return (
     <footer
       class={`composer-dock is-integrated ${props.dockClass || ""}`.trim()}
+      onDragOver={(event) => {
+        if (!props.onDropFiles || props.disabled || !event.dataTransfer?.types.includes("Files")) return;
+        event.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget === event.target) setDragOver(false);
+      }}
+      onDrop={(event) => {
+        if (!props.onDropFiles || props.disabled) return;
+        event.preventDefault();
+        setDragOver(false);
+        const files = Array.from(event.dataTransfer?.files || []);
+        if (files.length) props.onDropFiles(files);
+      }}
     >
+      <Show when={dragOver()}><div class="attachment-dropzone" aria-live="polite">Drop files to attach</div></Show>
       <div class={`composer-measure ${props.measureClass || ""}`.trim()}>
         <div
           id={props.shellId}
@@ -129,7 +148,7 @@ export function IntegratedComposer(props: IntegratedComposerProps) {
                       disabled={
                         !props.canSend ||
                         Boolean(props.disabled) ||
-                        !props.value.trim()
+                        (!props.value.trim() && !props.hasAttachments)
                       }
                     >
                       <ArrowUp size={17} aria-hidden="true" />
@@ -148,22 +167,46 @@ export function IntegratedComposer(props: IntegratedComposerProps) {
 export interface ComposerAttachSlotProps {
   open: boolean;
   onToggle: () => void;
+  staged?: StagedUpload[];
+  maxBytes?: number;
+  maxPerRun?: number;
   copy?: string;
+  disabled?: boolean;
+  onPick?: (files: File[]) => void;
+  onRemove?: (id: string) => void;
+  onRetry?: (id: string) => void;
+}
+
+export interface StagedUpload {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  status: "uploading" | "ready" | "error";
+  attachmentId?: string;
+  previewUrl?: string;
+  error?: string;
+  retryable?: boolean;
 }
 
 export function ComposerAttachSlot(props: ComposerAttachSlotProps) {
+  let picker: HTMLInputElement | undefined;
+  const staged = () => props.staged || [];
+  const ready = () => staged().filter((item) => item.status === "ready").length;
+  const maxPerRun = () => props.maxPerRun || 4;
+  const maxBytes = () => props.maxBytes || 10 * 1024 * 1024;
+  const pending = () => staged().some((item) => item.status === "uploading");
   return (
     <div class="cq-slot">
       <button
         id="composer-attach-btn"
         type="button"
-        class={`cq-chip is-icon-only ${
-          props.open ? "is-open" : "is-coming-soon"
-        }`}
+        class={`cq-chip is-icon-only ${props.open ? "is-open" : !props.onPick ? "is-coming-soon" : ""}`}
         aria-expanded={props.open}
         aria-controls="composer-attach-popover"
-        aria-label="Attach file (coming soon)"
-        title="Attachments coming soon"
+        aria-label={props.onPick ? "Attach files" : "Attachments coming soon"}
+        title={props.onPick ? "Attach files" : "Attachments coming soon"}
+        disabled={props.disabled}
         onClick={() => props.onToggle()}
       >
         <Plus size={15} aria-hidden="true" />
@@ -174,16 +217,49 @@ export function ComposerAttachSlot(props: ComposerAttachSlotProps) {
           id="composer-attach-popover"
           class="cq-popover cq-attach-popover"
           role="dialog"
-          aria-label="Attachments coming soon"
+          aria-label="Attachments"
         >
           <div class="cq-attach-head">
-            <span class="cq-soon-badge">Coming soon</span>
             <strong>Attachments</strong>
+            <Show when={props.onPick}><span class="cq-soon-badge">{ready()} / {maxPerRun()}</span></Show>
           </div>
-          <p class="cq-attach-copy">
-            {props.copy ||
-              "Attach files, screenshots, or logs right from this reserved slot once gateway uploads land."}
-          </p>
+          <Show when={!props.onPick} fallback={
+          <>
+          <input ref={picker} class="sr-only" type="file" multiple onChange={(event) => {
+            const files = Array.from(event.currentTarget.files || []);
+            event.currentTarget.value = "";
+            if (files.length) props.onPick?.(files);
+          }} />
+          <div class="cq-attach-actions">
+            <button type="button" class="cq-attach-pick" disabled={props.disabled || staged().length >= maxPerRun()} onClick={() => {
+              if (picker) picker.accept = "image/png,image/jpeg,image/webp,image/gif";
+              picker?.click();
+            }}>Photos</button>
+            <button type="button" class="cq-attach-pick" disabled={props.disabled || staged().length >= maxPerRun()} onClick={() => {
+              if (picker) picker.accept = "";
+              picker?.click();
+            }}>Files</button>
+          </div>
+          <p class="cq-attach-copy">Up to {maxPerRun()} files · {Math.ceil(maxBytes() / (1024 * 1024))} MiB each</p>
+          <Show when={staged().length > 0}>
+            <div class="cq-attach-list" aria-live="polite">
+              <For each={staged()}>{(item) => <div class={`cq-attach-item is-${item.status}`}>
+                <Show when={item.previewUrl} fallback={<span class="cq-attach-type" aria-hidden="true">{item.mimeType.includes("pdf") ? "PDF" : "FILE"}</span>}>
+                  <img class="cq-attach-thumb" src={item.previewUrl} alt="" />
+                </Show>
+                <span class="cq-attach-info"><strong>{item.filename}</strong><small>{(item.sizeBytes / (1024 * 1024)).toFixed(2)} MiB · {item.status === "uploading" ? "Uploading…" : item.status === "error" ? item.error || "Upload failed" : "Ready"}</small></span>
+                <Show when={item.status === "error" && item.retryable}>
+                  <button type="button" class="cq-attach-retry" onClick={() => props.onRetry?.(item.id)}>Retry</button>
+                </Show>
+                <button type="button" class="cq-attach-remove" aria-label={`Remove ${item.filename}`} onClick={() => props.onRemove?.(item.id)}>×</button>
+              </div>}</For>
+            </div>
+          </Show>
+          <div class="cq-attach-foot">{pending() ? "Send unlocks when uploads finish" : "Uploads expire in 15 minutes"}</div>
+          </>
+          }>
+            <p class="cq-attach-copy">{props.copy || "Attachments are not enabled for this connection."}</p>
+          </Show>
         </div>
       </Show>
     </div>

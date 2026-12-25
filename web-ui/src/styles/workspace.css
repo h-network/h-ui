@@ -4698,6 +4698,32 @@ kbd, .kbd-chip {
   color: var(--text-muted);
 }
 
+.cq-attach-actions { display: flex; gap: 7px; margin: 10px 0 7px; }
+.cq-attach-pick, .cq-attach-retry {
+  border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg-raised);
+  color: var(--text-primary); padding: 6px 10px; font-size: 11px; font-weight: 650; cursor: pointer;
+}
+.cq-attach-pick:disabled { opacity: .48; cursor: not-allowed; }
+.cq-attach-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; margin-top: 9px; }
+.cq-attach-item { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-surface); }
+.cq-attach-item.is-error { border-color: var(--danger-border, #d87979); }
+.cq-attach-thumb, .cq-attach-type { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 6px; object-fit: cover; background: var(--bg-raised); }
+.cq-attach-type { display: grid; place-items: center; color: var(--text-muted); font-size: 8px; font-weight: 800; }
+.cq-attach-info { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.cq-attach-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.cq-attach-info small { color: var(--text-muted); font-size: 9.5px; }
+.cq-attach-remove { border: 0; background: transparent; color: var(--text-muted); font-size: 18px; cursor: pointer; }
+.cq-attach-foot { margin-top: 8px; color: var(--text-muted); font-size: 10px; }
+.attachment-rows { display: grid; gap: 6px; max-width: min(520px, 100%); margin: 8px 0; }
+.attachment-row { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-surface); }
+.attachment-type { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--accent-text); background: var(--accent-soft); }
+.attachment-meta { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.attachment-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.attachment-meta small { color: var(--text-muted); font-size: 9.5px; }
+.attachment-download { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 5px 8px; background: var(--bg-raised); color: var(--text-primary); font-size: 10px; cursor: pointer; }
+.composer-dock { position: relative; }
+.attachment-dropzone { position: absolute; inset: 5px 12px 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent-border); border-radius: 18px; background: color-mix(in srgb, var(--bg-palette) 88%, transparent); color: var(--accent-text); font-size: 14px; font-weight: 700; pointer-events: none; }
+
 .cq-menu {
   width: 248px;
 }

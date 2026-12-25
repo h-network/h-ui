@@ -17,6 +17,7 @@ import threading
 import time
 import unittest
 from urllib.request import Request
+from urllib.parse import quote
 
 from h_ui import core
 from h_ui.surfaces.web.gateway import BASE
@@ -148,6 +149,11 @@ class Gateway(unittest.TestCase):
         self.agent.mode = "ok"
         self.agent.recorded_posts.clear()
         self.agent.cancel_calls.clear()
+        self.agent.attachments.clear()
+        self.agent.history_pages = [
+            {"run_id": f"{1:032x}", "prompt": "Old Q1", "response": "Old A1", "completed_at": "2026-12-21T09:00:00Z"},
+            {"run_id": f"{2:032x}", "prompt": "Recent Q2", "response": "Recent A2", "completed_at": "2026-12-21T10:00:00Z"},
+        ]
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.env = environment(tmp.name, self.agent.url, BACKEND_TOKEN)
@@ -232,6 +238,77 @@ class Gateway(unittest.TestCase):
                 self.assertEqual(denied.exception.status, 401)
             finally:
                 demo.close()
+
+    def test_attachment_upload_file_only_send_download_and_discard(self):
+        self.b.login(self.token)
+        payload = b"X" * (10 * 1024 * 1024)
+        response = self.b.open(BASE + "attachments", payload, method="POST", headers={
+            "Content-Type": "application/octet-stream",
+            "X-H-UI-Filename": quote("boundary.bin", safe=""),
+        })
+        self.assertEqual(response.status, 201)
+        item = json.loads(response.read())
+        self.assertEqual((item["filename"], item["size_bytes"], item["direction"]),
+                         ("boundary.bin", 10 * 1024 * 1024, "in"))
+        self.assertEqual(len(item["attachment_id"]), 32)
+        self.assertIn("expires_at", item)
+        download = self.b.open(BASE + "attachments/" + item["attachment_id"])
+        self.assertEqual(download.status, 200)
+        self.assertIn("attachment;", download.headers["Content-Disposition"])
+        self.assertEqual(download.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(download.read(), payload)
+        with self.b.open(BASE + "attachments", b"abc", method="POST", headers={
+            "Content-Type": "image/svg+xml", "X-H-UI-Filename": quote("active.svg", safe=""),
+        }) as upload:
+            upload_raw = upload.read()
+            self.assertEqual(upload.status, 201, upload_raw)
+            unclaimed = json.loads(upload_raw)
+        revision = self.b.snapshot()["snapshot"]["revision"]
+        sent = self.b.call(BASE + "send", {
+            "text": "", "attachment_ids": [item["attachment_id"]],
+            "revision": revision, "dedup_key": key(),
+        }, status=202)
+        self.assertTrue(sent.get("turn_id"))
+        deadline = time.monotonic() + 2
+        while not self.agent.recorded_posts and time.monotonic() < deadline:
+            time.sleep(0.01)
+        post = self.agent.recorded_posts[-1]
+        self.assertNotIn("prompt", post)
+        self.assertEqual(post["attachment_ids"], [next(iter(self.agent.attachments))])
+        self.assertTrue(post["return_attachments"])
+        self.b.call(BASE + "attachments/" + item["attachment_id"], method="DELETE", status=409)
+        backend_id = next(iter(self.agent.attachments))
+        unsafe_name = 'report "Résumé\u202Egnp.svg'
+        self.agent.attachments[backend_id] = (unsafe_name, "image/svg+xml", payload)
+        self.agent.history_pages = [{"run_id": f"{98:032x}", "prompt": "older", "response": "older", "completed_at": "2026-12-24T00:00:00Z"}, {
+            "run_id": f"{99:032x}", "prompt": "file prompt", "response": "file answer",
+            "completed_at": "2026-12-25T01:00:00Z", "attachments": [{
+                "attachment_id": backend_id, "filename": unsafe_name, "mime_type": "image/svg+xml",
+                "size_bytes": 10 * 1024 * 1024, "direction": "out",
+            }],
+        }]
+        history = self.b.call(BASE + "history?limit=5")
+        history_attachment = history["exchanges"][0]["attachments"][0]
+        self.assertEqual(history_attachment["direction"], "out")
+        self.assertNotEqual(history_attachment["attachment_id"], backend_id)
+        self.assertNotIn("\u202e", history_attachment["filename"].lower())
+        downloaded = self.b.open(BASE + "attachments/" + history_attachment["attachment_id"])
+        self.assertEqual(downloaded.headers.get_content_type(), "image/svg+xml")
+        self.assertIn("attachment;", downloaded.headers["Content-Disposition"])
+        self.assertNotIn("inline", downloaded.headers["Content-Disposition"].lower())
+        self.assertNotIn("%E2%80%AE", downloaded.headers["Content-Disposition"].upper())
+        self.assertIn("%22", downloaded.headers["Content-Disposition"])
+        self.assertEqual(downloaded.read(), payload)
+        self.b.call(BASE + "attachments/" + unclaimed["attachment_id"], method="DELETE", status=200)
+        self.b.call(BASE + "attachments", method="POST", headers={
+            "Content-Length": str(10 * 1024 * 1024 + 1), "Content-Type": "application/octet-stream",
+            "X-H-UI-Filename": "too-big.bin",
+        }, status=413)
+        self.b.call(BASE + "attachments", b"x", method="POST", headers={
+            "Content-Type": "application/octet-stream", "X-H-UI-Filename": quote("../bad.bin", safe=""),
+        }, status=400)
+        self.assertEqual(self.s.connection.attachment_bytes, 10 * 1024 * 1024)
+        self.assertEqual(list(Path(self.s.upload_dir).iterdir()), [])
 
     def test_idle_and_absolute_expiry_close_streams(self):
         self.b.login(self.token)

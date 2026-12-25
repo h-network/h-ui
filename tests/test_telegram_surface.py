@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from h_ui.core import Adapter, Controller
 from h_ui.surfaces.telegram.api import TELEGRAM_MAX_UTF16, TelegramApi, utf16_len
@@ -46,6 +46,7 @@ class _ConfigurableExpandedServer:
         self.mode = "ok"
         self.recorded_posts: list[dict] = []
         self.cancel_calls: list[str] = []
+        self.attachments: dict[str, tuple[str, str, bytes]] = {}
         self._lock = threading.Lock()
         self._seq = 0
         self._runs: dict[str, dict] = {}
@@ -103,6 +104,10 @@ class _ConfigurableExpandedServer:
                                     "budget_bytes": {"default": 30720, "max": 1048576},
                                     "age_seconds": {"default": None, "max": 86399999913600},
                                 },
+                                "attachment_bytes": 10485760,
+                                "attachments": 4,
+                                "attachment_pending": 16,
+                                "attachment_ttl_s": 900,
                             },
                             "settings": {
                                 "skip_permissions": True,
@@ -265,6 +270,17 @@ class _ConfigurableExpandedServer:
                     emit(5, res)
                     return
 
+                attachment_id = path.removeprefix(f"{_API}/attachments/")
+                if attachment_id != path and attachment_id in outer.attachments:
+                    filename, mime_type, payload = outer.attachments[attachment_id]
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime_type)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(filename, safe=""))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+
                 if path.startswith(runs_prefix) and "/" not in path[len(runs_prefix) :]:
                     run_id = path[len(runs_prefix) :]
                     with outer._lock:
@@ -302,6 +318,15 @@ class _ConfigurableExpandedServer:
                     return
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length) if length else b""
+                if self.path.startswith(f"{_API}/attachments?"):
+                    from urllib.parse import parse_qs, urlsplit
+                    filename = parse_qs(urlsplit(self.path).query).get("filename", [""])[0]
+                    attachment_id = f"{len(outer.attachments) + 1:032x}"
+                    mime_type = self.headers.get("Content-Type", "application/octet-stream").split(";", 1)[0]
+                    outer.attachments[attachment_id] = (filename, mime_type, raw)
+                    self._reply(201, {"attachment_id": attachment_id, "filename": filename,
+                                      "mime_type": mime_type, "size_bytes": len(raw), "direction": "in"})
+                    return
                 if self.path == f"{_API}/runs":
                     body = json.loads(raw.decode("utf-8"))
                     with outer._lock:
@@ -328,7 +353,7 @@ class _ConfigurableExpandedServer:
                         rec = {
                             "mode": mode,
                             "provider": prov,
-                            "prompt": body["prompt"],
+                            "prompt": body.get("prompt", ""),
                             "status": "running",
                             "cancel_ev": threading.Event(),
                         }
@@ -389,6 +414,17 @@ class _ConfigurableExpandedServer:
                     return
 
                 self._reply(404, {"error": {"code": "not_found"}})
+
+            def do_DELETE(self):
+                if self.headers.get("Authorization") != f"Bearer {BACKEND_TOKEN}":
+                    self._reply(401, {"error": {"code": "unauthorized"}})
+                    return
+                attachment_id = self.path.removeprefix(f"{_API}/attachments/")
+                if attachment_id in outer.attachments:
+                    outer.attachments.pop(attachment_id)
+                    self._reply(200, {"deleted": attachment_id})
+                else:
+                    self._reply(404, {"error": {"code": "attachment_not_found"}})
 
         class QuietServer(ThreadingHTTPServer):
             allow_reuse_address = True

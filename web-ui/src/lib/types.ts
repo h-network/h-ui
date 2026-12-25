@@ -65,6 +65,22 @@ export interface ChatSnapshot {
   tuning?: TuningState | null;
   history_limits?: HistoryLimits | null;
   settings?: HostSettings | null;
+  attachment_limits?: AttachmentLimits | null;
+}
+
+export interface AttachmentLimits {
+  max_bytes: number;
+  max_per_run: number;
+  max_pending: number;
+  ttl_seconds: number;
+}
+
+export interface AttachmentRef {
+  attachment_id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  direction: "in" | "out";
 }
 
 export interface ActivityStep {
@@ -83,6 +99,8 @@ export interface TurnTerminalPayload {
   error_message?: string | null;
   storage_failed?: boolean;
   can_check_status?: boolean;
+  attachments?: AttachmentRef[];
+  attachment_error?: string | null;
 }
 
 export interface StatusCheckResult {
@@ -91,6 +109,8 @@ export interface StatusCheckResult {
   error_code?: string | null;
   error_message?: string | null;
   storage_failed?: boolean;
+  attachments?: AttachmentRef[];
+  attachment_error?: string | null;
 }
 
 export interface HydratedTurn {
@@ -133,6 +153,8 @@ export interface HistoryExchange {
   prompt?: string | null;
   response?: string | null;
   completed_at?: string | null;
+  attachments?: AttachmentRef[];
+  attachment_error?: string | null;
 }
 
 export interface HistoryPayload {
@@ -161,6 +183,7 @@ export interface UserMessageEntry {
   timestamp: string;
   completedAtIso?: string | null;
   accepted: boolean;
+  attachments?: AttachmentRef[];
 }
 
 export interface AssistantTurnEntry {
@@ -184,6 +207,8 @@ export interface AssistantTurnEntry {
   canCheckStatus: boolean;
   checkInFlight: boolean;
   recoveredNote: string | null;
+  attachments?: AttachmentRef[];
+  attachmentError?: string | null;
 }
 
 export interface NoticeEntry {

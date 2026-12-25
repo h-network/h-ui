@@ -1,5 +1,6 @@
 import type {
   ConnectionItem,
+  AttachmentRef,
   HistoryPayload,
   SnapshotResponse,
   StatusCheckResult,
@@ -183,11 +184,42 @@ export function createGatewayClient(onExpired: () => void) {
     text: string,
     dedupKey: string,
     revision: number,
+    attachmentIds: string[] = [],
   ): Promise<ApiResult<{ turn_id?: string; error?: { code?: string; message?: string; scope?: string } }>> {
     return apiFetch(connBase(connId) + "/send", {
       method: "POST",
-      body: JSON.stringify({ text, dedup_key: dedupKey, revision }),
+      body: JSON.stringify({ text, dedup_key: dedupKey, revision, ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}) }),
     });
+  }
+
+  async function uploadAttachment(connId: string, file: File): Promise<ApiResult<AttachmentRef & { error?: { code?: string; message?: string } }>> {
+    const path = connBase(connId) + "/attachments";
+    const resp = await window.fetch(path, {
+      credentials: "same-origin",
+      method: "POST",
+      headers: {
+        ...(csrfToken ? { "X-H-UI-CSRF": csrfToken } : {}),
+        "X-H-UI-Filename": encodeURIComponent(file.name),
+        "Content-Type": file.type || "application/octet-stream",
+      },
+      body: file,
+    });
+    let data: (AttachmentRef & { error?: { code?: string; message?: string } }) | null = null;
+    try { data = await resp.json(); } catch { data = null; }
+    if (resp.status === 401) onExpired();
+    return { ok: resp.ok, status: resp.status, data };
+  }
+
+  async function discardAttachment(connId: string, attachmentId: string): Promise<ApiResult> {
+    return apiFetch(connBase(connId) + "/attachments/" + encodeURIComponent(attachmentId), { method: "DELETE" });
+  }
+
+  async function downloadAttachment(connId: string, attachmentId: string): Promise<ApiResult<Blob>> {
+    const path = connBase(connId) + "/attachments/" + encodeURIComponent(attachmentId);
+    const resp = await window.fetch(path, { credentials: "same-origin", method: "GET" });
+    if (resp.status === 401) { onExpired(); return { ok: false, status: resp.status, data: null }; }
+    if (!resp.ok) return { ok: false, status: resp.status, data: null };
+    return { ok: true, status: resp.status, data: await resp.blob() };
   }
 
   async function stopTurn(connId: string, turnId: string): Promise<ApiResult> {
@@ -254,6 +286,9 @@ export function createGatewayClient(onExpired: () => void) {
     getConnections,
     getSnapshot,
     sendPrompt,
+    uploadAttachment,
+    discardAttachment,
+    downloadAttachment,
     stopTurn,
     applySetting,
     getUsage,

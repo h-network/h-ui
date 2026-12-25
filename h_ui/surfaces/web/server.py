@@ -4,17 +4,22 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.resources import files
 import json
+import os
 import re
 import select
+import secrets
 import socket
+import stat
 import time
 import socketserver
 import threading
-from urllib.parse import parse_qsl
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qsl, unquote_to_bytes, quote
 
+from h_ui import core
 from h_ui.core import ControllerError
 from .events import encode
-from .gateway import connect, translate
+from .gateway import connect, safe_attachment_filename, translate
 from .policy import Problem, Session, require
 
 SECURITY = {
@@ -103,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.sent:
             self._json(problem.status, problem.body)
 
-    def _headers(self, status, content_type, size=None, cookie=None):
+    def _headers(self, status, content_type, size=None, cookie=None, extra=()):
         self.sent = True
         self.send_response_only(status)
         for k, v in self.server.security.items():
@@ -114,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(size))
         if cookie:
             self.send_header("Set-Cookie", cookie)
+        for key, value in extra:
+            self.send_header(key, value)
         if status == 429:
             self.send_header("Retry-After", "60")
         self.send_header("Connection", "close")
@@ -171,10 +178,16 @@ class Handler(BaseHTTPRequestHandler):
         self._origin(path not in ASSETS or self.command != "GET")
         conn = self.server.connection
         action = path.removeprefix(conn.base) if path.startswith(conn.base) else None
+        upload_path = conn.base.rstrip("/") + "/attachments" if hasattr(conn, "upload") else None
+        attachment_match = re.fullmatch(re.escape(upload_path) + r"/([0-9a-f]{32})", path) if upload_path else None
         if path in ASSETS or path == "/api/connections" or action in conn.reads:
             methods = ("GET",)
         elif path == "/api/session":
             methods = ("POST", "GET", "DELETE")
+        elif path == upload_path:
+            methods = ("POST",)
+        elif attachment_match:
+            methods = ("GET", "DELETE")
         elif action in conn.writes:
             methods = ("POST",)
         else:
@@ -184,7 +197,10 @@ class Handler(BaseHTTPRequestHandler):
         require(not sep or (raw and action in conn.queries and "#" not in raw
                             and not re.search(r"%(?![a-fA-F0-9]{2})", raw)))
         query = _object(parse_qsl(raw, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=conn.max_fields))
-        data = self._body(action == "send")
+        is_upload = bool(upload_path and path == upload_path)
+        data = {} if is_upload else self._body(action == "send")
+        if (is_upload or attachment_match) and sep:
+            raise Problem()
         if path in ASSETS:
             payload, mime = self.server.assets[path]
             self._headers(200, mime, len(payload))
@@ -194,17 +210,28 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session" and self.command == "POST":
             require(data.keys() == {"launch_token"})
             sid, csrf = session.login(data["launch_token"])
+            if hasattr(conn, "bind_session"):
+                conn.bind_session(sid)
             return self._json(200, {"csrf": csrf}, self.server.cookie.format(sid))
         sid = self._cookie()
         csrf = session.authorize(sid, self._one("X-H-UI-CSRF"), write=self.command != "GET",
                                  urgent=action == "stop" or self.command == "DELETE", stream=action == "events")
         if path == "/api/session":
             if self.command == "DELETE":
+                if hasattr(conn, "clear_session"):
+                    conn.clear_session(sid)
                 self.server.revoke()
                 return self._json(204, None, self.server.cookie.format("") + "; Max-Age=0")
             return self._json(200, {"csrf": csrf})
         if path == "/api/connections":
             return self._json(200, {"connections": [conn.public]})
+        if is_upload:
+            return self._upload(conn, sid)
+        if attachment_match:
+            if self.command == "DELETE":
+                result = conn.discard(sid, attachment_match[1])
+                return self._json(200, result)
+            return self._download(conn, sid, attachment_match[1])
         if action == "events":
             return self._events(sid, query)
         # Reserve capacity for cancellation even when slow history reads are pending.
@@ -213,11 +240,105 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(503, "busy", "Gateway busy.")
         try:
             if self.command == "GET":
-                return self._json(200, self.server.connection.read(action, query))
+                if hasattr(conn, "bind_session"):
+                    result = conn.read(action, query, sid=sid)
+                else:
+                    result = conn.read(action, query)
+                return self._json(200, result)
             return self._json(*self.server.connection.write(action, data))
         finally:
             if not urgent:
                 self.server.actions.release()
+
+    def _upload(self, conn, sid):
+        require(not self.headers.defects and "Transfer-Encoding" not in self.headers
+                and "Content-Encoding" not in self.headers and "Expect" not in self.headers)
+        length = self._one("Content-Length")
+        if not length or not re.fullmatch(r"[1-9][0-9]{0,9}", length):
+            raise Problem(411, "length_required", "A valid Content-Length is required.")
+        size = int(length)
+        snap = conn.controller.dispatch(core.GetSnapshot(conn.controller.chat))
+        limits = snap.attachment_limits
+        max_bytes = min(limits.max_bytes, 10 * 1024 * 1024) if limits else 0
+        if not max_bytes:
+            raise Problem(409, "disabled", "Attachments are unavailable.")
+        if size > max_bytes:
+            raise Problem(413, "too_large", "File exceeds the attachment size limit.")
+        raw_name = self._one("X-H-UI-Filename")
+        require(raw_name is not None and 1 <= len(raw_name) <= 900 and raw_name.isascii()
+                and not re.search(r"%(?![0-9a-fA-F]{2})", raw_name))
+        try:
+            filename = unquote_to_bytes(raw_name).decode("utf-8", "strict")
+        except (UnicodeError, ValueError):
+            raise Problem() from None
+        require(core.valid_attachment_filename(filename))
+        mime_type = self._one("Content-Type") or "application/octet-stream"
+        require(len(mime_type) <= 128)
+        try:
+            mime_type = core.normalize_attachment_mime(mime_type)
+        except ControllerError:
+            raise Problem(415, "media_type", "Invalid attachment media type.") from None
+        if not self.server.uploads.acquire(False):
+            raise Problem(429, "upload_busy", "Too many uploads are active.")
+        path = None
+        fd = None
+        started = time.monotonic()
+        began = False
+        try:
+            conn.begin_upload(sid)
+            began = True
+            os.makedirs(self.server.upload_dir, mode=0o700, exist_ok=True)
+            os.chmod(self.server.upload_dir, 0o700)
+            path = os.path.join(self.server.upload_dir, secrets.token_hex(16))
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            remaining = size
+            while remaining:
+                elapsed = time.monotonic() - started
+                if elapsed >= 120:
+                    raise Problem(408, "upload_timeout", "Upload timed out.")
+                self.request.settimeout(min(30, 120 - elapsed))
+                chunk = self.rfile.read(min(64 * 1024, remaining))
+                if not chunk:
+                    raise Problem(400, "upload_length", "Upload ended before Content-Length.")
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(fd, view)
+                    view = view[written:]
+                remaining -= len(chunk)
+            os.close(fd)
+            fd = None
+            with open(path, "rb", buffering=0) as source:
+                result = conn.upload(sid, filename, source, size, mime_type)
+            result["expires_at"] = (datetime.now(timezone.utc) + timedelta(seconds=limits.ttl_seconds)).isoformat().replace("+00:00", "Z")
+            return self._json(201, result)
+        except socket.timeout:
+            raise Problem(408, "upload_timeout", "Upload timed out.") from None
+        finally:
+            if fd is not None:
+                os.close(fd)
+            if path is not None:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            if began:
+                conn.end_upload()
+            self.server.uploads.release()
+            self.request.settimeout(5)
+
+    def _download(self, conn, sid, attachment_id):
+        with conn.download(sid, attachment_id) as (meta, chunks):
+            filename = safe_attachment_filename(meta.filename or "attachment.bin")
+            fallback = filename.encode("ascii", "ignore").decode("ascii") or "attachment.bin"
+            disposition = "attachment; filename=\"" + fallback.replace("\\", "_").replace('"', "_") + "\"; filename*=UTF-8''" + quote(filename, safe="")
+            self._headers(200, meta.mime_type or "application/octet-stream", meta.size_bytes,
+                          extra=(("Content-Disposition", disposition),))
+            count = 0
+            for chunk in chunks:
+                count += len(chunk)
+                if count > 10 * 1024 * 1024:
+                    raise Problem(413, "too_large", "Attachment exceeds the download limit.")
+                self.wfile.write(chunk)
 
     def _events(self, sid, query):
         require(query.keys() <= {"after"})
@@ -272,19 +393,36 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
         self.handlers = threading.BoundedSemaphore(16)
         self.streams = threading.BoundedSemaphore(4)
         self.actions = threading.BoundedSemaphore(10)
+        self.uploads = threading.BoundedSemaphore(4)
         host, port = config.bind
         self.workers = set()
         self.worker_lock = threading.Lock()
+        self.upload_dir = os.path.join(str(config.directory), "uploads")
         self.address_family = socket.AF_INET6 if host == "::1" else socket.AF_INET
         self.authority = ("[::1]" if host == "::1" else host) + (f":{port}" if port != (443 if self.scheme == "https" else 80) else "")
         self.origin = self.scheme + "://" + self.authority
         self.connection = connect(config)
         try:
+            if hasattr(self.connection, "upload"):
+                os.makedirs(self.upload_dir, mode=0o700, exist_ok=True)
+                os.chmod(self.upload_dir, 0o700)
+                self._cleanup_upload_spool()
             super().__init__(config.bind, Handler)
         except Exception:
             self.connection.close()
             raise
         self.timeout = .15
+
+    def _cleanup_upload_spool(self):
+        for entry in os.scandir(self.upload_dir):
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                        and info.st_nlink == 1 and not info.st_mode & 0o077
+                        and time.time() - info.st_mtime > 120):
+                    os.unlink(entry.path)
+            except OSError:
+                continue
 
     def server_bind(self):
         if self.address_family == socket.AF_INET6:
