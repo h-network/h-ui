@@ -1084,6 +1084,15 @@ export function BoardView(props: {
   const [mutating, setMutating] = createSignal(false);
 
   const isAllTab = createMemo(() => props.selectedAgent === BOARD_ALL_TAB);
+  const activeColleagueChip = createMemo<string | null>(() =>
+    isAllTab() ? agentFilter() : props.selectedAgent,
+  );
+
+  createEffect(() => {
+    if (!isAllTab()) {
+      setAgentFilter(null);
+    }
+  });
 
   createEffect(() => {
     const ref = props.initialTicketRef;
@@ -1276,16 +1285,14 @@ export function BoardView(props: {
             <div class="off-tb-title">
               <span>Ticket Board</span>
               <Show when={!props.isMobile}>
-                <span class={"off-mpill " + (isAllTab() ? "is-doing" : "is-neutral")}>
+                <span class="off-mpill is-doing">
                   {isAllTab() ? "All colleagues" : `${props.selectedAgent}’s board`}
                 </span>
               </Show>
             </div>
             <Show when={!props.isMobile}>
               <div class="off-tb-subtitle">
-                {isAllTab()
-                  ? "Read-only merged overview across per-agent boards · press R or click Refresh · writes stay per-agent"
-                  : "No board SSE events in h-mesh · press R or click Refresh · no cross-agent reassign"}
+                Press R or click Refresh · writes stay per-agent
               </div>
             </Show>
           </div>
@@ -1331,6 +1338,7 @@ export function BoardView(props: {
                 class={"off-agent-sw-btn " + (isAllTab() ? "is-active" : "")}
                 onClick={() => {
                   props.onSelectAgent(BOARD_ALL_TAB);
+                  setAgentFilter(null);
                   setSelectedRef(null);
                 }}
               >
@@ -1366,7 +1374,14 @@ export function BoardView(props: {
                         aria-hidden="true"
                       />
                       <span>{ag.name}</span>
-                      <span class="off-mpill is-neutral">{cnt()}</span>
+                      <span
+                        class={
+                          "off-mpill " +
+                          (props.selectedAgent === ag.name ? "is-doing" : "is-neutral")
+                        }
+                      >
+                        {cnt()}
+                      </span>
                     </button>
                   );
                 }}
@@ -1405,34 +1420,50 @@ export function BoardView(props: {
               </Show>
             </div>
 
-            <Show when={isAllTab()}>
-              <div class="off-filter-group" role="group" aria-label="Filter by colleague">
-                <button
-                  type="button"
-                  class={"off-fchip " + (agentFilter() === null ? "is-active" : "")}
-                  onClick={() => setAgentFilter(null)}
-                >
-                  All agents
-                </button>
-                <For each={props.snapshot.agents}>
-                  {(ag) => (
-                    <button
-                      type="button"
-                      class={"off-fchip " + (agentFilter() === ag.name ? "is-active" : "")}
-                      onClick={() =>
-                        setAgentFilter((cur) => (cur === ag.name ? null : ag.name))
+            <div class="off-filter-group" role="group" aria-label="Filter by colleague">
+              <button
+                type="button"
+                aria-pressed={activeColleagueChip() === null}
+                class={"off-fchip " + (activeColleagueChip() === null ? "is-active" : "")}
+                onClick={() => {
+                  if (isAllTab()) {
+                    setAgentFilter(null);
+                  } else {
+                    setAgentFilter(null);
+                    setSelectedRef(null);
+                    props.onSelectAgent(BOARD_ALL_TAB);
+                  }
+                }}
+              >
+                All agents
+              </button>
+              <For each={props.snapshot.agents}>
+                {(ag) => (
+                  <button
+                    type="button"
+                    aria-pressed={activeColleagueChip() === ag.name}
+                    class={
+                      "off-fchip " + (activeColleagueChip() === ag.name ? "is-active" : "")
+                    }
+                    onClick={() => {
+                      if (isAllTab()) {
+                        setAgentFilter((cur) => (cur === ag.name ? null : ag.name));
+                      } else if (props.selectedAgent !== ag.name) {
+                        setAgentFilter(null);
+                        setSelectedRef(null);
+                        props.onSelectAgent(ag.name);
                       }
-                    >
-                      <span
-                        class={`off-adot ${agentDotClass(ag.name)}`}
-                        aria-hidden="true"
-                      />
-                      <span>{ag.name}</span>
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
+                    }}
+                  >
+                    <span
+                      class={`off-adot ${agentDotClass(ag.name)}`}
+                      aria-hidden="true"
+                    />
+                    <span>{ag.name}</span>
+                  </button>
+                )}
+              </For>
+            </div>
 
             <div class="off-filter-group" role="group" aria-label="Filter by state">
               <button
