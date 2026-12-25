@@ -51,8 +51,10 @@ class WebOfficeAttachmentUi(unittest.TestCase):
 
     def test_mobile_switch_header_and_stage_status_are_visible(self):
         self.assertIn("props.isMobile", self.chat)
-        self.assertIn("${sw().from_port} → ${sw().to_port} · ${switchElapsed(sw().since, switchTick())}s", self.chat)
+        self.assertIn("${sw().from_port}→${sw().to_port} ${switchElapsed(sw().since, switchTick())}s", self.chat)
         self.assertIn("off-port-transition-inline", self.chat)
+        self.assertIn("Switching ${props.agent.switching.from_port} → ${props.agent.switching.to_port}", self.chat)
+        self.assertIn('props.agent.switching ? "locked"', self.chat)
 
     def test_swap_button_is_centered_and_touch_sized(self):
         self.assertIn("align-items: center; justify-content: center;", self.office_css)

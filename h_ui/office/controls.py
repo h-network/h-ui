@@ -32,7 +32,7 @@ class OfficeControls:
             excluded.add(self.active["agent"])
         excluded.update(row["agent"] for row in self.data["sends"]
                         if row["phase"] in ("pending", "admitted", "uncertain") and not row.get("terminal"))
-        return tuple(a.name for a in self.info.agents if a.name not in excluded)
+        return tuple(a.name for a in self.info.agents if a.name not in excluded and a.switching is None)
 
     def providers(self):
         self._require("agents_admin")
@@ -98,6 +98,7 @@ class OfficeControls:
         with self.lock:
             self._check(revision + 1)
             if (not getattr(self._find(agent), "can_new", False)
+                    or getattr(self._find(agent), "switching", None) is not None
                     or self.active and self.active["agent"] == agent):
                 raise denied()
             self.data["contexts"][agent] = "hui-" + secrets.token_hex(16)
@@ -125,6 +126,8 @@ class OfficeControls:
                     self.data["control"] = previous
                     self._save()
             if exc.status == 409:
+                if operation == "switch_port" and exc.code == "swap_in_progress":
+                    raise exc
                 raise OfficeError("conflict", "Office state changed. Check the roster or board.", 409) from None
             if exc.status == 403:
                 self.presence_refresh.set()
@@ -206,6 +209,36 @@ class OfficeControls:
         return self._write(revision, "ticket", agent, lambda key: self.api.add_ticket(agent, body, key),
                            ticket_id=tid, verify=verified if "board_read" in self.info.grants else None)
 
+    def switch_port(self, agent, port_type, dedup_key, *, model=None, effort=None, confirmed=False, revision=None):
+        if (port_type not in ("headless", "tmux") or model is not None and not isinstance(model, str)
+                or effort is not None and effort not in ("low", "medium", "high")):
+            raise denied()
+        if not self._confirm(dedup_key, confirmed, revision, "agents_switch_port"):
+            return None
+        with self.lock:
+            target = self._find(agent)
+            if (self.info.role != "operator" or not target or not target.can_switch_port or target.switching is not None
+                    or target.port_type == port_type):
+                raise denied()
+            if port_type == "headless":
+                if model is not None and model not in target.switch_models:
+                    raise denied()
+                if effort is not None and effort not in target.switch_efforts:
+                    raise denied()
+            elif model is not None or effort is not None:
+                raise denied()
+            body = {"port_type": port_type}
+            if model is not None:
+                body["model"] = model
+            if effort is not None:
+                body["effort"] = effort
+
+        result = self._write(revision, "switch_port", agent,
+                             lambda key: self.api.switch_port(agent, port_type, body, key))
+        self.presence_refresh.set()
+        self.wake.set()
+        return result
+
     def broadcast(self, text, dedup_key, *, confirmed=False, revision=None):
         if not isinstance(text, str) or not text.strip():
             raise denied()
@@ -222,7 +255,7 @@ class OfficeControls:
         if not self._confirm(dedup_key, confirmed, revision, "agents_admin"):
             return None
         target = self._find(agent)
-        if not self.info.can_pause or not target or target.paused == paused:
+        if not self.info.can_pause or not target or target.paused == paused or target.switching is not None:
             raise denied()
         kind = "PauseAgent" if paused else "ResumeAgent"
         raw = self.api.envelope({"kind": kind, "payload": {"agent": agent}}, self.info.limit)

@@ -75,6 +75,40 @@ class OfficeV2(unittest.TestCase):
         self.assertEqual(c.alerts()[-1].agent, "codex")
         self.assertNotIn("never-display", repr(c.alerts()))
 
+    def test_port_switch_is_operator_granted_confirmed_and_uses_cli_capabilities(self):
+        c = self.make()
+        self.o.grants.add("agents_switch_port")
+        self.o.agents["nova"]["capabilities"]["tuning"]["model"] = {
+            "mode": "allowed", "fixed": None, "choices": ["local-model", "local-small"]}
+        self.o.agents["nova"]["capabilities"]["tuning"]["efforts"] = ["low", "high"]
+        c._refresh()
+        bob = next(a for a in c.snapshot().agents if a.name == "bob")
+        self.assertTrue(bob.can_switch_port)
+        self.assertEqual(bob.switch_models, ("local-model", "local-small"))
+        self.assertEqual(bob.switch_efforts, ("high", "low"))
+
+        revision = c.snapshot().revision
+        with self.assertRaises(OfficeError):
+            c.switch_port("bob", "headless", "bad-model-key", model="not-advertised",
+                          confirmed=True, revision=revision)
+        self.assertFalse(self.o.switch_posts)
+        result = c.switch_port("bob", "headless", "switch-key-001", model="local-model",
+                               effort="high", confirmed=True, revision=c.snapshot().revision)
+        self.assertEqual(result.status, "queued")
+        self.assertEqual(self.o.switch_posts[0][1], {
+            "port_type": "headless", "model": "local-model", "effort": "high"})
+        self.assertIsNone(c.switch_port("bob", "headless", "switch-key-001", model="local-model",
+                                        effort="high", confirmed=True, revision=c.snapshot().revision))
+        self.assertEqual(len(self.o.switch_posts), 1)
+        c._refresh()
+        bob = next(a for a in c.snapshot().agents if a.name == "bob")
+        self.assertIsNotNone(bob.switching)
+        self.assertFalse(bob.can_send)
+
+        with self.assertRaises(OfficeError) as conflict:
+            c.api.switch_port("bob", "headless", {"port_type": "headless"}, "switch-key-002")
+        self.assertEqual((conflict.exception.code, conflict.exception.status), ("swap_in_progress", 409))
+
     def test_hire_retire_verified_double_tap_and_restart(self):
         c = self.make()
         initial = set(self.o.agents)

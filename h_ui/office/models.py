@@ -30,6 +30,14 @@ class Attachment:
 
 
 @dataclass(frozen=True)
+class Switching:
+    from_port: str
+    to_port: str
+    since: str
+    stream_id: str
+
+
+@dataclass(frozen=True)
 class Agent:
     name: str
     port_type: str
@@ -48,6 +56,10 @@ class Agent:
     can_history: bool = False
     lead: bool = False
     can_attach: bool = False
+    can_switch_port: bool = False
+    switching: Switching | None = None
+    switch_models: tuple[str, ...] = ()
+    switch_efforts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -130,6 +142,7 @@ class Delivery:
     state: str
     confirmation: str | None
     locations: tuple[tuple[str, str], ...] = ()
+    reason: str | None = None
 
 
 @dataclass(frozen=True)

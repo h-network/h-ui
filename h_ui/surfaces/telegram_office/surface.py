@@ -57,6 +57,14 @@ _STOP_SENTINEL = object()
 TELEGRAM_GETFILE_MAX_BYTES = 20 * 1024 * 1024
 TELEGRAM_CAPTION_MAX_UTF16 = 1024
 NON_TEXT_STUB = "Voice, audio, video, and sticker messages are not supported. Send plain text, a photo, or a document."
+
+
+def _format_size_limit(size: int) -> str:
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.1f} MiB"
+    if size >= 1024:
+        return f"{size / 1024:.1f} KiB"
+    return f"{size} B"
 BROADCAST_WARNING = (
     "Broadcast to every registered participant, including host? "
     "Only the sender is excluded. The server cannot limit delivery to the roster you reviewed. "
@@ -114,6 +122,7 @@ class _PendingMenu:
     message_id: int | None
     revision: int
     actions: dict[str, dict[str, Any]]
+    data: dict[str, Any] = field(default_factory=dict)
     page: int = 0
     expires_at: float = 0.0
 
@@ -209,6 +218,7 @@ class OfficeTelegramSurface:
         self._pending_menus: dict[int, _PendingMenu] = {}
         self._pending_wizards: dict[int, _PendingWizard] = {}
         self._retry_buttons: dict[str, tuple[str, int | None, int]] = {}  # cb_data -> (turn_id, msg_id, chat_id)
+        self._swap_watchers: set[str] = set()
         self._turn_chats: dict[str, int] = {}
         self._active_send_chat: int | None = None
         self._fatal_error: str | None = None
@@ -542,6 +552,10 @@ class OfficeTelegramSurface:
             self._open_lifecycle_picker()
             return
 
+        if cmd == "port":
+            self._start_port_swap(arg)
+            return
+
         if cmd == "hire":
             self._start_hire_wizard()
             return
@@ -817,13 +831,13 @@ class OfficeTelegramSurface:
             return
 
         limit = min(int(getattr(snap, "attachment_limit", ATTACHMENT_MAX_BYTES)), ATTACHMENT_MAX_BYTES)
-        limit_mb = max(1, limit // (1024 * 1024))
+        limit_label = _format_size_limit(limit)
         if file_size is not None:
             if file_size > TELEGRAM_GETFILE_MAX_BYTES:
                 self._send_text("Attachment exceeds Telegram's 20 MiB download limit.", chat_id=cid)
                 return
             if file_size > limit:
-                self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
+                self._send_text(f"Attachment exceeds the {limit_label} office size limit.", chat_id=cid)
                 return
 
         try:
@@ -833,13 +847,13 @@ class OfficeTelegramSurface:
                 self._send_text("Attachment exceeds Telegram's 20 MiB download limit.", chat_id=cid)
                 return
             if meta_size is not None and meta_size > limit:
-                self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
+                self._send_text(f"Attachment exceeds the {limit_label} office size limit.", chat_id=cid)
                 return
             data = self._api.download_file(str(meta["file_path"]), max_bytes=limit)
             if any(size is not None and size != len(data) for size in (file_size, meta_size)):
                 raise TelegramError()
         except ValueError:
-            self._send_text(f"Attachment exceeds the {limit_mb} MiB office size limit.", chat_id=cid)
+            self._send_text(f"Attachment exceeds the {limit_label} office size limit.", chat_id=cid)
             return
         except TelegramError:
             self._send_text("Could not download attachment from Telegram.", chat_id=cid)
@@ -989,6 +1003,207 @@ class OfficeTelegramSurface:
                 if self._pending_menus.get(cid) is menu:
                     menu.message_id = mid
 
+    def _start_port_swap(self, arg: str) -> None:
+        snap = self._fresh_snapshot(refresh=True)
+        if snap.role != "operator" or not has_grant(snap, "agents_switch_port"):
+            self._send_text("Port switching is not permitted by this token.")
+            return
+        eligible = [agent for agent in snap.agents if agent.can_switch_port]
+        if not arg.strip():
+            if not eligible:
+                self._send_text("No headless or tmux colleague can be switched with this token.")
+                return
+            self._open_picker("port_target", "Port switch — choose agent", [
+                (agent_badge(agent), {"kind": "port_target", "agent": agent.name}) for agent in eligible
+            ], snap.revision)
+            return
+        agent_name = arg.strip().lower()
+        target = next((agent for agent in snap.agents if agent.name == agent_name), None)
+        if target is None:
+            self._send_text(f"Port switching is unavailable for {agent_name}.")
+            return
+        if not target.can_switch_port:
+            self._send_text(
+                f"Port switching is unavailable for {agent_name} ({target.port_type}). "
+                "Only tmux and headless colleagues can switch ports."
+            )
+            return
+        if target.switching is not None:
+            self._send_text(f"A port switch is already running for {agent_name}; checking its roster state.")
+            self._start_port_watch(agent_name, target.switching.from_port, target.switching.to_port,
+                                   target.switching.stream_id, self._active_chat_id(), None)
+            return
+        self._open_port_confirm(target, snap.revision)
+
+    def _port_swap_text(self, menu: _PendingMenu) -> str:
+        agent = str(menu.data["agent"])
+        source = str(menu.data["from"])
+        target_port = str(menu.data["to"])
+        lines = [f"Confirm port switch for {agent}: {source} → {target_port}?",
+                 "The running turn may finish for up to 60 seconds before the port is replaced."]
+        if target_port == "headless":
+            model = menu.data.get("model") or "provider default"
+            effort = menu.data.get("effort") or "provider default"
+            lines.append(f"Model: {model}. Effort: {effort}.")
+            lines.append("Omitting model or effort clears that setting to the provider default.")
+            lines.append("Inline rows list model choices first, then effort; ✓ marks the current choice.")
+        target = next((row for row in self._cached_snapshot().agents if row.name == agent), None)
+        if target is not None and target.lead:
+            lines.append("⚠ This colleague is the office lead. The lead role stays after the switch.")
+        if source == "tmux" and target_port == "headless":
+            lines.append("⚠ Keystrokes typed but not sent and any pending permission prompt will be lost.")
+        return "\n".join(lines)
+
+    def _port_swap_markup(self, menu: _PendingMenu) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        target = next((row for row in self._cached_snapshot().agents if row.name == menu.data["agent"]), None)
+        if target is None:
+            return {"inline_keyboard": [[{"text": "Cancel", "callback_data": menu.menu_nonce + ":n"}]]}, {}
+        actions: dict[str, dict[str, Any]] = {}
+        rows: list[list[dict[str, str]]] = []
+        if menu.data["to"] == "headless":
+            model_options = [(None, "Default")] + [(value, value) for value in target.switch_models]
+            model_rows: list[list[dict[str, str]]] = []
+            for index, (value, label) in enumerate(model_options):
+                cb = f"{menu.menu_nonce}:m{index}"
+                selected = menu.data.get("model") == value
+                short = label if len(label) <= 16 else label[:15] + "…"
+                button = {"text": ("✓ " if selected else "") + short, "callback_data": cb}
+                if index % 2 == 0:
+                    model_rows.append([])
+                model_rows[-1].append(button)
+                actions[cb] = {"kind": "port_choice", "field": "model", "value": value}
+            rows.extend(model_rows)
+            effort_options = [(None, "Default")] + [(value, value) for value in target.switch_efforts]
+            effort_rows: list[list[dict[str, str]]] = []
+            for index, (value, label) in enumerate(effort_options):
+                cb = f"{menu.menu_nonce}:e{index}"
+                selected = menu.data.get("effort") == value
+                button = {"text": ("✓ " if selected else "") + label, "callback_data": cb}
+                if index % 2 == 0:
+                    effort_rows.append([])
+                effort_rows[-1].append(button)
+                actions[cb] = {"kind": "port_choice", "field": "effort", "value": value}
+            rows.extend(effort_rows)
+        cb_yes, cb_no = f"{menu.menu_nonce}:y", f"{menu.menu_nonce}:n"
+        actions[cb_yes] = {"kind": "port_confirm", "agent": menu.data["agent"],
+                           "from": menu.data["from"], "to": menu.data["to"]}
+        actions[cb_no] = {"kind": "cancel"}
+        rows.append([{"text": "✓ Confirm switch", "callback_data": cb_yes},
+                     {"text": "Cancel", "callback_data": cb_no}])
+        return {"inline_keyboard": rows}, actions
+
+    def _open_port_confirm(self, target: Any, revision: int) -> None:
+        destination = "headless" if target.port_type == "tmux" else "tmux"
+        menu = _PendingMenu(
+            kind="port_confirm", title=f"Switch {target.name}", items=[], menu_nonce=nonce(),
+            message_id=None, revision=revision, actions={},
+            data={"agent": target.name, "from": target.port_type, "to": destination,
+                  "model": None, "effort": None}, expires_at=self._menu_deadline(),
+        )
+        markup, menu.actions = self._port_swap_markup(menu)
+        cid = self._active_chat_id()
+        with self._lock:
+            self._pending_menus[cid] = menu
+        sent = self._send_text(self._port_swap_text(menu), chat_id=cid, reply_markup=markup)
+        mid = sent.get("message_id") if sent else None
+        if mid is not None:
+            with self._lock:
+                if self._pending_menus.get(cid) is menu:
+                    menu.message_id = mid
+
+    def _send_port_retry(self, agent: str, source: str, target: str, cid: int, reason_text: str) -> None:
+        snap = self._fresh_snapshot(refresh=True)
+        row = next((item for item in snap.agents if item.name == agent), None)
+        if row is None or row.port_type != source or row.switching is not None or not row.can_switch_port:
+            self._send_text("The colleague's port changed. Refresh the roster before trying another switch.", chat_id=cid)
+            return
+        tok = nonce()
+        cb = tok + ":r"
+        menu = _PendingMenu("port_retry", f"Retry {agent}", [], tok, None, snap.revision,
+                            {cb: {"kind": "port_retry", "agent": agent, "to": target}},
+                            expires_at=self._menu_deadline())
+        with self._lock:
+            self._pending_menus[cid] = menu
+        sent = self._send_text(f"Port switch stopped: {reason_text} {agent} remains on {source}.", chat_id=cid,
+                               reply_markup={"inline_keyboard": [[{"text": f"↻ Retry {source} → {target}",
+                                                                      "callback_data": cb},
+                                                                     {"text": "Cancel", "callback_data": tok + ":n"}]]})
+        mid = sent.get("message_id") if sent else None
+        if mid is not None:
+            with self._lock:
+                if self._pending_menus.get(cid) is menu:
+                    menu.message_id = mid
+
+    def _start_port_watch(self, agent: str, source: str, target: str, stream_id: str | None,
+                          cid: int, message_id: int | None) -> None:
+        watch_key = stream_id or f"unknown:{agent}:{source}:{target}:{nonce()}"
+        with self._lock:
+            if watch_key in self._swap_watchers:
+                return
+            self._swap_watchers.add(watch_key)
+
+        def watch() -> None:
+            try:
+                self._watch_port_swap(agent, source, target, stream_id, cid, message_id)
+            finally:
+                with self._lock:
+                    self._swap_watchers.discard(watch_key)
+        self._spawn_aux(watch)
+
+    def _watch_port_swap(self, agent: str, source: str, target: str, stream_id: str | None,
+                         cid: int, message_id: int | None) -> None:
+        started = time.monotonic()
+        deadline = started + 75.0
+        observed_stream = stream_id
+        last_edit = 0.0
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            try:
+                snap = self._controller.snapshot(refresh=True)
+                row = next((item for item in snap.agents if item.name == agent), None)
+                if row is None:
+                    self._send_text(f"Port switch status unavailable: {agent} is no longer in the roster. No retry was sent.", chat_id=cid)
+                    return
+                if observed_stream is None and row.switching is not None:
+                    if row.switching.to_port == target and row.switching.from_port == source:
+                        observed_stream = row.switching.stream_id
+                    else:
+                        self._send_text(f"Another port switch is running for {agent}. No request was repeated.", chat_id=cid)
+                        return
+                if observed_stream is None and row.switching is None and row.port_type == target:
+                    self._send_text(
+                        f"Port switch reconciled from the roster: {agent} is now {target}. No request was repeated.",
+                        chat_id=cid,
+                    )
+                    return
+                custody = self._controller.delivery_stream(observed_stream) if observed_stream else None
+                if custody is not None and custody.state in ("delivered", "failed") and row.switching is None:
+                    if custody.state == "delivered" and row.port_type == target:
+                        lead_note = " (lead preserved)" if row.lead else ""
+                        self._send_text(f"Port switch complete: {agent} is now {target}{lead_note}.", chat_id=cid)
+                    elif custody.state == "failed" and row.port_type == source:
+                        reason_text = {
+                            "drain_timeout": "The running turn did not finish in time.",
+                            "invalid_state": "The colleague state changed before the switch.",
+                            "host_error": "The replacement port could not start.",
+                        }.get(custody.reason, "The office stopped the port switch.")
+                        self._send_port_retry(agent, source, target, cid, reason_text)
+                    else:
+                        self._send_text(f"Port switch outcome reconciled: {agent} is on {row.port_type}. No request was repeated.", chat_id=cid)
+                    return
+                if message_id is not None and time.monotonic() - last_edit >= 4:
+                    elapsed = max(0, int(time.monotonic() - started))
+                    text = f"Switching {agent}: {source} → {target} · {elapsed}s. Sending, pause and retire are locked while the switch is checked."
+                    with suppress(TelegramError):
+                        self._api.edit_message_text(cid, message_id, text, retry=True)
+                    last_edit = time.monotonic()
+            except OfficeError as exc:
+                if not exc.retryable:
+                    self._send_text(f"Port switch outcome unknown for {agent}. Check the roster before trying again; no request was repeated.", chat_id=cid)
+                    return
+            self._stop.wait(.8)
+        if not self._stop.is_set():
+            self._send_text(f"Port switch status remains unknown for {agent}. Check the roster before acting again; no request was repeated.", chat_id=cid)
+
     def _open_agents_picker(self) -> None:
         snap = self._fresh_snapshot(refresh=True)
         if not has_grant(snap, "agents_read"):
@@ -1025,7 +1240,9 @@ class OfficeTelegramSurface:
         actions: dict[str, dict[str, Any]] = {}
         row: list[dict[str, str]] = []
         can_p = getattr(snap, "can_pause", True)
-        if can_p:
+        target = next((agent for agent in snap.agents if agent.name == agent_name), None)
+        switching = bool(target and target.switching is not None)
+        if can_p and not switching:
             verb = "Resume" if currently_paused else "Pause"
             cb_p = f"{tok}:p"
             actions[cb_p] = {"kind": "lc_pause_step", "agent": agent_name, "paused": not currently_paused}
@@ -1052,7 +1269,9 @@ class OfficeTelegramSurface:
         cid = self._active_chat_id()
         with self._lock:
             self._pending_menus[cid] = menu
-        note = "" if agent_name in retirable else "\n(Cannot retire the office lead, the selected agent or an active target.)"
+        note = ("\n(Port switching is in progress; pause and retire are locked.)" if switching else
+                "" if agent_name in retirable else
+                "\n(Cannot retire the office lead, the selected agent or an active target.)")
         sent = self._send_text(
             f"Choose lifecycle action for {agent_name}:{note}",
             chat_id=cid,
@@ -1454,6 +1673,25 @@ class OfficeTelegramSurface:
         action = menu.actions[data]
         akind = action.get("kind")
 
+        if akind == "port_choice" and menu.kind == "port_confirm":
+            field_name = str(action.get("field"))
+            if field_name not in ("model", "effort"):
+                self._answer_cb_async(qid, "Expired.")
+                return
+            menu.data[field_name] = action.get("value")
+            markup, actions = self._port_swap_markup(menu)
+            with self._lock:
+                if self._pending_menus.get(cid) is menu:
+                    menu.actions = actions
+                else:
+                    self._answer_cb_async(qid, "Expired.")
+                    return
+            self._answer_cb_async(qid)
+            if mid is not None:
+                with suppress(TelegramError):
+                    self._api.edit_message_text(cid, mid, self._port_swap_text(menu), reply_markup=markup, retry=True)
+            return
+
         if akind == "page":
             new_page = int(action["page"])
             text, markup, actions, _tok, _pages = build_picker(
@@ -1613,6 +1851,72 @@ class OfficeTelegramSurface:
                 f"Retirement {res.status} for {agent_name}.",
                 reply_markup=build_office_keyboard(snap),
             )
+            return
+
+        if akind == "port_target":
+            agent_name = str(action["agent"])
+            self._answer_cb_async(qid)
+            snap = self._fresh_snapshot(refresh=True)
+            target = next((agent for agent in snap.agents if agent.name == agent_name), None)
+            if target is None or not target.can_switch_port:
+                self._send_text(f"Port switching is no longer available for {agent_name}.")
+                return
+            if target.switching is not None:
+                self._send_text(f"A port switch is already running for {agent_name}; checking its roster state.")
+                self._start_port_watch(agent_name, target.switching.from_port, target.switching.to_port,
+                                       target.switching.stream_id, cid, None)
+                return
+            self._open_port_confirm(target, snap.revision)
+            return
+
+        if akind == "port_retry":
+            agent_name = str(action["agent"])
+            self._answer_cb_async(qid)
+            snap = self._fresh_snapshot(refresh=True)
+            target = next((agent for agent in snap.agents if agent.name == agent_name), None)
+            if target is None or not target.can_switch_port or target.switching is not None:
+                self._send_text(f"Port switching is unavailable for {agent_name}; refresh the roster before trying again.")
+                return
+            self._open_port_confirm(target, snap.revision)
+            return
+
+        if akind == "port_confirm":
+            agent_name = str(action["agent"])
+            to_port = str(action["to"])
+            model = menu.data.get("model")
+            effort = menu.data.get("effort")
+            self._answer_cb_async(qid, "Switch queued…")
+            try:
+                result = self._controller.switch_port(
+                    agent_name, to_port, dedup_key, model=model, effort=effort,
+                    confirmed=True, revision=menu.revision,
+                )
+            except OfficeError as exc:
+                snap = None
+                with suppress(OfficeError):
+                    snap = self._fresh_snapshot(refresh=True)
+                if exc.code == "swap_in_progress" or exc.status == 409:
+                    self._send_text(f"Port switch conflict for {agent_name}: another switch is already running. No request was repeated.")
+                    target = next((agent for agent in snap.agents if agent.name == agent_name), None) if snap else None
+                    if target and target.switching:
+                        self._start_port_watch(agent_name, target.switching.from_port, target.switching.to_port,
+                                               target.switching.stream_id, cid, None)
+                    return
+                if exc.code == "uncertain":
+                    sent = self._send_text(f"Port switch admission is unknown for {agent_name}. Checking the roster; no request will be repeated.", chat_id=cid)
+                    mid2 = sent.get("message_id") if sent else None
+                    self._start_port_watch(agent_name, str(action["from"]), to_port, None, cid, mid2)
+                    return
+                self._send_text(exc.message, chat_id=cid)
+                return
+            if result is None:
+                return
+            sent = self._send_text(
+                f"Switching {agent_name}: {action['from']} → {to_port} · 0s. Sending, pause and retire are locked while the switch is checked.",
+                chat_id=cid,
+            )
+            mid2 = sent.get("message_id") if sent else None
+            self._start_port_watch(agent_name, str(action["from"]), to_port, result.stream_id, cid, mid2)
             return
 
         # ---- Ticket wizard & confirm callbacks ----

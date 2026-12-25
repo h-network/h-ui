@@ -307,6 +307,7 @@ class OfficeKeyboardAndFormatterTests(unittest.TestCase):
             else frozenset({
                 "agents_read", "overview", "agents_admin", "providers",
                 "board_read", "board_write", "broadcast", "alerts", "usage", "deliveries", "events_stream",
+                "agents_switch_port",
             }),
             activity_enabled=True,
             active_turn_id=None,
@@ -327,6 +328,8 @@ class OfficeKeyboardAndFormatterTests(unittest.TestCase):
         self.assertEqual(parse_office_input("🎯 Agent: tm-claude"), ("agents", ""))
         self.assertEqual(parse_office_input("🎫 Add ticket"), ("ticket", ""))
         self.assertEqual(parse_office_input("⏯ Lifecycle"), ("lifecycle", ""))
+        self.assertEqual(parse_office_input("🔀 Port"), ("port", ""))
+        self.assertEqual(parse_office_input("/port bob"), ("port", "bob"))
         self.assertEqual(parse_office_input("➕ Hire"), ("hire", ""))
         self.assertEqual(parse_office_input("📢 Broadcast"), ("broadcast", ""))
         self.assertEqual(parse_office_input("✨ New chat"), ("new", ""))
@@ -352,6 +355,7 @@ class OfficeKeyboardAndFormatterTests(unittest.TestCase):
         self.assertIn("🎫 Add ticket", flat)
         self.assertIn("⏯ Lifecycle", flat)
         self.assertIn("➕ Hire", flat)
+        self.assertIn("🔀 Port", flat)
         self.assertIn("🔔 Alerts", flat)
         self.assertIn("📢 Broadcast", flat)
         self.assertIn("📊 Usage", flat)
@@ -361,7 +365,7 @@ class OfficeKeyboardAndFormatterTests(unittest.TestCase):
         self.assertNotIn("new", tmux_cmds)
         self.assertNotIn("forget", tmux_cmds)
         self.assertNotIn("history", tmux_cmds)
-        for c in ("board", "ticket", "lifecycle", "hire", "broadcast", "dead", "accounts"):
+        for c in ("board", "ticket", "lifecycle", "hire", "port", "broadcast", "dead", "accounts"):
             self.assertIn(c, tmux_cmds)
 
         # New chat & history shown on eligible headless target.
@@ -376,11 +380,11 @@ class OfficeKeyboardAndFormatterTests(unittest.TestCase):
         minimal = self._snap(grants=frozenset({"agents_read"}), can_broadcast=False)
         kb_min = build_office_keyboard(minimal)
         flat_min = [btn for row in kb_min["keyboard"] for btn in row]
-        for hidden in ("⏯ Lifecycle", "➕ Hire", "🎫 Add ticket", "📢 Broadcast", "🔔 Alerts", "📊 Usage"):
+        for hidden in ("⏯ Lifecycle", "➕ Hire", "🔀 Port", "🎫 Add ticket", "📢 Broadcast", "🔔 Alerts", "📊 Usage"):
             self.assertNotIn(hidden, flat_min)
 
         cmd_names = [c["command"] for c in build_office_commands(minimal)]
-        for hidden_cmd in ("lifecycle", "hire", "board", "ticket", "broadcast", "usage", "alerts"):
+        for hidden_cmd in ("lifecycle", "hire", "port", "board", "ticket", "broadcast", "usage", "alerts"):
             self.assertNotIn(hidden_cmd, cmd_names)
 
         # 63-char agent names stay well under Telegram's 64-byte callback_data limit.

@@ -83,6 +83,8 @@ class FakeOffice:
         self.faults = []
         self.admissions = {}
         self.deliveries = {}
+        self.delivery_reasons = {}
+        self.switch_posts = []
         self.frames = {"/events": [], "/messages": [], "/alerts": [], "/agents/api/messages": []}
         self.streams = []
         self.active_streams = {}
@@ -336,6 +338,8 @@ class _Handler(BaseHTTPRequestHandler):
             sid = path.split("/")[-1]
             data = {"stream_id": sid, "state": o.deliveries.get(sid, "unknown"),
                     "locations": o.broadcast_copies.get(sid, []), "confirmation": None}
+            if sid in o.delivery_reasons:
+                data["reason"] = o.delivery_reasons[sid]
         elif path in ("/alerts", "/agents/api/messages", "/agents/telegram/messages", "/messages") or path.endswith("/activity"):
             start = int((after or "0-0").split("-")[0])
             rows = o.frames.get(path, [])[start:start + int(query.get("limit", ["100"])[0])]
@@ -387,13 +391,31 @@ class _Handler(BaseHTTPRequestHandler):
             return self.respond(202, dict(agent=match[1], run_id=match[2], status="cancel_requested"))
         if self.path == "/agents":
             return self.queue_hire(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-        match = re.fullmatch(r"/agents/([a-z0-9-]+)/(envelopes|board)", self.path)
+        match = re.fullmatch(r"/agents/([a-z0-9-]+)/(envelopes|board|port)", self.path)
         if not match:
             return self.respond(404, {})
         o, name = self.office, match[1]
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if match[2] == "board":
             return self.queue_ticket(name, body)
+        if match[2] == "port":
+            if "agents_switch_port" not in o.grants or name not in o.agents:
+                return self.respond(403, {})
+            if set(body) - {"port_type", "model", "effort"} or body.get("port_type") not in ("headless", "tmux"):
+                return self.respond(422, {})
+            if o.agents[name].get("switching"):
+                return self.respond(409, {"detail": "swap_in_progress"})
+            key_rows = self.headers.get_all("Idempotency-Key", [])
+            if len(key_rows) != 1:
+                return self.respond(400, {})
+            sid = _id()
+            row = o.agents[name]
+            source = row["port_type"]
+            row["switching"] = {"from": source, "to": body["port_type"], "since": TS, "stream_id": sid}
+            o.switch_posts.append((name, dict(body), key_rows[0]))
+            o.deliveries[sid] = "unknown"
+            return self.respond(202, {"agent": name, "from_port_type": source,
+                                      "port_type": body["port_type"], "stream_id": sid})
         keys = self.headers.get_all("Idempotency-Key", [])
         if len(keys) > 1 or keys and not re.fullmatch("[!-~]{1,128}", keys[0]):
             return self.respond(400, {})
