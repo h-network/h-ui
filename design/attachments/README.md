@@ -1,6 +1,6 @@
 # Attachments (`attachments`)
 
-- **Status:** `proposed` (awaiting operator approval; no production code written yet)
+- **Status:** `approved` (operator, 2026-12-25; no production code written yet)
 - **Active revision:** `v1`
 - **Tokens:** [../../docs/DESIGN-TOKENS.md](../../docs/DESIGN-TOKENS.md)
 - **Process:** [../../docs/DESIGN-PROCESS.md](../../docs/DESIGN-PROCESS.md)
@@ -72,4 +72,4 @@
 
 ## Revision Log
 
-- `v1` (`proposed`): Initial cross-platform attachments draw model (16 PNGs + editable `src/`) covering Web h-agent, Office Web, macOS, iPadOS, iPhone, and Telegram in Dark and Light themes. Pending operator review and sign-off.
+- `v1` (`approved`): Initial cross-platform attachments draw model (16 PNGs + editable `src/`) covering Web h-agent, Office Web, macOS, iPadOS, iPhone, and Telegram in Dark and Light themes. Pending operator review and sign-off.
