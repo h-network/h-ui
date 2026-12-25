@@ -1126,6 +1126,10 @@
   min-height: 220px;
 }
 
+.off-shell.is-mobile .off-lane-col {
+  min-height: 0;
+}
+
 .off-lane-head {
   display: flex;
   align-items: center;
