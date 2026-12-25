@@ -890,9 +890,12 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
         self.addCleanup(bot.close)
         with FakeOffice() as office, tempfile.TemporaryDirectory() as tmp:
             office.grants.add("agents_switch_port")
+            office.lead = "bob"
+            office.add_live("sandbox", "openshell")
             office._enrol("alice", "headless", "claude", "local", "local-model", None)
             office.agents["alice"]["capabilities"]["tuning"]["model"] = {
-                "mode": "allowed", "fixed": None, "choices": ["local-model"]}
+                "mode": "allowed", "fixed": None,
+                "choices": ["local-model", "local-small", "qwen-long-model-name-which-must-truncate"]}
             office.agents["alice"]["capabilities"]["tuning"]["efforts"] = ["high"]
             surf, th = self._boot(office, bot, Path(tmp) / "office", timeout_s=5.0)
             self.addCleanup(lambda: (surf.stop(timeout_s=2.0), th.join(timeout=2.0)))
@@ -921,30 +924,57 @@ class OfficeTelegramSurfaceTests(unittest.TestCase):
                 raise AssertionError(f"missing {label_sub!r}: {msg_rec!r}")
 
             start = bot.count()
+            put("/port sandbox")
+            bot.wait_for(lambda c: c[0] == "sendMessage" and "sandbox (openshell)" in c[1].get("text", ""),
+                         since=start, timeout=5.0)
+            self.assertIn("Only tmux and headless colleagues", bot.calls[-1][1]["text"])
+            self.assertFalse(office.switch_posts)
+
             put("/port bob")
             _, prompt = bot.wait_for(lambda c: c[0] == "sendMessage" and "Confirm port switch for bob" in c[1].get("text", ""),
                                      since=start, timeout=5.0)
             self.assertIn("Omitting model or effort clears", prompt["text"])
             self.assertIn("typed but not sent", prompt["text"])
-            self.assertIn("Default model", str(prompt["reply_markup"]))
-            self.assertIn("Default effort", str(prompt["reply_markup"]))
-            tap(prompt, "Model · local-model")
+            self.assertIn("office lead", prompt["text"])
+            self.assertIn("Inline rows list model choices first", prompt["text"])
+            self.assertIn("Default", str(prompt["reply_markup"]))
+            self.assertIn("local-model", str(prompt["reply_markup"]))
+            for row in prompt["reply_markup"]["inline_keyboard"]:
+                self.assertLessEqual(len(row), 2)
+                for button in row:
+                    self.assertLess(len(button["text"]), 20, button["text"])
+            tap(prompt, "local-model")
             bot.wait_for(lambda c: c[0] == "editMessageText" and "Model: local-model" in c[1].get("text", ""),
                          since=start, timeout=5.0)
             latest = bot.calls[-1][1]
             prompt = {"message_id": prompt["message_id"], "reply_markup": latest.get("reply_markup", prompt["reply_markup"])}
-            tap(prompt, "Effort · high")
+            for row in prompt["reply_markup"]["inline_keyboard"]:
+                self.assertLessEqual(len(row), 2)
+                for button in row:
+                    self.assertLess(len(button["text"]), 20, button["text"])
+            tap(prompt, "high")
             bot.wait_for(lambda c: c[0] == "editMessageText" and "Effort: high" in c[1].get("text", ""),
                          since=start, timeout=5.0)
             latest = bot.calls[-1][1]
             prompt["reply_markup"] = latest.get("reply_markup", prompt["reply_markup"])
-            tap(prompt, "Confirm tmux → headless")
+            for row in prompt["reply_markup"]["inline_keyboard"]:
+                self.assertLessEqual(len(row), 2)
+                for button in row:
+                    self.assertLess(len(button["text"]), 20, button["text"])
+            tap(prompt, "Confirm switch")
             bot.wait_for(lambda c: c[0] == "sendMessage" and "Switching bob: tmux → headless" in c[1].get("text", ""),
                          since=start, timeout=5.0)
             self.assertEqual(len(office.switch_posts), 1)
             self.assertEqual(office.switch_posts[0][1], {
                 "port_type": "headless", "model": "local-model", "effort": "high"})
             self.assertTrue(office.switch_posts[0][2])
+            sid = office.agents["bob"]["switching"]["stream_id"]
+            office.agents["bob"]["port_type"] = "headless"
+            office.agents["bob"]["switching"] = None
+            office.deliveries[sid] = "delivered"
+            bot.wait_for(lambda c: c[0] == "sendMessage" and
+                         "Port switch complete: bob is now headless (lead preserved)." in c[1].get("text", ""),
+                         since=start, timeout=5.0)
 
     def test_inbound_and_outbound_attachments_limits_no_retry_and_zero_leak(self) -> None:
         import base64

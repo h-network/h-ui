@@ -1018,9 +1018,15 @@ class OfficeTelegramSurface:
             ], snap.revision)
             return
         agent_name = arg.strip().lower()
-        target = next((agent for agent in eligible if agent.name == agent_name), None)
+        target = next((agent for agent in snap.agents if agent.name == agent_name), None)
         if target is None:
             self._send_text(f"Port switching is unavailable for {agent_name}.")
+            return
+        if not target.can_switch_port:
+            self._send_text(
+                f"Port switching is unavailable for {agent_name} ({target.port_type}). "
+                "Only tmux and headless colleagues can switch ports."
+            )
             return
         if target.switching is not None:
             self._send_text(f"A port switch is already running for {agent_name}; checking its roster state.")
@@ -1040,6 +1046,7 @@ class OfficeTelegramSurface:
             effort = menu.data.get("effort") or "provider default"
             lines.append(f"Model: {model}. Effort: {effort}.")
             lines.append("Omitting model or effort clears that setting to the provider default.")
+            lines.append("Inline rows list model choices first, then effort; ✓ marks the current choice.")
         target = next((row for row in self._cached_snapshot().agents if row.name == agent), None)
         if target is not None and target.lead:
             lines.append("⚠ This colleague is the office lead. The lead role stays after the switch.")
@@ -1054,29 +1061,34 @@ class OfficeTelegramSurface:
         actions: dict[str, dict[str, Any]] = {}
         rows: list[list[dict[str, str]]] = []
         if menu.data["to"] == "headless":
-            model_options = [(None, "Default model")] + [(value, value) for value in target.switch_models]
-            model_row = []
+            model_options = [(None, "Default")] + [(value, value) for value in target.switch_models]
+            model_rows: list[list[dict[str, str]]] = []
             for index, (value, label) in enumerate(model_options):
                 cb = f"{menu.menu_nonce}:m{index}"
                 selected = menu.data.get("model") == value
-                text = ("✓ " if selected else "") + "Model · " + label[:40]
-                model_row.append({"text": text, "callback_data": cb})
+                short = label if len(label) <= 16 else label[:15] + "…"
+                button = {"text": ("✓ " if selected else "") + short, "callback_data": cb}
+                if index % 2 == 0:
+                    model_rows.append([])
+                model_rows[-1].append(button)
                 actions[cb] = {"kind": "port_choice", "field": "model", "value": value}
-            rows.append(model_row)
-            effort_options = [(None, "Default effort")] + [(value, value) for value in target.switch_efforts]
-            effort_row = []
+            rows.extend(model_rows)
+            effort_options = [(None, "Default")] + [(value, value) for value in target.switch_efforts]
+            effort_rows: list[list[dict[str, str]]] = []
             for index, (value, label) in enumerate(effort_options):
                 cb = f"{menu.menu_nonce}:e{index}"
                 selected = menu.data.get("effort") == value
-                effort_row.append({"text": ("✓ " if selected else "") + "Effort · " + label,
-                                   "callback_data": cb})
+                button = {"text": ("✓ " if selected else "") + label, "callback_data": cb}
+                if index % 2 == 0:
+                    effort_rows.append([])
+                effort_rows[-1].append(button)
                 actions[cb] = {"kind": "port_choice", "field": "effort", "value": value}
-            rows.append(effort_row)
+            rows.extend(effort_rows)
         cb_yes, cb_no = f"{menu.menu_nonce}:y", f"{menu.menu_nonce}:n"
         actions[cb_yes] = {"kind": "port_confirm", "agent": menu.data["agent"],
                            "from": menu.data["from"], "to": menu.data["to"]}
         actions[cb_no] = {"kind": "cancel"}
-        rows.append([{"text": f"✓ Confirm {menu.data['from']} → {menu.data['to']}", "callback_data": cb_yes},
+        rows.append([{"text": "✓ Confirm switch", "callback_data": cb_yes},
                      {"text": "Cancel", "callback_data": cb_no}])
         return {"inline_keyboard": rows}, actions
 
@@ -1166,7 +1178,8 @@ class OfficeTelegramSurface:
                 custody = self._controller.delivery_stream(observed_stream) if observed_stream else None
                 if custody is not None and custody.state in ("delivered", "failed") and row.switching is None:
                     if custody.state == "delivered" and row.port_type == target:
-                        self._send_text(f"Port switch complete: {agent} is now {target}.", chat_id=cid)
+                        lead_note = " (lead preserved)" if row.lead else ""
+                        self._send_text(f"Port switch complete: {agent} is now {target}{lead_note}.", chat_id=cid)
                     elif custody.state == "failed" and row.port_type == source:
                         reason_text = {
                             "drain_timeout": "The running turn did not finish in time.",
